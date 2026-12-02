@@ -1,17 +1,36 @@
 name: Build ExtremeGram
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feature/extremegram-redesign
+    paths:
+      - 'Telegram/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/extremegram-build.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'Telegram/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/extremegram-build.yml'
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:29657d0ab22dde4f5fe7dff5f294828908a18548ab3f11c362c63b4d49d7dcc1
+      IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:e11e3290000221a77c27b1e033e82808c8104b66ce397681a7f2cd0f7f7c3c4b
     steps:
       - name: Checkout source and submodules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Check configuration
@@ -28,7 +47,7 @@ jobs:
       - name: Prepare ccache
         run: mkdir -p .ccache
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .ccache
           key: ccache-${{ runner.os }}-${{ github.sha }}
@@ -44,7 +63,7 @@ jobs:
             -e CONFIG=Release -e KEEP_GOING=1 \
             -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=3G -e CCACHE_COMPRESS=true \
             -e CMAKE_BUILD_PARALLEL_LEVEL=2 -e API_ID -e API_HASH "$IMAGE" \
-            bash -c 'exec /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            bash -c 'exec env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
               -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
               -D DESKTOP_APP_USE_PANGO=OFF \
               -D TDESKTOP_API_ID="$API_ID" -D TDESKTOP_API_HASH="$API_HASH"'
@@ -63,14 +82,19 @@ jobs:
           cp "$appdir/usr/share/icons/hicolor/256x256/apps/rua.Yurigram.png" "$appdir/rua.Yurigram.png"
           printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/yurigram" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
-          curl -fL --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -fL --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage' | sha256sum -c -
           chmod +x appimagetool.AppImage
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool.AppImage \
             --mksquashfs-opt -Xcompression-level --mksquashfs-opt 19 \
             --mksquashfs-opt -b --mksquashfs-opt 1M "$appdir" ExtremeGram-x86_64.AppImage
           sha256sum ExtremeGram-x86_64.AppImage > ExtremeGram-x86_64.AppImage.sha256
+      - name: Attest AppImage provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ExtremeGram-x86_64.AppImage*
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: ExtremeGram-x86_64
@@ -96,6 +120,7 @@ jobs:
             --clobber
 
   build-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -103,7 +128,7 @@ jobs:
       # and cache_keys/ next to the checkout, so nesting the repo under
       # TBuild/ keeps all build inputs inside the workspace and cacheable.
       - name: Checkout source and submodules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
           path: TBuild/ExtremeGram
@@ -129,14 +154,14 @@ jobs:
           echo "libs=win-libs-${HASH}" >> "$GITHUB_OUTPUT"
           echo "qt=win-qt-${HASH}" >> "$GITHUB_OUTPUT"
       - name: Restore ThirdParty cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: TBuild/ThirdParty
           key: ${{ steps.keys.outputs.third }}
           restore-keys: |
             win-thirdparty-
       - name: Restore libraries cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             TBuild/Libraries/win64/*
@@ -146,7 +171,7 @@ jobs:
             !TBuild/Libraries/win64/cache_keys/[qQ]t[_-]*
           key: ${{ steps.keys.outputs.libs }}
       - name: Restore Qt cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             TBuild/Libraries/win64/[qQ]t[_-]*
@@ -157,7 +182,7 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           cd /d "%GITHUB_WORKSPACE%\TBuild\ExtremeGram\Telegram\build\prepare"
-          win.bat qt6 skip-debug skip-dump-syms silent
+          win.bat skip-debug skip-dump-syms silent
       # Drop intermediates so the caches stay below the 10 GB limit.
       - name: Prune libraries for cache
         shell: bash
@@ -174,13 +199,13 @@ jobs:
             ')' -delete
       - name: Save ThirdParty cache
         if: steps.third.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: TBuild/ThirdParty
           key: ${{ steps.keys.outputs.third }}
       - name: Save libraries cache
         if: steps.libs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             TBuild/Libraries/win64/*
@@ -191,7 +216,7 @@ jobs:
           key: ${{ steps.keys.outputs.libs }}
       - name: Save Qt cache
         if: steps.qt.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             TBuild/Libraries/win64/[qQ]t[_-]*
@@ -199,7 +224,7 @@ jobs:
           key: ${{ steps.keys.outputs.qt }}
       # NtCreatePagingFile: expands commit limit live, no reboot needed.
       - name: Configure page file
-        uses: al-cheb/configure-pagefile-action@v1.5
+        uses: al-cheb/configure-pagefile-action@9b6da52fb72a3c6147c1aad2df22d8d905681adc
         with:
           minimum-size: 16GB
           maximum-size: 32GB
@@ -230,8 +255,12 @@ jobs:
           }
           Compress-Archive -Path $exe.FullName -DestinationPath ExtremeGram-win64.zip -Force
           (Get-FileHash ExtremeGram-win64.zip -Algorithm SHA256).Hash | Out-File -Encoding ascii ExtremeGram-win64.zip.sha256
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ExtremeGram-win64.zip*
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         continue-on-error: true
         with:
           name: ExtremeGram-win64

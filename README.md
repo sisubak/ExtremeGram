@@ -46,6 +46,8 @@ By @utf8xx
 
 - **Linux x86_64** — AppImage собирается в CI, артефакт и релиз `build-<run_id>` с `.sha256`.
 - **Windows x64** — `.zip` с exe собирается в CI, релиз `build-<run_id>` с `.sha256`.
+- CI запускается по push в `feature/extremegram-redesign`, по pull request в `main` и вручную через `workflow_dispatch`.
+- Каждый артефакт проверяется по SHA-256 и снабжается GitHub attestation происхождения: `gh attestation verify ExtremeGram-x86_64.AppImage --repo sisubak/ExtremeGram`. Сертификата подписи у бинарников нет.
 - Билд из исходников: [docs/building-linux.md](docs/building-linux.md), [docs/building-win.md](docs/building-win.md), нужны `TDESKTOP_API_ID` / `TDESKTOP_API_HASH` ([docs/api_credentials.md](docs/api_credentials.md)).
 
 По багам / идеям писать в чат ниже.
