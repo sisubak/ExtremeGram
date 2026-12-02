@@ -50,7 +50,7 @@ By @utf8xx
 - Каждый артефакт проверяется по SHA-256 и снабжается GitHub attestation происхождения: `gh attestation verify ExtremeGram-x86_64.AppImage --repo sisubak/ExtremeGram`. Сертификата подписи у бинарников нет.
 - Билд из исходников: [docs/building-linux.md](docs/building-linux.md), [docs/building-win.md](docs/building-win.md), нужны `TDESKTOP_API_ID` / `TDESKTOP_API_HASH` ([docs/api_credentials.md](docs/api_credentials.md)).
 
-По багам / идеям писать в чат ниже.
+По багам / идеям писать в чат ниже. Об уязвимостях — приватно по [SECURITY.md](SECURITY.md).
 
 ---
 

@@ -30,7 +30,7 @@ jobs:
       IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:e11e3290000221a77c27b1e033e82808c8104b66ce397681a7f2cd0f7f7c3c4b
     steps:
       - name: Checkout source and submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
       - name: Check configuration
@@ -47,7 +47,7 @@ jobs:
       - name: Prepare ccache
         run: mkdir -p .ccache
       - name: Restore ccache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
           key: ccache-${{ runner.os }}-${{ github.sha }}
@@ -90,11 +90,11 @@ jobs:
             --mksquashfs-opt -b --mksquashfs-opt 1M "$appdir" ExtremeGram-x86_64.AppImage
           sha256sum ExtremeGram-x86_64.AppImage > ExtremeGram-x86_64.AppImage.sha256
       - name: Attest AppImage provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ExtremeGram-x86_64.AppImage*
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: ExtremeGram-x86_64
@@ -128,7 +128,7 @@ jobs:
       # and cache_keys/ next to the checkout, so nesting the repo under
       # TBuild/ keeps all build inputs inside the workspace and cacheable.
       - name: Checkout source and submodules
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           path: TBuild/ExtremeGram
@@ -154,14 +154,14 @@ jobs:
           echo "libs=win-libs-${HASH}" >> "$GITHUB_OUTPUT"
           echo "qt=win-qt-${HASH}" >> "$GITHUB_OUTPUT"
       - name: Restore ThirdParty cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: TBuild/ThirdParty
           key: ${{ steps.keys.outputs.third }}
           restore-keys: |
             win-thirdparty-
       - name: Restore libraries cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             TBuild/Libraries/win64/*
@@ -171,7 +171,7 @@ jobs:
             !TBuild/Libraries/win64/cache_keys/[qQ]t[_-]*
           key: ${{ steps.keys.outputs.libs }}
       - name: Restore Qt cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             TBuild/Libraries/win64/[qQ]t[_-]*
@@ -199,13 +199,13 @@ jobs:
             ')' -delete
       - name: Save ThirdParty cache
         if: steps.third.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: TBuild/ThirdParty
           key: ${{ steps.keys.outputs.third }}
       - name: Save libraries cache
         if: steps.libs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             TBuild/Libraries/win64/*
@@ -216,7 +216,7 @@ jobs:
           key: ${{ steps.keys.outputs.libs }}
       - name: Save Qt cache
         if: steps.qt.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             TBuild/Libraries/win64/[qQ]t[_-]*
@@ -256,11 +256,11 @@ jobs:
           Compress-Archive -Path $exe.FullName -DestinationPath ExtremeGram-win64.zip -Force
           (Get-FileHash ExtremeGram-win64.zip -Algorithm SHA256).Hash | Out-File -Encoding ascii ExtremeGram-win64.zip.sha256
       - name: Attest archive provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ExtremeGram-win64.zip*
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
           name: ExtremeGram-win64
