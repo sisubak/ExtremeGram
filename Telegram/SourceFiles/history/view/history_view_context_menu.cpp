@@ -21,7 +21,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_stickers_creator.h"
 #include "api/api_suggest_post.h"
 #include "api/api_toggling_media.h" // Api::ToggleFavedSticker
+#include "api/api_transcribes.h"
+#include "api/api_who_reacted.h"
+#include "apiwrap.h"
+#include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "bot_use/bot_use_sending.h"
 #include "history/view/history_view_list_widget.h"
@@ -89,46 +94,96 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "boxes/stickers_box.h"
 #include "boxes/translate_box.h"
+#include "chat_helpers/message_field.h" // FactcheckFieldIniter.
+#include "core/application.h"
+#include "core/click_handler_types.h"
+#include "core/file_utilities.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/factchecks.h"
-#include "data/data_photo.h"
-#include "data/data_photo_media.h"
-#include "data/data_document.h"
-#include "data/data_media_types.h"
-#include "data/data_poll.h"
-#include "data/data_forum_topic.h"
-#include "data/data_session.h"
-#include "data/data_stories.h"
-#include "data/data_groups.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_user.h"
+#include "data/data_document.h"
 #include "data/data_file_click_handler.h"
+#include "data/data_forum_topic.h"
+#include "data/data_groups.h"
+#include "data/data_media_types.h"
 #include "data/data_message_reactions.h"
+#include "data/data_photo.h"
+#include "data/data_photo_media.h"
+#include "data/data_poll.h"
+#include "data/data_session.h"
+#include "data/data_stories.h"
 #include "data/data_user.h"
-#include "data/stickers/data_custom_emoji.h"
-#include "chat_helpers/message_field.h" // FactcheckFieldIniter.
-#include "core/file_utilities.h"
-#include "core/click_handler_types.h"
-#include "base/platform/base_platform_info.h"
-#include "base/call_delayed.h"
-#include "settings/sections/settings_premium.h"
-#include "window/window_peer_menu.h"
-#include "window/window_controller.h"
-#include "window/window_session_controller.h"
+#include "history/view/controls/history_view_suggest_options.h"
+#include "history/view/media/menu/history_view_poll_menu.h"
+#include "history/view/media/history_view_media.h"
+#include "history/view/media/history_view_save_document_action.h"
+#include "history/view/media/history_view_web_page.h"
+#include "history/view/reactions/history_view_reactions_list.h"
+#include "history/view/history_view_cursor_state.h"
+#include "history/view/history_view_list_widget.h"
+#include "history/view/history_view_reaction_preview.h"
+#include "history/view/history_view_schedule_box.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
+#include "history/history_item_helpers.h"
+#include "history/history_item_text.h"
 #include "info/statistics/info_statistics_widget.h"
+#include "info/info_memento.h"
+#include "iv/editor/iv_editor_session.h"
+#include "iv/iv_rich_message_html_export.h"
 #include "lang/lang_keys.h"
-#include "core/application.h"
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_instance.h"
+#include "menu/menu_item_download_files.h"
+#include "menu/menu_item_rate_transcribe.h"
+#include "menu/menu_item_rate_transcribe_session.h"
+#include "menu/menu_send.h"
+#include "menu/menu_timecode_action.h"
+#include "settings/sections/settings_premium.h"
 #include "spellcheck/spellcheck_types.h"
 #include "iv/iv_instance.h" 
 #include "core/msg_extra_state.h"
 #include "facades.h"
 #include "apiwrap.h"
+#include "tgw/tgw_log_box.h"
+#include "tgw/tgw_selection.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/boxes/edit_factcheck_box.h"
+#include "ui/boxes/report_box_graphics.h"
+#include "ui/boxes/show_or_premium_box.h"
+#include "ui/controls/delete_message_context_action.h"
+#include "ui/controls/who_reacted_context_action.h"
+#include "ui/effects/ripple_animation.h"
+#include "ui/image/image.h"
+#include "ui/text/format_song_document_name.h"
+#include "ui/text/format_values.h"
+#include "ui/text/text_utilities.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/fields/input_field.h"
+#include "ui/widgets/menu/menu_action.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/menu/menu_common.h"
+#include "ui/widgets/menu/menu_multiline_action.h"
+#include "ui/widgets/menu/menu_separator.h"
+#include "ui/widgets/pill_tabs.h"
+#include "ui/widgets/popup_menu.h"
+#include "ui/delayed_activation.h"
+#include "ui/dynamic_image.h"
+#include "ui/dynamic_thumbnails.h"
+#include "ui/painter.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
+#include "ui/ui_utility.h"
+#include "window/window_controller.h"
+#include "window/window_peer_menu.h"
+#include "window/window_session_controller.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 #include "styles/style_boxes.h"
@@ -1228,12 +1283,10 @@ bool AddViewRepliesAction(
 	const auto highlightId = topicRootId ? item->id : 0;
 	const auto phrase = topicRootId
 		? tr::lng_replies_view_topic(tr::now)
-		: (repliesCount > 0)
-		? tr::lng_replies_view(
+		: tr::lng_replies_view(
 			tr::now,
 			lt_count,
-			repliesCount)
-		: tr::lng_replies_view_thread(tr::now);
+			repliesCount);
 	const auto controller = list->controller();
 	const auto history = item->history();
 	menu->addAction(phrase, crl::guard(controller, [=] {
@@ -2373,7 +2426,7 @@ void FillContextMenuItems(
 	// if (hasWhoReactedItem) {
 	// 	AddWhoReactedAction(result, list, item, list->controller());
 	// }
-	if (request.overSelection
+	if ((request.overSelection || (item && list->hasWidgetSelection(item)))
 		&& !list->hasCopyRestrictionForSelected()
 		&& !list->getSelectedText().empty()) {
 		const auto text = request.selectedItems.empty()
@@ -2484,6 +2537,7 @@ void FillContextMenuItems(
 				}, &st::menuIconTranslate);
 			}
 		}
+		Tgw::AddLogAction(result, view, list->controller()->uiShow());
 	}
 
 	AddCopyLinkAction(result, link);
@@ -3410,6 +3464,7 @@ void ShowWhoReactedMenu(
 				context,
 				st::whoReadMenu);
 			(*menu)->lifetime().add(base::take(lifetime));
+			Tgw::ListSelection::Watch(context, menu->get());
 		}
 		filler->populate(
 			menu->get(),
@@ -3454,13 +3509,6 @@ std::vector<StickerSetIdentifier> CollectEmojiPacks(
 			if (entity.type() == EntityType::CustomEmoji) {
 				const auto data = Data::ParseCustomEmojiData(entity.data());
 				push(data);
-			}
-		}
-		break;
-	case EmojiPacksSource::Reactions:
-		for (const auto &reaction : item->reactions()) {
-			if (const auto customId = reaction.id.custom()) {
-				push(customId);
 			}
 		}
 		break;
@@ -3514,19 +3562,11 @@ void AddEmojiPacksAction(
 					TextWithEntities{ name },
 					tr::rich);
 			}
-			[[fallthrough]];
-		case EmojiPacksSource::Reactions:
-			return name.text.isEmpty()
-				? tr::lng_context_animated_reactions_many(
-					tr::now,
-					lt_count,
-					count,
-					tr::rich)
-				: tr::lng_context_animated_reactions(
-					tr::now,
-					lt_name,
-					TextWithEntities{ name },
-					tr::rich);
+			return tr::lng_context_animated_reactions_many(
+				tr::now,
+				lt_count,
+				count,
+				tr::rich);
 		case EmojiPacksSource::PollOption:
 			return name.text.isEmpty()
 				? tr::lng_context_animated_poll_option_many(

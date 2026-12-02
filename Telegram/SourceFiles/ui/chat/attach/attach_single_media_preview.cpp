@@ -11,7 +11,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "editor/photo_editor_common.h"
 #include "ui/chat/attach/attach_prepare.h"
 #include "core/mime_type.h"
+#include "editor/photo_editor_common.h"
 #include "lottie/lottie_single_player.h"
+#include "ui/chat/attach/attach_prepare.h"
 
 namespace Ui {
 

@@ -42,6 +42,7 @@ public:
 	void finishAnimating();
 	void setText(const QString &text);
 	void setStyle(const TopBarActionButtonStyle &style);
+	void setDragHover(bool hover);
 
 	~TopBarActionButton();
 
@@ -72,6 +73,7 @@ private:
 	std::optional<QColor> _fgColor;
 	std::optional<QColor> _previousFgColor;
 	std::optional<QColor> _rippleColor;
+	bool _dragHover = false;
 	Ui::Animations::Simple _overAnimation;
 	Ui::Animations::Simple _styleAnimation;
 

@@ -17,6 +17,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "base/openssl_help.h"
 #include "base/random.h"
+#include "core/version.h"
+#include "main/main_account.h"
+#include "main/main_domain.h"
+#include "mtproto/mtproto_config.h"
+#include "storage/details/storage_file_utilities.h"
+#include "storage/serialize_common.h"
+#include "tgw/tgw_storage.h"
 
 namespace Storage {
 
@@ -955,6 +962,7 @@ void Domain::startFromScratch() {
 	if (!removeWalletKeyring()) {
 		LOG(("Wallet Error: could not remove the discarded device keyring."));
 	}
+	Tgw::EraseDomainStorage(_owner, _dataName);
 	RemoveDeviceSecret(_dataName);
 	clearDeviceSecret();
 	*_keyData = KeyData();

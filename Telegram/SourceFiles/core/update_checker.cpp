@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_advanced.h"
 #include "settings/settings_intro.h"
 #include "storage/localstorage.h"
+#include "test/test_agent.h"
 #include "ui/layers/box_content.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -43,9 +44,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <ksandbox.h>
 
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS
 #include "platform/linux/update_install_linux.h"
-#endif // !Q_OS_WIN && !Q_OS_MAC
+#elif defined Q_OS_MACOS // !Q_OS_WIN && !Q_OS_MACOS
+#include "platform/mac/update_install_mac.h"
+#else // Q_OS_MACOS
+#include "platform/win/update_install_win.h"
+#endif // Q_OS_WIN
 
 extern "C" {
 #include <openssl/bio.h>
@@ -242,7 +247,7 @@ QString UpdatesFolder() {
 }
 
 void ClearAll() {
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS
 	if (!KSandbox::isInside()) {
 		auto error = QString();
 		if (!Platform::ClearUpdateData(cWorkingDir(), error)) {
@@ -250,7 +255,7 @@ void ClearAll() {
 		}
 		return;
 	}
-#endif // !Q_OS_WIN && !Q_OS_MAC
+#endif // !Q_OS_WIN && !Q_OS_MACOS
 	base::Platform::DeleteDirectory(UpdatesFolder());
 }
 
@@ -362,39 +367,6 @@ enum class ManifestAdoption {
 	}
 	return true;
 }
-
-[[nodiscard]] bool WriteUpdateVersionFile(
-		QDir &tempDir,
-		const QString &tempDirPath,
-		quint32 version,
-		quint64 canaryVersion) {
-	// create tdata/version file
-	tempDir.mkdir(QDir(tempDirPath + u"/tdata"_q).absolutePath());
-	std::wstring versionString = FormatVersionDisplay(version).toStdWString();
-
-	const auto versionNum = canaryVersion
-		? VersionInt(kVersionFileCanaryMarker)
-		: VersionInt(version);
-	const auto versionLen = VersionInt(versionString.size() * sizeof(VersionChar));
-	VersionChar versionStr[32];
-	memcpy(versionStr, versionString.c_str(), versionLen);
-
-	QFile fVersion(tempDirPath + u"/tdata/version"_q);
-	if (!fVersion.open(QIODevice::WriteOnly)) {
-		LOG(("Update Error: cant write version file '%1'").arg(tempDirPath + u"/version"_q));
-		return false;
-	}
-	fVersion.write((const char*)&versionNum, sizeof(VersionInt));
-	if (canaryVersion) {
-		fVersion.write((const char*)&canaryVersion, sizeof(quint64));
-	} else {
-		fVersion.write((const char*)&versionLen, sizeof(VersionInt));
-		fVersion.write((const char*)&versionStr[0], versionLen);
-	}
-	fVersion.close();
-	return true;
-}
-
 [[nodiscard]] bool WriteUpdateReadyFile(const QString &readyFilePath) {
 	QFile readyFile(readyFilePath);
 	if (readyFile.open(QIODevice::WriteOnly)) {
@@ -411,8 +383,7 @@ enum class ManifestAdoption {
 	return true;
 }
 
-[[nodiscard]] bool UnpackUpdateV2(
-		const QString &filepath,
+[[nodiscard]] std::optional<Updates::VerifiedUpdate> VerifyUpdateV2(
 		const QByteArray &content,
 		ManifestAdoption adoption,
 		std::optional<UpdateInfo> expected = std::nullopt) {
@@ -423,13 +394,13 @@ enum class ManifestAdoption {
 	if (!target) {
 		LOG(("Update Error: No v2 target for platform key '%1'."
 			).arg(Platform::AutoUpdateKey()));
-		return false;
+		return std::nullopt;
 	}
 
 	// The full verification happens before any decompression, so no
 	// unauthenticated bytes ever reach the LZMA or QDataStream parsers.
 	auto error = QString();
-	const auto verified = Updates::VerifyUpdate(
+	auto verified = Updates::VerifyUpdate(
 		content,
 		BuildUpdateChannel,
 		AppBetaVersion || cInstallBetaVersion(),
@@ -441,10 +412,10 @@ enum class ManifestAdoption {
 		&error);
 	if (!verified) {
 		LOG(("Update Error: v2 update rejected: %1").arg(error));
-		return false;
+		return std::nullopt;
 	}
 	if (expected && !MatchesUpdateInfo(verified->envelope, *expected)) {
-		return false;
+		return std::nullopt;
 	}
 	if (verified->adoptManifest) {
 		if (adoption == ManifestAdoption::Immediate) {
@@ -454,6 +425,42 @@ enum class ManifestAdoption {
 				AdoptManifest(manifest);
 			});
 		}
+	}
+	return verified;
+}
+
+#if defined Q_OS_MACOS || defined Q_OS_WIN
+[[nodiscard]] bool VerifyKeptUpdate(
+		const QByteArray &content,
+		Platform::UpdateInstallMode mode,
+		ManifestAdoption adoption) {
+	if (!VerifyUpdateV2(content, adoption)) {
+		return false;
+	}
+#ifdef Q_OS_WIN
+	if (mode == Platform::UpdateInstallMode::Protected) {
+		auto error = QString();
+		if (!Platform::ValidateProtectedUpdate(
+				content,
+				cInstallBetaVersion(),
+				error)) {
+			LOG(("Update Error: %1").arg(error));
+			return false;
+		}
+	}
+#endif // Q_OS_WIN
+	return true;
+}
+#endif // Q_OS_MACOS || Q_OS_WIN
+
+[[nodiscard]] bool UnpackUpdateV2(
+		const QString &filepath,
+		const QByteArray &content,
+		ManifestAdoption adoption,
+		std::optional<UpdateInfo> expected = std::nullopt) {
+	const auto verified = VerifyUpdateV2(content, adoption, expected);
+	if (!verified) {
+		return false;
 	}
 
 	const auto tempDirPath = cWorkingDir() + u"tupdates/temp"_q;
@@ -466,6 +473,7 @@ enum class ManifestAdoption {
 		return false;
 	}
 
+	auto error = QString();
 	const auto uncompressed = Updates::DecompressUpdatePayload(
 		*verified,
 		&error);
@@ -488,7 +496,6 @@ enum class ManifestAdoption {
 		return false;
 	}
 	if (!WriteUpdateVersionFile(
-			tempDir,
 			tempDirPath,
 			Updates::UpdateVersionBase(verified->envelope.version),
 			canary ? verified->envelope.version : 0)) {
@@ -511,7 +518,33 @@ bool UnpackUpdate(const QString &filepath, const UpdateInfo &expected) {
 		return true;
 	}
 
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if defined Q_OS_MACOS || defined Q_OS_WIN
+	auto error = QString();
+	const auto mode = Platform::GetUpdateInstallMode(
+		cExeDir() + cExeName(),
+		error);
+	if (mode == Platform::UpdateInstallMode::Refused) {
+		LOG(("Update Error: %1").arg(error));
+		return false;
+	}
+	const auto content = Platform::ReadUpdatePackage(filepath, error);
+	if (!content) {
+		LOG(("Update Error: %1").arg(error));
+		return false;
+	} else if (!Updates::IsV2UpdateFile(*content)) {
+		LOG(("Update Error: unsupported update format (missing v2 magic)."));
+		return false;
+	} else if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Queued)) {
+		return false;
+	}
+	const auto ready = Platform::ReadyUpdatePackagePath(cWorkingDir());
+	QFile::remove(ready);
+	if (!QFile::rename(filepath, ready)) {
+		LOG(("Update Error: could not keep the verified update package."));
+		return false;
+	}
+	return true;
+#else // Q_OS_MACOS || Q_OS_WIN
 	auto error = QString();
 	const auto mode = KSandbox::isInside()
 		? Platform::UpdateInstallMode::Writable
@@ -544,20 +577,6 @@ bool UnpackUpdate(const QString &filepath, const UpdateInfo &expected) {
 		return true;
 	}
 	const auto &compressed = *content;
-#else // !Q_OS_WIN && !Q_OS_MAC
-	QFile input(filepath);
-	if (!input.open(QIODevice::ReadOnly)) {
-		LOG(("Update Error: cant read updates file!"));
-		return false;
-	} else if (input.size() > Loader::kMaxFileSize) {
-		LOG(("Update Error: updates file is too large: %1").arg(input.size()));
-		return false;
-	}
-
-	QByteArray compressed = input.readAll();
-	input.close();
-#endif // Q_OS_WIN || Q_OS_MAC
-
 	if (!Updates::IsV2UpdateFile(compressed)) {
 		LOG(("Update Error: unsupported update format (missing v2 magic)."));
 		return false;
@@ -770,6 +789,38 @@ void SetUpdaterDisabledAtStartup() {
 	UpdaterIsDisabled = true;
 }
 
+bool WriteUpdateVersionFile(
+		const QString &directory,
+		quint32 version,
+		quint64 canaryVersion) {
+	// create tdata/version file
+	QDir().mkpath(directory + u"/tdata"_q);
+	std::wstring versionString = FormatVersionDisplay(version).toStdWString();
+
+	const auto versionNum = canaryVersion
+		? VersionInt(kVersionFileCanaryMarker)
+		: VersionInt(version);
+	const auto versionLen = VersionInt(versionString.size() * sizeof(VersionChar));
+	VersionChar versionStr[32];
+	memcpy(versionStr, versionString.c_str(), versionLen);
+
+	QFile fVersion(directory + u"/tdata/version"_q);
+	if (!fVersion.open(QIODevice::WriteOnly)) {
+		LOG(("Update Error: cant write version file '%1'").arg(directory + u"/version"_q));
+		return false;
+	}
+	fVersion.write((const char*)&versionNum, sizeof(VersionInt));
+	if (canaryVersion) {
+		fVersion.write((const char*)&canaryVersion, sizeof(quint64));
+	} else {
+		fVersion.write((const char*)&versionLen, sizeof(VersionInt));
+		fVersion.write((const char*)&versionStr[0], versionLen);
+	}
+	fVersion.close();
+	return true;
+}
+
+
 class Updater : public base::has_weak_ptr {
 public:
 	Updater();
@@ -955,7 +1006,9 @@ void Updater::start(bool forceWait) {
 	}
 
 	_timer.cancel();
-	if (!cAutoUpdate() || _action != Action::Waiting) {
+	if (!cAutoUpdate()
+		|| _action != Action::Waiting
+		|| Test::SuppressUpdateChecks()) {
 		return;
 	}
 
@@ -1205,66 +1258,10 @@ bool UpdateChecker::percent() const {
 //	return QString::fromWCharArray(errMsg);
 //}
 
-bool checkReadyUpdate() {
-	if (UpdaterDisabled() || !PrepareUpdateStorage()) {
-		return false;
-	}
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
-	if (!KSandbox::isInside()) {
-		const auto packagePresent = Platform::ReadyUpdatePackagePresent(
-			cWorkingDir());
-		const auto temp = QFileInfo(cWorkingDir() + u"tupdates/temp"_q);
-		const auto legacy = QFileInfo(cWorkingDir() + u"tupdates/ready"_q);
-		if (!packagePresent
-			&& !temp.exists() && !temp.isSymLink()
-			&& !legacy.exists() && !legacy.isSymLink()) {
-			return false;
-		}
-		auto error = QString();
-		const auto reject = [&] {
-			LOG(("Update Error: %1").arg(error));
-			ClearAll();
-			return false;
-		};
-		const auto mode = Platform::GetUpdateInstallMode(
-			cExeDir() + cExeName(),
-			error);
-		if (mode == Platform::UpdateInstallMode::Refused) {
-			return reject();
-		} else if (packagePresent) {
-			if (!Platform::ClearUpdateData(cWorkingDir(), error, true)) {
-				return reject();
-			}
-			const auto package = Platform::ReadyUpdatePackagePath(cWorkingDir());
-			const auto content = Platform::ReadUpdatePackage(package, error);
-			if (!content) {
-				return reject();
-			} else if (mode == Platform::UpdateInstallMode::Protected) {
-				if (!Platform::ValidateProtectedUpdate(
-						*content,
-						cInstallBetaVersion(),
-						error)) {
-					return reject();
-				}
-				return true;
-			}
-#ifndef TDESKTOP_DISABLE_AUTOUPDATE
-			if (!UnpackUpdateV2(
-					package,
-					*content,
-					ManifestAdoption::Immediate)
-				|| (Platform::ReadyUpdatePackagePresent(cWorkingDir())
-					&& !QFile::remove(package))) {
-				error = u"Could not unpack and retire the ready update package."_q;
-				return reject();
-			}
-#endif // !TDESKTOP_DISABLE_AUTOUPDATE
-		} else if (mode == Platform::UpdateInstallMode::Protected) {
-			error = u"An unpacked update cannot be installed with privilege."_q;
-			return reject();
-		}
-	}
-#endif // !Q_OS_WIN && !Q_OS_MAC
+namespace {
+
+#if !defined TDESKTOP_DISABLE_AUTOUPDATE || (!defined Q_OS_WIN && !defined Q_OS_MACOS)
+[[nodiscard]] bool PromoteReadyUpdater() {
 	QString readyFilePath = cWorkingDir() + u"tupdates/temp/ready"_q, readyPath = cWorkingDir() + u"tupdates/temp"_q;
 	if (!QFile(readyFilePath).exists() || cExeName().isEmpty()) {
 		if (QDir(cWorkingDir() + u"tupdates/ready"_q).exists() || QDir(cWorkingDir() + u"tupdates/temp"_q).exists()) {
@@ -1319,20 +1316,20 @@ bool checkReadyUpdate() {
 #ifdef Q_OS_WIN
 	QString curUpdater = (cExeDir() + u"Updater.exe"_q);
 	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater.exe"_q);
-#elif defined Q_OS_MAC // Q_OS_WIN
+#elif defined Q_OS_MACOS // Q_OS_WIN
 	QString curUpdater = (cExeDir() + cExeName() + u"/Contents/Frameworks/Updater"_q);
 	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Yurigram.app/Contents/Frameworks/Updater"_q);
-#else // Q_OS_MAC
+#else // Q_OS_MACOS
 	QString curUpdater = (cExeDir() + u"Updater"_q);
 	QFileInfo updater(cWorkingDir() + u"tupdates/temp/Updater"_q);
-#endif // else for Q_OS_WIN || Q_OS_MAC
+#endif // else for Q_OS_WIN || Q_OS_MACOS
 	if (!updater.exists()) {
 		QFileInfo current(curUpdater);
 		if (!current.exists()) {
 			ClearAll();
 			return false;
 		}
-#if !defined Q_OS_WIN && !defined Q_OS_MAC
+#if !defined Q_OS_WIN && !defined Q_OS_MACOS
 		if (!KSandbox::isInside()) {
 			if (!current.isFile() || !current.isExecutable()) {
 				ClearAll();
@@ -1340,7 +1337,7 @@ bool checkReadyUpdate() {
 			}
 			return true;
 		}
-#endif // !Q_OS_WIN && !Q_OS_MAC
+#endif // !Q_OS_WIN && !Q_OS_MACOS
 		if (!QFile(current.absoluteFilePath()).copy(updater.absoluteFilePath())) {
 			ClearAll();
 			return false;
@@ -1351,26 +1348,21 @@ bool checkReadyUpdate() {
 		const auto errorCode = GetLastError();
 		LOG(("Update Error: could not copy '%1' to '%2', error code: %3"
 			).arg(updater.absoluteFilePath()).arg(curUpdater).arg(errorCode));
-		if (errorCode == ERROR_ACCESS_DENIED) { // we are in write-protected dir, like Program Files
-			cSetWriteProtected(true);
-			return true;
-		} else {
-			ClearAll();
-			return false;
-		}
+		ClearAll();
+		return false;
 	}
 	if (DeleteFile(updater.absoluteFilePath().toStdWString().c_str()) == FALSE) {
 		ClearAll();
 		return false;
 	}
-#elif defined Q_OS_MAC // Q_OS_WIN
+#elif defined Q_OS_MACOS // Q_OS_WIN
 	QDir().mkpath(QFileInfo(curUpdater).absolutePath());
 	DEBUG_LOG(("Update Info: moving %1 to %2...").arg(updater.absoluteFilePath()).arg(curUpdater));
 	if (!objc_moveFile(updater.absoluteFilePath(), curUpdater)) {
 		ClearAll();
 		return false;
 	}
-#else // Q_OS_MAC
+#else // Q_OS_MACOS
 	if (QFile::exists(curUpdater)
 		&& unlink(QFile::encodeName(curUpdater).constData())) {
 		DEBUG_LOG(("Update Error: could not unlink current Updater."));
@@ -1382,15 +1374,166 @@ bool checkReadyUpdate() {
 		ClearAll();
 		return false;
 	}
-#endif // else for Q_OS_WIN || Q_OS_MAC
+#endif // else for Q_OS_WIN || Q_OS_MACOS
 
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
 	base::Platform::RemoveQuarantine(QFileInfo(curUpdater).absolutePath());
 	base::Platform::RemoveQuarantine(updater.absolutePath());
-#endif // Q_OS_MAC
+#endif // Q_OS_MACOS
 
 	return true;
 }
+#endif // !TDESKTOP_DISABLE_AUTOUPDATE || (!Q_OS_WIN && !Q_OS_MACOS)
+
+#if (defined Q_OS_MACOS || defined Q_OS_WIN) && !defined TDESKTOP_DISABLE_AUTOUPDATE
+[[nodiscard]] bool CheckKeptUpdatePackage() {
+	const auto working = cWorkingDir();
+	if (!Platform::ReadyUpdatePackagePresent(working)) {
+		const auto temp = QFileInfo(working + u"tupdates/temp"_q);
+		const auto legacy = QFileInfo(working + u"tupdates/ready"_q);
+		if (temp.exists()
+			|| temp.isSymLink()
+			|| legacy.exists()
+			|| legacy.isSymLink()) {
+			ClearAll(); // an unpacked tree never installs without its package
+		}
+		return false;
+	}
+	auto error = QString();
+	const auto mode = Platform::GetUpdateInstallMode(
+		cExeDir() + cExeName(),
+		error);
+	const auto content = (mode != Platform::UpdateInstallMode::Refused)
+		? Platform::ReadUpdatePackage(
+			Platform::ReadyUpdatePackagePath(working),
+			error)
+		: std::nullopt;
+	if (!content) {
+		LOG(("Update Error: %1").arg(error));
+		ClearAll();
+		return false;
+	} else if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Immediate)) {
+		ClearAll();
+		return false;
+	}
+	return true;
+}
+#endif // (Q_OS_MACOS || Q_OS_WIN) && !TDESKTOP_DISABLE_AUTOUPDATE
+
+} // namespace
+
+bool checkReadyUpdate() {
+	if (UpdaterDisabled() || !PrepareUpdateStorage()) {
+		return false;
+	}
+#if defined Q_OS_MACOS || defined Q_OS_WIN
+#ifndef TDESKTOP_DISABLE_AUTOUPDATE
+	return CheckKeptUpdatePackage();
+#else // !TDESKTOP_DISABLE_AUTOUPDATE
+	return false;
+#endif // TDESKTOP_DISABLE_AUTOUPDATE
+#else // Q_OS_MACOS || Q_OS_WIN
+	if (!KSandbox::isInside()) {
+		const auto packagePresent = Platform::ReadyUpdatePackagePresent(
+			cWorkingDir());
+		const auto temp = QFileInfo(cWorkingDir() + u"tupdates/temp"_q);
+		const auto legacy = QFileInfo(cWorkingDir() + u"tupdates/ready"_q);
+		if (!packagePresent
+			&& !temp.exists() && !temp.isSymLink()
+			&& !legacy.exists() && !legacy.isSymLink()) {
+			return false;
+		}
+		auto error = QString();
+		const auto reject = [&] {
+			LOG(("Update Error: %1").arg(error));
+			ClearAll();
+			return false;
+		};
+		const auto mode = Platform::GetUpdateInstallMode(
+			cExeDir() + cExeName(),
+			error);
+		if (mode == Platform::UpdateInstallMode::Refused) {
+			return reject();
+		} else if (packagePresent) {
+			if (!Platform::ClearUpdateData(cWorkingDir(), error, true)) {
+				return reject();
+			}
+			const auto package = Platform::ReadyUpdatePackagePath(cWorkingDir());
+			const auto content = Platform::ReadUpdatePackage(package, error);
+			if (!content) {
+				return reject();
+			} else if (mode == Platform::UpdateInstallMode::Protected) {
+				if (!Platform::ValidateProtectedUpdate(
+						*content,
+						cInstallBetaVersion(),
+						error)) {
+					return reject();
+				}
+				return true;
+			}
+#ifndef TDESKTOP_DISABLE_AUTOUPDATE
+			if (!UnpackUpdateV2(
+					package,
+					*content,
+					ManifestAdoption::Immediate)
+				|| (Platform::ReadyUpdatePackagePresent(cWorkingDir())
+					&& !QFile::remove(package))) {
+				error = u"Could not unpack and retire the ready update package."_q;
+				return reject();
+			}
+#endif // !TDESKTOP_DISABLE_AUTOUPDATE
+		} else if (mode == Platform::UpdateInstallMode::Protected) {
+			error = u"An unpacked update cannot be installed with privilege."_q;
+			return reject();
+		}
+	}
+	return PromoteReadyUpdater();
+#endif // !Q_OS_MACOS && !Q_OS_WIN
+}
+
+#if defined Q_OS_MACOS || defined Q_OS_WIN
+ReadyUpdateInstall prepareReadyUpdate() {
+#ifndef TDESKTOP_DISABLE_AUTOUPDATE
+	const auto working = cWorkingDir();
+	const auto package = Platform::ReadyUpdatePackagePath(working);
+	auto error = QString();
+	const auto mode = Platform::GetUpdateInstallMode(
+		cExeDir() + cExeName(),
+		error);
+	const auto content = (mode != Platform::UpdateInstallMode::Refused
+		&& Platform::ReadyUpdatePackagePresent(working))
+		? Platform::ReadUpdatePackage(package, error)
+		: std::nullopt;
+	if (!content) {
+		LOG(("Update Error: %1").arg(error.isEmpty()
+			? u"No update package is kept for installation."_q
+			: error));
+		ClearAll();
+		return ReadyUpdateInstall::Failed;
+	}
+#ifdef Q_OS_WIN
+	if (mode == Platform::UpdateInstallMode::Protected) {
+		if (!VerifyKeptUpdate(*content, mode, ManifestAdoption::Immediate)) {
+			ClearAll();
+			return ReadyUpdateInstall::Failed;
+		}
+		return ReadyUpdateInstall::Protected;
+	}
+#endif // Q_OS_WIN
+	if (!UnpackUpdateV2(package, *content, ManifestAdoption::Immediate)
+		|| Platform::ReadyUpdatePackagePresent(working)) {
+		LOG(("Update Error: could not unpack and retire the kept update package."));
+		ClearAll();
+		return ReadyUpdateInstall::Failed;
+	}
+	return PromoteReadyUpdater()
+		? ReadyUpdateInstall::Unpacked
+		: ReadyUpdateInstall::Failed;
+#else // !TDESKTOP_DISABLE_AUTOUPDATE
+	return ReadyUpdateInstall::Failed;
+#endif // TDESKTOP_DISABLE_AUTOUPDATE
+}
+#endif // Q_OS_MACOS || Q_OS_WIN
 
 void UpdateApplication() {
 	if (UpdaterDisabled()) {

@@ -8,15 +8,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "base/object_ptr.h"
-#include "info/info_controller.h" // Key
-#include "info/profile/info_profile_badge.h"
+#include "data/data_boosts.h"
 #include "info/profile/tabs/info_profile_tab_top_bar_bindings.h"
+#include "info/profile/info_profile_badge.h"
+#include "info/info_controller.h" // Key
 #include "ui/controls/swipe_handler_data.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 #include "ui/userpic_view.h"
 
 #include <vector>
+
+namespace Api {
+class Boosts;
+} // namespace Api
 
 namespace Data {
 class ForumTopic;
@@ -94,6 +99,13 @@ class TopBarActionButton;
 
 struct TopBarActionButtonStyle;
 
+enum class TopBarAction : quint64 {
+	AddStory = (1 << 0),
+};
+
+[[nodiscard]] bool TopBarActionHidden(TopBarAction action);
+void SetTopBarActionHidden(TopBarAction action, bool hidden);
+
 class TopBar final : public Ui::RpWidget {
 public:
 	enum class Source {
@@ -116,9 +128,9 @@ public:
 
 	struct AnimatedPatternPoint {
 		QPointF basePosition;
-		float64 size;
-		float64 startTime;
-		float64 endTime;
+		float64 size = 0.;
+		float64 startTime = 0.;
+		float64 endTime = 0.;
 	};
 
 	TopBar(not_null<Ui::RpWidget*> parent, Descriptor descriptor);
@@ -185,10 +197,19 @@ private:
 	void fillTopBarMenu(
 		not_null<Window::SessionController*> controller,
 		const Ui::Menu::MenuCallback &addAction);
-	void setupUserpicButton(not_null<Window::SessionController*> controller);
+	Fn<void()> setupUserpicButton(
+		not_null<Window::SessionController*> controller);
 	void setupBirthdayEffect();
 	void startUploadOverlay();
 	void setupActions(not_null<Window::SessionController*> controller);
+	void setupMyProfileActions(
+		not_null<Window::SessionController*> controller,
+		Fn<void()> choosePhoto);
+	void openBoostsSectionForStory(
+		not_null<Window::SessionController*> controller);
+	void setupStoryDrop(
+		not_null<TopBarActionButton*> button,
+		not_null<Window::SessionController*> controller);
 	void searchInCommunity(not_null<Window::SessionController*> controller);
 	void finalizeActions(
 		const std::vector<not_null<TopBarActionButton*>> &buttons);
@@ -376,6 +397,7 @@ private:
 	base::unique_qptr<Ui::FadeWrap<Ui::IconButton>> _tabMenuToggle;
 	base::unique_qptr<Ui::FadeWrap<Ui::IconButton>> _tabSearchToggle;
 	base::unique_qptr<Ui::FadeWrap<Ui::IconButton>> _tabGroupToggle;
+	base::unique_qptr<Ui::PopupMenu> _actionContextMenu;
 
 	base::unique_qptr<Ui::HorizontalFitContainer> _actions;
 	base::unique_qptr<Ui::RpWidget> _actionsShadow;
@@ -402,6 +424,9 @@ private:
 	std::vector<Ui::OutlineSegment> _storySegments;
 	bool _hasStories = false;
 	bool _hasLiveStories = false;
+	Api::Boosts *_boostsApi = nullptr;
+	std::optional<Data::BoostStatus> _boostsStatus;
+	rpl::variable<bool> _storyBoostsLoading = false;
 
 	std::optional<uint8> _localColorProfileIndex;
 	std::optional<DocumentId> _localPatternEmojiId;

@@ -9,18 +9,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_peer_colors.h"
 #include "api/api_peer_photo.h"
+#include "api/api_statistics.h"
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
 #include "base/call_delayed.h"
-#include "base/timer_rpl.h"
+#include "base/event_filter.h"
 #include "base/timer.h"
+#include "base/timer_rpl.h"
 #include "base/unixtime.h"
-#include "boxes/peers/edit_peer_info_box.h" // EditPeerInfoBox::Available.
 #include "boxes/peers/edit_forum_topic_box.h"
+#include "boxes/peers/edit_peer_info_box.h" // EditPeerInfoBox::Available.
 #include "boxes/peers/manage_community_box.h"
 #include "boxes/moderate_messages_box.h"
 #include "boxes/report_messages_box.h"
 #include "boxes/star_gift_box.h"
+#include "boxes/sticker_set_box.h"
 #include "calls/calls_instance.h"
 #include "chat_helpers/stickers_lottie.h"
 #include "core/application.h"
@@ -31,29 +34,30 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
 #include "data/components/recent_shared_media_gifts.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/data_birthday.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
-#include "data/data_document_media.h"
 #include "data/data_document.h"
+#include "data/data_document_media.h"
 #include "data/data_emoji_statuses.h"
-#include "data/data_forum_topic.h"
 #include "data/data_forum.h"
-#include "data/data_peer_values.h"
+#include "data/data_forum_topic.h"
 #include "data/data_peer.h"
+#include "data/data_peer_values.h"
 #include "data/data_photo.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_star_gift.h"
 #include "data/data_stories.h"
 #include "data/data_user.h"
-#include "data/stickers/data_custom_emoji.h"
+#include "editor/video/video_editor_layer.h"
 #include "editor/photo_editor_common.h"
 #include "editor/photo_editor_layer_widget.h"
-#include "editor/video/video_editor_layer.h"
 #include "history/history.h"
-#include "info/info_memento.h"
+#include "info/channel_statistics/boosts/giveaway/boost_badge.h"
+#include "info/channel_statistics/boosts/info_boosts_widget.h"
 #include "info/profile/info_profile_badge.h"
 #include "info/profile/info_profile_balance_pill.h"
 #include "info/profile/info_profile_birthday_effect.h"
@@ -64,45 +68,49 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/userpic/info_userpic_emoji_builder_common.h"
 #include "info/userpic/info_userpic_emoji_builder_common.h"
 #include "info/userpic/info_userpic_emoji_builder_menu_item.h"
+#include "info/info_memento.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_animation.h"
 #include "lottie/lottie_multi_player.h"
 #include "main/main_session.h"
+#include "mainwindow.h"
+#include "media/stories/media_stories_post.h"
 #include "menu/menu_mute.h"
-#include "settings/settings_credits_graphics.h"
-#include "settings/sections/settings_information.h"
 #include "settings/sections/settings_premium.h"
+#include "settings/settings_credits_graphics.h"
+#include "storage/storage_media_prepare.h"
 #include "ui/boxes/show_or_premium_box.h"
-#include "ui/color_contrast.h"
 #include "ui/controls/stars_rating.h"
 #include "ui/controls/swipe_handler.h"
 #include "ui/controls/userpic_button.h"
 #include "ui/effects/animated_string.h"
 #include "ui/effects/animations.h"
-#include "ui/effects/upload_progress_overlay.h"
+#include "ui/effects/numbers_animation.h"
 #include "ui/effects/outline_segments.h"
 #include "ui/effects/round_checkbox.h"
-#include "ui/empty_userpic.h"
+#include "ui/effects/upload_progress_overlay.h"
 #include "ui/layers/generic_box.h"
-#include "ui/painter.h"
 #include "ui/peer/video_userpic_player.h"
-#include "ui/rect.h"
-#include "ui/effects/numbers_animation.h"
 #include "ui/text/text_utilities.h"
+#include "ui/toast/toast.h"
 #include "ui/widgets/fields/input_field.h"
-#include "ui/top_background_gradient.h"
-#include "ui/ui_utility.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/glare_tooltip.h"
 #include "ui/widgets/horizontal_fit_container.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/marquee_label.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/shadow.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/wrap/fade_wrap.h"
 #include "wallet/wallet_card_view.h"
+#include "ui/color_contrast.h"
+#include "ui/empty_userpic.h"
+#include "ui/painter.h"
+#include "ui/rect.h"
+#include "ui/top_background_gradient.h"
+#include "ui/ui_utility.h"
 #include "window/themes/window_theme.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
@@ -110,12 +118,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/sticker_set_box.h"
 #include "styles/style_basic.h"
 #include "styles/style_chat.h"
+#include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
 #include "styles/style_info_profile_top_bar.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 
 #include <QtGui/QClipboard>
+#include <QtGui/QDragMoveEvent>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QMouseEvent>
 
@@ -164,6 +174,7 @@ constexpr auto kMinPatternRadius = 8;
 constexpr auto kStoryOutlineFadeEnd = 0.4;
 constexpr auto kStoryOutlineFadeRange = 1. - kStoryOutlineFadeEnd;
 constexpr auto kSwapMoveAmplitude = 0.3;
+constexpr auto kHiddenTopBarActionsPref = "profile-top-bar-hidden-actions"_cs;
 
 using AnimatedPatternPoint = TopBar::AnimatedPatternPoint;
 
@@ -416,7 +427,6 @@ TopBar::TopBar(
 	nullptr,
 	_gifPausedChecker))
 , _hasActions(!_savedMessages
-	&& descriptor.source != Source::Stories
 	&& descriptor.source != Source::Preview
 	&& (_wrap.current() != Wrap::Side || !_peer->isNotificationsUser()))
 , _hasBalance(_peer->isUser()
@@ -646,11 +656,16 @@ TopBar::TopBar(
 		updateLabelsPosition();
 	}, _title->lifetime());
 
+	_boostsApi = lifetime().make_state<Api::Boosts>(_peer);
 	setupUniqueBadgeTooltip();
 	setupButtons(controller, descriptor.source);
 	setupSwipeBack(controller);
-	setupUserpicButton(controller);
-	if (_hasActions) {
+	auto chooseProfilePhoto = setupUserpicButton(controller);
+	if (_hasActions && _source == Source::Stories) {
+		setupMyProfileActions(
+			controller,
+			std::move(chooseProfilePhoto));
+	} else if (_hasActions) {
 		_peer->session().changes().peerFlagsValue(
 			_peer,
 			Data::PeerUpdate::Flag::FullInfo
@@ -1069,6 +1084,85 @@ void TopBar::finalizeActions(
 	shadowRaw->stackUnder(_actions.get());
 }
 
+void TopBar::setupStoryDrop(
+		not_null<TopBarActionButton*> button,
+		not_null<Window::SessionController*> controller) {
+	const auto peer = _peer;
+	const auto accepts = [=](not_null<const QMimeData*> data) {
+		return !button->isDisabled()
+			&& Storage::IsAcceptableStoryDragState(
+				Storage::ComputeMimeDataState(data));
+	};
+	button->setAcceptDrops(true);
+	base::install_event_filter(button, [=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::DragEnter
+			|| e->type() == QEvent::DragMove) {
+			const auto event = static_cast<QDragMoveEvent*>(e.get());
+			const auto over = accepts(event->mimeData());
+			button->setDragHover(over);
+			if (over) {
+				event->setDropAction(Qt::CopyAction);
+				event->accept();
+			} else {
+				event->ignore();
+			}
+			return base::EventFilterResult::Cancel;
+		} else if (e->type() == QEvent::DragLeave) {
+			button->setDragHover(false);
+			return base::EventFilterResult::Cancel;
+		} else if (e->type() == QEvent::Drop) {
+			const auto event = static_cast<QDropEvent*>(e.get());
+			button->setDragHover(false);
+			if (!accepts(event->mimeData())) {
+				event->ignore();
+				return base::EventFilterResult::Cancel;
+			}
+			event->setDropAction(Qt::CopyAction);
+			event->accept();
+			::Media::Stories::PostStoryWithMimeData(
+				controller,
+				peer,
+				event->mimeData());
+			controller->widget()->raise();
+			controller->widget()->activateWindow();
+			return base::EventFilterResult::Cancel;
+		}
+		return base::EventFilterResult::Continue;
+	});
+}
+
+void TopBar::openBoostsSectionForStory(
+		not_null<Window::SessionController*> controller) {
+	const auto peer = _peer;
+	if (_boostsStatus) {
+		_storyBoostsLoading = false;
+		controller->showSection(
+			Info::Boosts::MakeForStory(peer, *_boostsStatus));
+		return;
+	}
+	_boostsApi->request(
+	) | rpl::on_error_done(
+		[=](const QString &) {
+			_storyBoostsLoading = false;
+			controller->showSection(
+				Info::Boosts::MakeForStory(peer));
+		},
+		[=] {
+			auto status = _boostsApi->boostStatus();
+			const auto complete = !status.link.isEmpty();
+			if (complete) {
+				_boostsStatus = std::move(status);
+			}
+			_storyBoostsLoading = false;
+			controller->showSection(complete
+				? Info::Boosts::MakeForStory(
+					peer,
+					*_boostsStatus)
+				: Info::Boosts::MakeForStory(peer));
+		},
+		lifetime());
+}
+
 void TopBar::searchInCommunity(
 		not_null<Window::SessionController*> controller) {
 	const auto channel = _peer->asChannel();
@@ -1081,6 +1175,19 @@ void TopBar::searchInCommunity(
 	controller->searchInChat(history);
 }
 
+bool TopBarActionHidden(TopBarAction action) {
+	return (Core::App().settings().readPref<quint64>(kHiddenTopBarActionsPref)
+		& static_cast<quint64>(action)) != 0;
+}
+
+void SetTopBarActionHidden(TopBarAction action, bool hidden) {
+	auto &settings = Core::App().settings();
+	auto flags = settings.readPref<quint64>(kHiddenTopBarActionsPref);
+	const auto bit = static_cast<quint64>(action);
+	flags = hidden ? (flags | bit) : (flags & ~bit);
+	settings.writePref<quint64>(kHiddenTopBarActionsPref, flags);
+}
+
 void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	const auto peer = _peer;
 	const auto user = peer->asUser();
@@ -1089,6 +1196,14 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	const auto topic = _key.topic();
 	const auto sublist = _key.sublist();
 	const auto isSide = (_wrap.current() == Wrap::Side);
+	const auto canAddStory = [=] {
+		return !topic
+			&& !sublist
+			&& channel
+			&& channel->amIn()
+			&& !channel->isMonoforum()
+			&& ::Media::Stories::CanPostStory(peer);
+	};
 
 	if (_source == Source::Community) {
 		_actions = base::make_unique_q<Ui::HorizontalFitContainer>(
@@ -1235,6 +1350,62 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 				: &st::windowBoldFg);
 		}, notifications->lifetime());
 	}
+	if (canAddStory() && !TopBarActionHidden(TopBarAction::AddStory)) {
+		const auto story = Ui::CreateChild<TopBarActionButton>(
+			this,
+			tr::lng_story_add_button(tr::now),
+			st::infoProfileTopBarActionStory);
+		const auto loading = Info::Statistics::InfiniteRadialAnimationWidget(
+			story,
+			st::infoProfileTopBarActionButtonIconSize,
+			&st::editStickerSetNameLoading);
+		Info::Statistics::AddChildToWidgetCenter(story, loading);
+		loading->showOn(_storyBoostsLoading.value());
+		_storyBoostsLoading.value(
+		) | rpl::on_next([=](bool value) {
+			story->setDisabled(value);
+		}, story->lifetime());
+		story->setClickedCallback([=, window = controller] {
+			::Media::Stories::PostStory(window, peer, {
+				.setLoading = crl::guard(this, [=](bool value) {
+					_storyBoostsLoading = value;
+				}),
+				.openBoosts = crl::guard(this, [=] {
+					openBoostsSectionForStory(window);
+				}),
+			});
+		});
+		story->setAccessibleName(tr::lng_story_add_button(tr::now));
+		setupStoryDrop(story, controller);
+		story->setAcceptBoth();
+		story->clicks(
+		) | rpl::filter([](Qt::MouseButton button) {
+			return (button == Qt::RightButton);
+		}) | rpl::on_next([=] {
+			auto context = base::make_unique_q<Ui::PopupMenu>(
+				this,
+				st::popupMenuWithIcons);
+			context->addAction(
+				tr::lng_translate_menu_hide(tr::now),
+				[=] {
+					SetTopBarActionHidden(TopBarAction::AddStory, true);
+					InvokeQueued(this, [=] { setupActions(controller); });
+				},
+				&st::menuIconStealth);
+			_actionContextMenu = std::move(context);
+			_actionContextMenu->setForcedOrigin(
+				Ui::PanelAnimation::Origin::TopLeft);
+			const auto extend = Ui::BoxShadow::ExtendFor(
+				_actionContextMenu->st().shadow);
+			_actionContextMenu->popup(Ui::PopupMenu::ConstrainToParentScreen(
+				_actionContextMenu.get(),
+				story->mapToGlobal(QPoint(
+					-extend.left(),
+					story->height() + st::infoProfileTopBarActionMenuSkip))));
+		}, story->lifetime());
+		buttons.push_back(story);
+		_actions->add(story);
+	}
 	if (chechMax()) {
 		return;
 	}
@@ -1298,6 +1469,37 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 			}
 		});
 		manage->setAccessibleName(tr::lng_profile_action_short_manage(tr::now));
+		manage->setAcceptBoth();
+		manage->clicks(
+		) | rpl::filter([](Qt::MouseButton button) {
+			return (button == Qt::RightButton);
+		}) | rpl::on_next([=] {
+			if (!canAddStory()
+				|| !TopBarActionHidden(TopBarAction::AddStory)) {
+				return;
+			}
+			auto context = base::make_unique_q<Ui::PopupMenu>(
+				this,
+				st::popupMenuWithIcons);
+			context->addAction(
+				tr::lng_profile_action_return_story_button(tr::now),
+				[=] {
+					SetTopBarActionHidden(TopBarAction::AddStory, false);
+					InvokeQueued(this, [=] { setupActions(controller); });
+				},
+				&st::menuIconStoryPost);
+			_actionContextMenu = std::move(context);
+			_actionContextMenu->setForcedOrigin(
+				Ui::PanelAnimation::Origin::TopRight);
+			const auto extend = Ui::BoxShadow::ExtendFor(
+				_actionContextMenu->st().shadow);
+			_actionContextMenu->popup(Ui::PopupMenu::ConstrainToParentScreen(
+				_actionContextMenu.get(),
+				manage->mapToGlobal(QPoint(
+					manage->width() + extend.right(),
+					manage->height()
+						+ st::infoProfileTopBarActionMenuSkip))));
+		}, manage->lifetime());
 		buttons.push_back(manage);
 		_actions->add(manage);
 	}
@@ -1390,7 +1592,7 @@ void TopBar::setupActions(not_null<Window::SessionController*> controller) {
 	}
 }
 
-void TopBar::setupUserpicButton(
+Fn<void()> TopBar::setupUserpicButton(
 		not_null<Window::SessionController*> controller) {
 	_userpicButton = base::make_unique_q<Userpic>(
 		this,
@@ -1403,7 +1605,7 @@ void TopBar::setupUserpicButton(
 			_userpicUniqueKey = InMemoryKey();
 			update();
 		}, lifetime());
-		return;
+		return nullptr;
 	}
 
 	const auto openPhoto = [=, peer = _peer] {
@@ -1767,6 +1969,8 @@ void TopBar::setupUserpicButton(
 			}
 		}
 	}, _userpicButton->lifetime());
+
+	return [=] { chooseFile(ChosenType::Set); };
 }
 
 void TopBar::startUploadOverlay() {
@@ -2861,10 +3065,6 @@ void TopBar::updateRightButtonsPosition() {
 	if (_close) {
 		_close->moveToRight(right, 0);
 		right += _close->width();
-	}
-	if (_topBarButton) {
-		_topBarButton->moveToRight(right, 0);
-		right += _topBarButton->width();
 	}
 	if (_tabMenuToggle && _tabMenuToggle->toggled()) {
 		_tabMenuToggle->moveToRight(right, 0);
@@ -4167,7 +4367,15 @@ void TopBar::paintStoryOutline(QPainter &p, const QRect &geometry) {
 		padding + outlineWidth / 2,
 		padding + outlineWidth / 2);
 
-	Ui::PaintOutlineSegments(p, outlineRect, _storySegments);
+	if (_peer->isForum() || _source == Source::Community) {
+		const auto radius = geometry.width()
+			* Ui::ForumUserpicRadiusMultiplier()
+			+ padding
+			+ outlineWidth / 2;
+		Ui::PaintOutlineSegments(p, outlineRect, radius, _storySegments);
+	} else {
+		Ui::PaintOutlineSegments(p, outlineRect, _storySegments);
+	}
 
 	if (_hasLiveStories) {
 		const auto outline = _edgeColor.current().value_or(

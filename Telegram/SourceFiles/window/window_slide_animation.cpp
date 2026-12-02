@@ -217,6 +217,10 @@ void SlideAnimation::setWithFade(bool withFade) {
 	_withFade = withFade;
 }
 
+void Window::SlideAnimation::setDuration(crl::time duration) {
+	_duration = duration;
+}
+
 void SlideAnimation::setRepaintCallback(RepaintCallback &&callback) {
 	_repaintCallback = std::move(callback);
 }
@@ -246,6 +250,8 @@ void SlideAnimation::start() {
 		: transition();
 	const auto duration = fromBottom
 		? (st::slideDuration * 2)
+		: _duration
+		? _duration
 		: smooth
 		? (st::slideDuration * 3 / 2)
 		: st::slideDuration;

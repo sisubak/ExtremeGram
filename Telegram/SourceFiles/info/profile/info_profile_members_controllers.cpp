@@ -18,13 +18,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "ui/text/format_values.h"
 #include "ui/unread_badge.h"
+#include "info/profile/info_profile_values.h"
 #include "lang/lang_keys.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "styles/style_info.h"
 #include "styles/style_chat.h"
 #include "styles/style_dialogs_layout.h"
+#include "ui/unread_badge.h"
 #include "styles/style_boxes.h"
+#include "styles/style_info.h"
 #include "styles/style_widgets.h"
 
 namespace Info {
@@ -132,6 +135,13 @@ QSize MemberListRow::tagSize() const {
 QSize MemberListRow::rightActionSize() const {
 	const auto tag = tagSize();
 	const auto remove = removeSize();
+	if (tag.isEmpty() && !remove.isEmpty()) {
+		// Without a tag the remove pill keeps to the name line.
+		const auto &st = st::defaultPeerListItem;
+		const auto top = st.namePosition.y()
+			+ (st.nameStyle.font->height - remove.height()) / 2;
+		return QSize(remove.width(), top + remove.height());
+	}
 	const auto w = std::max(tag.width(), remove.width());
 	return (w > 0)
 		? QSize(w, st::defaultPeerListItem.height)

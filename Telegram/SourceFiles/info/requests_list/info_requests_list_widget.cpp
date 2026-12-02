@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/widgets/scroll_area.h"
 #include "ui/search_field_controller.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/buttons.h"
@@ -195,7 +196,7 @@ void InnerWidget::peerListFinishSelectedRowsBunch() {
 
 void InnerWidget::peerListSetDescription(
 		object_ptr<Ui::FlatLabel> description) {
-	description.destroy();
+	_list->setDescription(std::move(description));
 }
 
 std::shared_ptr<Main::SessionShow> InnerWidget::peerListUiShow() {

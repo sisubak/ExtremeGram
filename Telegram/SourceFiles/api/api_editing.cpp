@@ -7,10 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "api/api_editing.h"
 
-#include "apiwrap.h"
 #include "api/api_media.h"
 #include "api/api_text_entities.h"
+#include "apiwrap.h"
 #include "base/random.h"
+#include "boxes/abstract_box.h" // Ui::show().
 #include "core/application.h"
 #include "custom/autistic/autistic_antiayu.h"
 #include "ui/boxes/confirm_box.h"
@@ -32,7 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_response.h"
-#include "boxes/abstract_box.h" // Ui::show().
+#include "ui/boxes/confirm_box.h"
 
 namespace Api {
 namespace {
