@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "boxes/peers/edit_participants_box.h"
 #include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -27,6 +29,23 @@ namespace {
 
 constexpr auto kRestoreCooldownMs = crl::time(3000);
 constexpr auto kFailBackoffMs = crl::time(30000);
+
+[[nodiscard]] QString CurrentRank(
+		not_null<PeerData*> peer,
+		UserId userId) {
+	if (const auto channel = peer->asChannel()) {
+		if (const auto info = channel->mgInfo.get()) {
+			const auto i = info->memberRanks.find(userId);
+			return (i != end(info->memberRanks)) ? i->second : QString();
+		}
+	} else if (const auto chat = peer->asChat()) {
+		const auto i = chat->memberRanks.find(userId);
+		if (i != end(chat->memberRanks)) {
+			return i->second;
+		}
+	}
+	return QString();
+}
 
 } // namespace
 
@@ -52,6 +71,29 @@ EternalTags::EternalTags(not_null<Main::Session*> session)
 		}
 		scheduleRestore(change.peer, change.user, j->second);
 	}, _lifetime);
+
+	_session->changes().peerUpdates(
+		Data::PeerUpdate::Flag::Members
+	) | rpl::on_next([=](const Data::PeerUpdate &update) {
+		reconcile(update.peer);
+	}, _lifetime);
+}
+
+void EternalTags::reconcile(not_null<PeerData*> peer) {
+	const auto i = _ranks.find(peer->id);
+	if (i == end(_ranks)) {
+		return;
+	}
+	for (const auto &[userId, desiredRank] : i->second) {
+		const auto key = Key{ peer->id, userId };
+		if (CurrentRank(peer, userId) == desiredRank) {
+			_deferredRestores.remove(key);
+			continue;
+		}
+		if (const auto user = _session->data().userLoaded(userId)) {
+			scheduleRestore(peer, user, desiredRank);
+		}
+	}
 }
 
 void EternalTags::scheduleRestore(

@@ -101,8 +101,10 @@ void ShowOriginalHistory(not_null<HistoryItem*> item) {
 	}));
 }
 
-int OrigPillHeight() {
-	return st::msgServiceFont->height + 8;
+int OrigQuoteHeight() {
+	return st::messageQuoteStyle.padding.top()
+		+ st::msgFont->height
+		+ st::messageQuoteStyle.padding.bottom();
 }
 
 int OrigTopSkip() {
@@ -110,7 +112,7 @@ int OrigTopSkip() {
 }
 
 int OrigExtraHeight() {
-	return OrigPillHeight() + OrigTopSkip();
+	return OrigQuoteHeight() + OrigTopSkip();
 }
 
 } // namespace Autistic

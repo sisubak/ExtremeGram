@@ -25,7 +25,7 @@ void RememberOriginal(FullMsgId id, TextWithEntities text);
 
 void ShowOriginalHistory(not_null<HistoryItem*> item);
 
-[[nodiscard]] int OrigPillHeight();
+[[nodiscard]] int OrigQuoteHeight();
 [[nodiscard]] int OrigTopSkip();
 [[nodiscard]] int OrigExtraHeight();
 

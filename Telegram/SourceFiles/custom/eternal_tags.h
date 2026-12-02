@@ -47,6 +47,7 @@ private:
 	[[nodiscard]] QString storageFilePath() const;
 	void loadFromDisk();
 	void saveToDisk() const;
+	void reconcile(not_null<PeerData*> peer);
 	void scheduleRestore(
 		not_null<PeerData*> peer,
 		not_null<UserData*> user,

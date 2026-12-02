@@ -56,7 +56,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/text/text_extended_data.h"
-#include "ui/text/text_utilities.h"
+#include "ui/text/text.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 //#include "ui/round_rect.h"
@@ -3457,74 +3457,35 @@ void Message::paintText(
 		.useFullWidth = true,
 		.linePostprocess = linePostprocess ? &*linePostprocess : nullptr,
 	});
-	// Autistic "orig": the pre-edit text snapshot as a quote line below.
+	// Autistic "orig": the pre-edit text snapshot as a stock quote block.
 	if (Autistic::ShowOrigFor(data())) {
 		if (const auto original = Autistic::OriginalFor(data()->fullId())) {
-			const auto label = tr::lng_extremegram_orig_before(tr::now);
-			const auto barWidth = st::msgReplyBarSize.width();
-			const auto barSkip = st::msgReplyBarSkip;
-			const auto labelGap = 6;
-			const auto chipPad = 5;
-			const auto pillHeight = Autistic::OrigPillHeight();
-			const auto top = trect.y()
+			const auto quoteTop = trect.y()
 				+ textHeightFor(trect.width())
 				+ Autistic::OrigTopSkip();
-			const auto left = trect.x();
-			const auto available = trect.width();
-			const auto textTop = top + (pillHeight - st::msgServiceFont->height) / 2;
-			p.setFont(st::msgServiceFont);
-			const auto labelWidth = st::msgServiceFont->width(label);
-			const auto textLeft = left + barWidth + barSkip;
-			const auto chipWidth = labelWidth + chipPad * 2;
+			const auto quoteRect = QRect(
+				trect.x(),
+				quoteTop,
+				trect.width(),
+				Autistic::OrigQuoteHeight());
+			const auto &quoteSt = st::messageQuoteStyle;
+			const auto cache = context.quoteCache(
+				contentColorCollectible(),
+				contentColorIndex());
+			Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
+			Ui::Text::FillQuotePaint(p, quoteRect, *cache, quoteSt);
+			const auto padding = quoteSt.padding;
 			const auto textWidth = std::max(
 				0,
-				left + available - textLeft - chipWidth - labelGap);
-			const auto text = st::msgServiceFont->elided(
+				quoteRect.width() - padding.left() - padding.right());
+			const auto text = st::msgFont->elided(
 				original->text,
 				textWidth);
-			const auto accent = stm->msgReplyBarColor->c;
-
-			auto background = accent;
-			background.setAlphaF(0.10);
-			p.setPen(Qt::NoPen);
-			p.setBrush(background);
-			p.drawRoundedRect(
-				QRect(left, top, available, pillHeight),
-				6,
-				6);
-			p.setBrush(accent);
-			p.drawRoundedRect(
-				QRect(
-					left,
-					top + 3,
-					barWidth,
-					std::max(1, pillHeight - 6)),
-				barWidth / 2.0,
-				barWidth / 2.0);
-
-			auto chip = accent;
-			chip.setAlphaF(0.22);
-			p.setBrush(chip);
-			p.drawRoundedRect(
-				QRect(
-					textLeft,
-					textTop - 1,
-					chipWidth,
-					st::msgServiceFont->height + 2),
-				3,
-				3);
-			p.setPen(accent);
+			p.setFont(st::msgFont);
+			p.setPen(stm->historyTextFg);
 			p.drawTextLeft(
-				textLeft + chipPad,
-				textTop,
-				width(),
-				label);
-			auto textColor = stm->msgServiceFg->c;
-			textColor.setAlphaF(0.9);
-			p.setPen(textColor);
-			p.drawTextLeft(
-				textLeft + chipWidth + labelGap,
-				textTop,
+				quoteRect.x() + padding.left(),
+				quoteRect.y() + padding.top(),
 				width(),
 				text);
 		}
@@ -4545,7 +4506,7 @@ TextState Message::textState(
 				&& point.y() < trect.y()
 					+ textHeightFor(trect.width())
 					+ Autistic::OrigTopSkip()
-					+ Autistic::OrigPillHeight()
+					+ Autistic::OrigQuoteHeight()
 				&& point.x() >= trect.x()
 				&& point.x() < trect.x() + trect.width()) {
 				result.link = std::make_shared<LambdaClickHandler>(
