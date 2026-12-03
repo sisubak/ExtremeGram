@@ -1249,7 +1249,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_change_title" = "Enter Passcode";
 "lng_passcode_unlock_about" = "Unlock Telegram to continue.";
 "lng_passcode_device_mismatch_title" = "Profile is bound to another device";
-"lng_passcode_device_mismatch_about" = "This local profile was protected on another device, so its passcode cannot open it here.\n\nTo use ExtremeGram on this computer, delete the local data and log in again. Local chats and cache will be lost.";
+"lng_passcode_device_mismatch_about" = "This local profile was protected on another device, so its passcode cannot open it here.\n\nIf you have a backup of the device secret file {path} made on this machine, restore it next to tdata. Otherwise delete the local data and log in again. Local chats and cache will be lost.";
 "lng_passcode_device_mismatch_delete" = "Delete local data";
 "lng_passcode_device_mismatch_quit" = "Close";
 "lng_passcode_corrupt_key_title" = "Local profile cannot be read";

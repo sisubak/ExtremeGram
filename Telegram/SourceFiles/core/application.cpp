@@ -603,7 +603,11 @@ void Application::showDeviceMismatch() {
 		return;
 	}
 	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
-		.text = tr::lng_passcode_device_mismatch_about(),
+		.text = tr::lng_passcode_device_mismatch_about(
+			tr::now,
+			lt_path,
+			QDir::toNativeSeparators(
+				Storage::DeviceSecretPath(_domain->local().dataName()))),
 		.confirmed = crl::guard(this, [=](Fn<void()> close) {
 			const auto result = deleteDeviceBoundData();
 			if (result != DeleteLocalDataResult::Success) {
