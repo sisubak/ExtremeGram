@@ -300,7 +300,7 @@ void BotStatsOverlayWidget::paintEvent(QPaintEvent *) {
 	auto cardBg = st::windowBgOver->c;
 	cardBg.setAlphaF(tokens.cardAlpha);
 	if (tokens.accentWashAlpha > 0 && tokens.accent.isValid()) {
-		const auto wash = tokens.accentWashAlpha / 100.0;
+		const auto wash = tokens.accentWashAlpha / 255.0;
 		const auto mix = [wash](float64 base, float64 target) {
 			return base + (target - base) * wash;
 		};

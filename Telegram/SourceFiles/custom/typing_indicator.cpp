@@ -218,7 +218,7 @@ void TypingIndicator::paintEvent(QPaintEvent *e) {
 	const auto tokens = DesignTokensForCurrentMode();
 	if (tokens.accentWashAlpha > 0 && tokens.accent.isValid()) {
 		auto wash = tokens.accent;
-		wash.setAlphaF(tokens.accentWashAlpha / 640.0);
+		wash.setAlpha(tokens.accentWashAlpha);
 		p.fillRect(
 			0,
 			st::lineWidth,
