@@ -26,6 +26,7 @@ struct DesignTokens {
 	int radiusId = 10;
 	float64 cardAlpha = 0.94;
 	int accentWashAlpha = 0;
+	float64 botCardAccentMix = 0.;
 	QColor accent = QColor();
 	bool chatListCards = false;
 	bool denseChatList = false;

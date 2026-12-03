@@ -69,6 +69,7 @@ DesignTokens DesignTokensForCurrentMode() {
 		if (const auto accent = ModeAccent(mode)) {
 			tokens.accent = *accent;
 			tokens.accentWashAlpha = 18;
+			tokens.botCardAccentMix = 0.18;
 		}
 		return tokens;
 	case 2:
@@ -79,6 +80,7 @@ DesignTokens DesignTokensForCurrentMode() {
 		if (const auto accent = ModeAccent(mode)) {
 			tokens.accent = *accent;
 			tokens.accentWashAlpha = 30;
+			tokens.botCardAccentMix = 0.30;
 		}
 		return tokens;
 	default:

@@ -110,6 +110,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/premium_limits_box.h"
 #include "ui/accessible/ui_accessible_factory.h"
 #include "ui/boxes/confirm_box.h"
+#include "ui/toast/toast.h"
 #include "styles/style_layers.h"
 #include "core/cached_webview_availability.h"
 #include "test/test_agent.h"
@@ -597,8 +598,12 @@ void Application::showDeviceMismatch() {
 	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
 		.text = tr::lng_passcode_device_mismatch_about(),
 		.confirmed = crl::guard(this, [=](Fn<void()> close) {
+			if (!deleteDeviceBoundData()) {
+				Ui::Toast::Show(
+					tr::lng_passcode_local_data_delete_failed(tr::now));
+				return;
+			}
 			close();
-			deleteDeviceBoundData();
 			Core::Quit();
 		}),
 		.cancelled = crl::guard(this, [=](Fn<void()> close) {
@@ -623,8 +628,12 @@ void Application::showCorruptKeyData() {
 	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
 		.text = tr::lng_passcode_corrupt_key_about(),
 		.confirmed = crl::guard(this, [=](Fn<void()> close) {
+			if (!deleteDeviceBoundData()) {
+				Ui::Toast::Show(
+					tr::lng_passcode_local_data_delete_failed(tr::now));
+				return;
+			}
 			close();
-			deleteDeviceBoundData();
 			Core::Quit();
 		}),
 		.cancelled = crl::guard(this, [=](Fn<void()> close) {
@@ -638,16 +647,19 @@ void Application::showCorruptKeyData() {
 	}));
 }
 
-void Application::deleteDeviceBoundData() {
+bool Application::deleteDeviceBoundData() {
 	const auto folder = cWorkingDir() + u"tdata"_q;
 	Custom::SelfDefense::PauseKeyFiles();
 	base::Platform::DeleteDirectory(folder);
 	Custom::SelfDefense::ResumeKeyFiles();
 	if (QFileInfo::exists(folder)) {
 		LOG(("App Error: could not delete the local data."));
-		return;
+		return false;
 	}
-	Storage::RemoveDeviceSecret(_domain->local().dataName());
+	if (!Storage::RemoveDeviceSecret(_domain->local().dataName())) {
+		LOG(("App Error: could not remove the device secret."));
+	}
+	return true;
 }
 
 void Application::startSettingsAndBackground() {

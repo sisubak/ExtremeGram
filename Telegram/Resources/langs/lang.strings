@@ -1256,6 +1256,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_corrupt_key_about" = "The local key file uses a newer format or is damaged, so this version cannot open it. The files were left unchanged.\n\nClose the app and keep the data, or delete the local profile and log in again. Local chats and cache will be lost.";
 "lng_passcode_corrupt_key_delete" = "Delete local data";
 "lng_passcode_corrupt_key_quit" = "Close";
+"lng_passcode_local_data_delete_failed" = "Could not delete the local data. Close ExtremeGram and remove the tdata folder manually.";
 "lng_passcode_device_bound_remove" = "This profile is bound to this device. The local passcode cannot be removed.";
 "lng_passcode_device_bound_lock" = "This profile is bound to this device. The app lock cannot be turned off.";
 "lng_extremegram_close_blocked_title" = "ExtremeGram is being closed";

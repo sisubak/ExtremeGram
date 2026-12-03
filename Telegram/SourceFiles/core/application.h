@@ -387,7 +387,7 @@ private:
 	void startDomain();
 	void showDeviceMismatch();
 	void showCorruptKeyData();
-	void deleteDeviceBoundData();
+	bool deleteDeviceBoundData();
 	void startEmojiImageLoader();
 	void startSystemDarkModeViewer();
 	void startMediaView();
