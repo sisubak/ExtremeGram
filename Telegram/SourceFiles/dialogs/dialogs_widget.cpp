@@ -2895,7 +2895,6 @@ void Widget::updateStoriesVisibility(anim::type animated) {
 		_stories = nullptr;
 	}
 	updateTopBarActionsVisibility(animated);
-	updateLockUnlockVisibility(anim::type::normal);
 	if (!_stories) {
 		return;
 	}

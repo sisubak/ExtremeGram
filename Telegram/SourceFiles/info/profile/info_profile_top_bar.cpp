@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/stories/media_stories_post.h"
 #include "menu/menu_mute.h"
 #include "settings/sections/settings_premium.h"
+#include "settings/sections/settings_information.h"
 #include "settings/settings_credits_graphics.h"
 #include "storage/storage_media_prepare.h"
 #include "ui/boxes/show_or_premium_box.h"

@@ -488,7 +488,10 @@ namespace Media {
 	}
 
 	const auto inStream = input->streams[streamId];
-	auto decCtx = MakeCodecPointer({ .stream = inStream });
+	auto decCtx = MakeCodecPointer({
+		.parameters = inStream->codecpar,
+		.timeBase = inStream->time_base,
+	});
 	if (!decCtx) {
 		return {};
 	}

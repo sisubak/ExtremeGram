@@ -176,15 +176,6 @@ private:
 
 };
 
-std::shared_ptr<Updater> GetUpdaterInstance() {
-	if (const auto result = UpdaterInstance.lock()) {
-		return result;
-	}
-	const auto result = std::make_shared<Updater>();
-	UpdaterInstance = result;
-	return result;
-}
-
 [[nodiscard]] int UpdateMetadataMessageId() {
 	const auto platform = Platform::AutoUpdateKey();
 	constexpr auto messages = std::array{
@@ -586,7 +577,8 @@ bool UnpackUpdate(const QString &filepath, const UpdateInfo &expected) {
 		compressed,
 		ManifestAdoption::Queued,
 		expected);
-#else // !TDESKTOP_DISABLE_AUTOUPDATE
+#endif // Q_OS_MACOS || Q_OS_WIN
+#else // TDESKTOP_DISABLE_AUTOUPDATE
 	return false;
 #endif // TDESKTOP_DISABLE_AUTOUPDATE
 }
@@ -887,6 +879,15 @@ private:
 	rpl::lifetime _lifetime;
 
 };
+
+std::shared_ptr<Updater> GetUpdaterInstance() {
+	if (const auto result = UpdaterInstance.lock()) {
+		return result;
+	}
+	const auto result = std::make_shared<Updater>();
+	UpdaterInstance = result;
+	return result;
+}
 
 Updater::Updater()
 : _timer([=] { check(); })

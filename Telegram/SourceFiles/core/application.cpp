@@ -1862,7 +1862,6 @@ void Application::closeWindow(not_null<Window::Controller*> window) {
 	}
 	const auto stackIt = ranges::find(_windowStack, window);
 	auto next = (Window::Controller*)nullptr;
-	auto nextPrimary = (Window::Controller*)nullptr;
 	const auto consider = [&](not_null<Window::Controller*> candidate) {
 		if (candidate == window
 			|| _closingAsyncWindows.contains(candidate.get())) {
@@ -1872,12 +1871,6 @@ void Application::closeWindow(not_null<Window::Controller*> window) {
 			|| (next->widget()->isHidden()
 				&& !candidate->widget()->isHidden())) {
 			next = candidate;
-		}
-		if (candidate->isPrimary()
-			&& (!nextPrimary
-				|| (nextPrimary->widget()->isHidden()
-					&& !candidate->widget()->isHidden()))) {
-			nextPrimary = candidate;
 		}
 	};
 	for (const auto &candidate : ranges::views::reverse(_windowStack)) {

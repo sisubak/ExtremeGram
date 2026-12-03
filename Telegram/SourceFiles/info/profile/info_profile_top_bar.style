@@ -42,6 +42,24 @@ infoLayerTopBarBlackMenu: IconButton(infoLayerTopBarMenu) {
 	iconOver: icon {{ "title_menu_dots", windowBoldFg }};
 	ripple: universalRippleAnimation;
 }
+infoTopBarBlackEdit: IconButton(infoTopBarMenu) {
+	width: 48px;
+	icon: icon {{ "menu/edit", windowBoldFg }};
+	iconOver: icon {{ "menu/edit", windowBoldFg }};
+	iconPosition: point(8px, -1px);
+	rippleAreaPosition: point(0px, 6px);
+	ripple: universalRippleAnimation;
+}
+infoLayerTopBarBlackEdit: IconButton(infoLayerTopBarClose) {
+	width: 44px;
+	height: infoLayerTopBarHeight - 2px;
+	icon: icon {{ "menu/edit", windowBoldFg }};
+	iconOver: icon {{ "menu/edit", windowBoldFg }};
+	iconPosition: point(10px, -1px);
+	rippleAreaSize: 42px;
+	rippleAreaPosition: point(1px, 6px);
+	ripple: universalRippleAnimation;
+}
 infoTopBarColoredSearch: IconButton(infoTopBarSearch) {
 	icon: icon {{ "top_bar_search", groupCallMembersFg }};
 	iconOver: icon {{ "top_bar_search", groupCallMembersFg }};
