@@ -924,12 +924,14 @@ int PeerListRow::paintNameIconGetWidth(
 		|| _isVerifyCodesChat) {
 		return 0;
 	}
+	auto &detector = Custom::ClientBadgeFor(&peer()->owner().session());
+	const auto clientReserve = detector.badgeWidth(peer());
 	const auto badgeWidth = _badge.drawGetWidth(p, {
 		.peer = peer(),
 		.rectForName = QRect(
 			nameLeft,
 			nameTop,
-			availableWidth,
+			std::max(availableWidth - clientReserve, 0),
 			st::semiboldFont->height),
 		.nameWidth = nameWidth,
 		.outerWidth = outerWidth,
@@ -952,8 +954,6 @@ int PeerListRow::paintNameIconGetWidth(
 	});
 	_statusIconRect = _badge.emojiStatusRect();
 	auto added = badgeWidth;
-	auto &detector = Custom::ClientBadgeFor(&peer()->owner().session());
-	const auto clientReserve = detector.badgeWidth(peer());
 	if (clientReserve) {
 		const auto nameAvailable = std::max(
 			availableWidth - clientReserve - badgeWidth,

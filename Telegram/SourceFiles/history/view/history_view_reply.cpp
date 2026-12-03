@@ -1065,7 +1065,7 @@ void Reply::paint(
 							_namePeer,
 							inBubble
 								? stm->msgBg->c
-								: st->msgServiceBg->c,
+								: context.imageStyle()->msgServiceBg->c,
 							nameFg,
 							gradient);
 					}

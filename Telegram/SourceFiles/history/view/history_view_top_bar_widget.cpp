@@ -790,12 +790,14 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			nameleft += skip + st::dialogsChatTypeSkip;
 			namewidth -= skip + st::dialogsChatTypeSkip;
 		}
+		auto &clientBadge = Custom::ClientBadgeFor(&_controller->session());
+		const auto clientBadgeWidth = clientBadge.badgeWidth(namePeer);
 		const auto badgeWidth = _titleBadge.drawGetWidth(p, {
 			.peer = namePeer,
 			.rectForName = QRect(
 				nameleft,
 				nametop,
-				namewidth,
+				std::max(namewidth - clientBadgeWidth, 0),
 				st::msgNameStyle.font->height),
 			.nameWidth = _title.maxWidth(),
 			.outerWidth = width(),
@@ -810,10 +812,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.paused = _controller->isGifPausedAtLeastFor(
 				Window::GifPauseReason::Any),
 		});
-		namewidth -= badgeWidth;
-		auto &clientBadge = Custom::ClientBadgeFor(&_controller->session());
-		const auto clientBadgeWidth = clientBadge.badgeWidth(namePeer);
-		namewidth = std::max(namewidth - clientBadgeWidth, 0);
+		namewidth = std::max(namewidth - badgeWidth - clientBadgeWidth, 0);
 
 		const auto gradient = Custom::NicknameGradientFor(
 			&_controller->session()).configFor(namePeer);

@@ -153,7 +153,7 @@ void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {
 			colors.set(type, *accent);
 		}
 	} else {
-		if (backup.startsWith(QByteArray("EG1"))) {
+		if (backup.left(3) == QByteArray("EG1")) {
 			if (!colors.setFromSerialized(backup.mid(3))) {
 				for (const auto type : {
 					EmbeddedType::DayBlue,
