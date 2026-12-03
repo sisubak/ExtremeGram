@@ -118,6 +118,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtCore/QFileInfo>
+#include <QtCore/QDir>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QScreen>
 
@@ -609,7 +610,12 @@ void Application::showDeviceMismatch() {
 				Ui::Toast::Show(
 					result == DeleteLocalDataResult::FolderRemains
 					? tr::lng_passcode_local_data_delete_failed(tr::now)
-					: tr::lng_passcode_device_secret_delete_failed(tr::now));
+					: tr::lng_passcode_device_secret_delete_failed(
+						tr::now,
+						lt_path,
+						QDir::toNativeSeparators(
+							Storage::DeviceSecretPath(
+								_domain->local().dataName()))));
 				return;
 			}
 			close();
@@ -642,7 +648,12 @@ void Application::showCorruptKeyData() {
 				Ui::Toast::Show(
 					result == DeleteLocalDataResult::FolderRemains
 					? tr::lng_passcode_local_data_delete_failed(tr::now)
-					: tr::lng_passcode_device_secret_delete_failed(tr::now));
+					: tr::lng_passcode_device_secret_delete_failed(
+						tr::now,
+						lt_path,
+						QDir::toNativeSeparators(
+							Storage::DeviceSecretPath(
+								_domain->local().dataName()))));
 				return;
 			}
 			close();

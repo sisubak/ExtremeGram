@@ -126,13 +126,11 @@ bool Domain::tryPasscode(
 					const auto state = startWith(std::move(derived));
 					correct = (state == Storage::StartResult::Success);
 					if (state == Storage::StartResult::CorruptKeyData) {
-						done(false);
 						crl::on_main(&Core::App(), [=] {
 							Core::App().showCorruptKeyData();
 						});
 						return;
 					} else if (state == Storage::StartResult::DeviceMismatch) {
-						done(false);
 						crl::on_main(&Core::App(), [=] {
 							Core::App().showDeviceMismatch();
 						});
