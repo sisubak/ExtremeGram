@@ -386,6 +386,7 @@ private:
 	void startShortcuts();
 	void startDomain();
 	void showDeviceMismatch();
+	void showCorruptKeyData();
 	void deleteDeviceBoundData();
 	void startEmojiImageLoader();
 	void startSystemDarkModeViewer();

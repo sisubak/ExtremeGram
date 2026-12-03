@@ -105,7 +105,7 @@ const DescriptorList &DescriptorData() {
 			"enhanced/extremegram-bot-mode",
 			{},
 			false,
-			true),
+			false),
 		Bool(OptionId::OnlineSpam, "online_spam",
 			&tr::lng_settings_online_spam, "enhanced/online-spam"),
 		Bool(OptionId::AutoStampAvatar,

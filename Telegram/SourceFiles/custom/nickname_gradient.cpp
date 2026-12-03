@@ -570,12 +570,8 @@ std::optional<NicknameGradientConfig> NicknameGradient::configFor(
 		entry.about = about;
 		entry.config = ParseBioGradient(about);
 	}
-	if (entry.config) {
+	if (entry.config && entry.config->speed > 0) {
 		ensureTimer();
-	} else if (about.isEmpty()
-		&& crl::now() - entry.lastFullRequest > 30 * crl::time(1000)) {
-		entry.lastFullRequest = crl::now();
-		user->updateFull();
 	}
 	return entry.config;
 }
@@ -620,7 +616,7 @@ void NicknameGradient::repaintPeer(PeerId peerId) {
 void NicknameGradient::ensureTimer() {
 	_lastRequest = crl::now();
 	if (!_tickTimer.isActive()) {
-		_tickTimer.callEach(16);
+		_tickTimer.callEach(50);
 	}
 }
 

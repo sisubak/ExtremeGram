@@ -89,6 +89,7 @@ enum class StartResult : uchar {
 	IncorrectPasscode,
 	IncorrectPasscodeLegacy,
 	DeviceMismatch,
+	CorruptKeyData,
 };
 
 enum class SetPasscodeResult : uchar {
@@ -205,7 +206,7 @@ private:
 		Success,
 		IncorrectPasscode,
 		DeviceMismatch,
-		Failed,
+		Corrupt,
 		Empty,
 	};
 

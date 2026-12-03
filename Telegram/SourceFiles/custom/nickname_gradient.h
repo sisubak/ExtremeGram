@@ -78,7 +78,6 @@ private:
 	struct Entry {
 		QString about;
 		std::optional<NicknameGradientConfig> config;
-		crl::time lastFullRequest = 0;
 	};
 
 	void ensureTimer();

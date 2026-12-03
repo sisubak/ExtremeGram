@@ -571,6 +571,9 @@ void Application::startDomain() {
 	if (state == Storage::StartResult::DeviceMismatch) {
 		crl::on_main(this, [=] { showDeviceMismatch(); });
 		return;
+	} else if (state == Storage::StartResult::CorruptKeyData) {
+		crl::on_main(this, [=] { showCorruptKeyData(); });
+		return;
 	}
 	if (state != Storage::StartResult::IncorrectPasscodeLegacy) {
 		// In case of non-legacy passcoded app all global settings are ready.
@@ -609,15 +612,42 @@ void Application::showDeviceMismatch() {
 	}));
 }
 
+// An unreadable key file is not a reason to erase the profile: a newer build
+// may have written a format this one does not know, and the original files
+// may still be openable elsewhere. Deleting the local data happens only after
+// an explicit click in this box.
+void Application::showCorruptKeyData() {
+	if (Core::Quitting()) {
+		return;
+	}
+	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
+		.text = tr::lng_passcode_corrupt_key_about(),
+		.confirmed = crl::guard(this, [=](Fn<void()> close) {
+			close();
+			deleteDeviceBoundData();
+			Core::Quit();
+		}),
+		.cancelled = crl::guard(this, [=](Fn<void()> close) {
+			close();
+			Core::Quit();
+		}),
+		.confirmText = tr::lng_passcode_corrupt_key_delete(),
+		.cancelText = tr::lng_passcode_corrupt_key_quit(),
+		.confirmStyle = &st::attentionBoxButton,
+		.title = tr::lng_passcode_corrupt_key_title(),
+	}));
+}
+
 void Application::deleteDeviceBoundData() {
-	Storage::RemoveDeviceSecret(_domain->local().dataName());
 	const auto folder = cWorkingDir() + u"tdata"_q;
 	Custom::SelfDefense::PauseKeyFiles();
 	base::Platform::DeleteDirectory(folder);
 	Custom::SelfDefense::ResumeKeyFiles();
 	if (QFileInfo::exists(folder)) {
-		LOG(("App Error: could not delete the device-bound local data."));
+		LOG(("App Error: could not delete the local data."));
+		return;
 	}
+	Storage::RemoveDeviceSecret(_domain->local().dataName());
 }
 
 void Application::startSettingsAndBackground() {

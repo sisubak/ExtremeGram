@@ -85,6 +85,13 @@ constexpr auto kMaxWrapCount = quint32(2);
 	return "key_" + dataName;
 }
 
+[[nodiscard]] bool KeyFileExists(const QString &name) {
+	const auto base = BaseGlobalPath() + name;
+	return QFileInfo::exists(base + 's')
+		|| QFileInfo::exists(base + '0')
+		|| QFileInfo::exists(base + '1');
+}
+
 [[nodiscard]] QString ComputeWalletKeyringName(const QString &dataName) {
 	return u"wallet_keyring_"_q + dataName;
 }
@@ -419,10 +426,8 @@ StartResult Domain::start(PasscodeDerivation derived) {
 		return StartResult::IncorrectPasscode;
 	} else if (modern == StartModernResult::DeviceMismatch) {
 		return StartResult::DeviceMismatch;
-	} else if (modern == StartModernResult::Failed) {
-		// startFromScratch() drops a local key startModern() already read.
-		startFromScratch();
-		return StartResult::Success;
+	} else if (modern == StartModernResult::Corrupt) {
+		return StartResult::CorruptKeyData;
 	}
 	auto legacy = std::make_unique<Main::Account>(_owner, _dataName, 0);
 	const auto result = legacy->legacyStart(derived._passcode);
@@ -584,7 +589,9 @@ Domain::StartModernResult Domain::startModern(
 
 	FileReadDescriptor file;
 	if (!ReadFile(file, name, BaseGlobalPath())) {
-		return StartModernResult::Empty;
+		return KeyFileExists(name)
+			? StartModernResult::Corrupt
+			: StartModernResult::Empty;
 	}
 	LOG(("App Info: reading accounts info..."));
 
@@ -592,7 +599,7 @@ Domain::StartModernResult Domain::startModern(
 	auto infoEncrypted = QByteArray();
 	const auto read = ReadKeyData(file.stream, parsed, infoEncrypted);
 	if (read == ReadKeyDataResult::Failed) {
-		return StartModernResult::Failed;
+		return StartModernResult::Corrupt;
 	} else if (read == ReadKeyDataResult::UnsupportedKdf) {
 		return StartModernResult::IncorrectPasscode;
 	}
@@ -618,7 +625,7 @@ Domain::StartModernResult Domain::startModern(
 		} else if (_keyData->legacy) {
 			LOG(("App Error: a legacy key file carries a device binding."));
 			clearDeviceSecret();
-			return StartModernResult::Failed;
+			return StartModernResult::Corrupt;
 		}
 	}
 
@@ -705,8 +712,8 @@ Domain::StartModernResult Domain::startModern(
 	}
 	// An authentic envelope that does not hold a local key cannot be told
 	// from an overwritten open field by the empty start alone, so while a
-	// live passcode wrap survives, asking for it beats resetting what that
-	// passcode still opens, and the file stays untouched for the typed
+	// live passcode wrap survives, asking for it beats discarding a file
+	// that passcode still opens, and the file stays untouched for the typed
 	// retry. Nothing is published yet here - the candidate key and its
 	// verified-open claim are settled below - so returning is all this
 	// refusal has to do.
@@ -719,7 +726,7 @@ Domain::StartModernResult Domain::startModern(
 			return StartModernResult::IncorrectPasscode;
 		}
 		LOG(("App Error: could not read pass-protected key from info file"));
-		return StartModernResult::Failed;
+		return StartModernResult::Corrupt;
 	}
 	_localKey = std::make_shared<MTP::AuthKey>(key);
 	_keyData->openKeyVerified = openKey && openKey->equals(_localKey);
@@ -736,7 +743,7 @@ Domain::StartModernResult Domain::startModern(
 	// its verified-open claim were already published above, so a refusal here
 	// withdraws both, exactly as the earlier refusals leave them, and the file
 	// stays untouched for the typed retry. With no passcode wrap there is no
-	// secret left to ask for, so the scratch recovery keeps that case.
+	// secret left to ask for, so the file is reported as unreadable and kept.
 	if (!DecryptLocal(info, infoEncrypted, _localKey)) {
 		if (derived.empty() && _keyData->passcodeWraps.size() == 1) {
 			LOG(("App Info: the open wrap does not open the accounts info, "
@@ -746,14 +753,14 @@ Domain::StartModernResult Domain::startModern(
 			return StartModernResult::IncorrectPasscode;
 		}
 		LOG(("App Error: could not decrypt info."));
-		return StartModernResult::Failed;
+		return StartModernResult::Corrupt;
 	}
 	LOG(("App Info: reading encrypted info..."));
 	auto count = qint32();
 	info.stream >> count;
 	if (count <= 0 || count > Main::Domain::kMaxAccounts) {
 		LOG(("App Error: bad accounts count: %1").arg(count));
-		return StartModernResult::Failed;
+		return StartModernResult::Corrupt;
 	}
 
 	_oldVersion = file.version;
@@ -790,7 +797,7 @@ Domain::StartModernResult Domain::startModern(
 	}
 	if (sessions.empty()) {
 		LOG(("App Error: no accounts read."));
-		return StartModernResult::Failed;
+		return StartModernResult::Corrupt;
 	}
 
 	if (!info.stream.atEnd()) {
