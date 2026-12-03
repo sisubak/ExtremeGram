@@ -375,11 +375,25 @@ QImage ClientBadgeDetector::AdaptBadgeForSurface(
 				QPointF(-offset, 0.),
 				QPointF(width * 2.0 - offset, 0.));
 			brush.setSpread(QGradient::RepeatSpread);
-			const auto count = int(gradient->colors.size());
-			for (auto i = 0; i != count; ++i) {
-				brush.setColorAt(double(i) / count, gradient->colors[i]);
+			auto colors = gradient->colors;
+			if (surfaceBackground.isValid()) {
+				const auto bgLuma = PerceivedLuminance(surfaceBackground);
+				const auto shift = (bgLuma < 128.0) ? 90 : -90;
+				for (auto &color : colors) {
+					const auto fgLuma = PerceivedLuminance(color);
+					if (std::abs(fgLuma - bgLuma) < 60.0) {
+						color = QColor(
+							std::clamp(color.red() + shift, 0, 255),
+							std::clamp(color.green() + shift, 0, 255),
+							std::clamp(color.blue() + shift, 0, 255));
+					}
+				}
 			}
-			brush.setColorAt(1.0, gradient->colors[0]);
+			const auto count = int(colors.size());
+			for (auto i = 0; i != count; ++i) {
+				brush.setColorAt(double(i) / count, colors[i]);
+			}
+			brush.setColorAt(1.0, colors[0]);
 			p.fillRect(filled.rect(), QBrush(brush));
 			p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
 			p.drawImage(0, 0, scaled);

@@ -233,7 +233,7 @@ void BadgePopup::paintEvent(QPaintEvent *) {
 
 	Ui::Shadow::paint(p, card, width(), st::boxRoundShadow);
 
-	auto border = st::windowActiveTextFg->c;
+	auto border = accentColor();
 	border.setAlphaF(0.3);
 	p.setPen(QPen(border, 1.));
 	p.setBrush(st::boxBg);

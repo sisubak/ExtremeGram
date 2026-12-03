@@ -105,7 +105,7 @@ UserData *MemberListRow::user() const {
 }
 
 bool MemberListRow::clientBadgeAt(QPoint point) const {
-	return _clientBadgeRect.contains(point);
+	return PeerListRow::clientBadgeAt(point);
 }
 
 void MemberListRow::setRefreshCallback(Fn<void()> callback) {
@@ -556,41 +556,16 @@ int MemberListRow::paintNameIconGetWidth(
 		int availableWidth,
 		int outerWidth,
 		bool selected) {
-	auto &detector = Custom::ClientBadgeFor(&peer()->owner().session());
-	const auto clientReserve = detector.badgeWidth(peer());
-	const auto base = PeerListRow::paintNameIconGetWidth(
+	auto added = PeerListRow::paintNameIconGetWidth(
 		p,
 		std::move(repaint),
 		now,
 		nameLeft,
 		nameTop,
 		nameWidth,
-		availableWidth - clientReserve,
+		availableWidth,
 		outerWidth,
 		selected);
-	auto added = base;
-	_clientBadgeRect = QRect();
-	if (clientReserve) {
-		const auto badgeLeft = nameLeft
-			+ std::min(nameWidth, availableWidth - clientReserve - base)
-			+ base;
-		const auto badgeWidth = detector.drawBadgeGetWidth(
-			p,
-			badgeLeft,
-			nameTop,
-			st::msgNameFont->height,
-			peer(),
-			st::boxBg->c,
-			(selected ? st::windowSubTextFgOver : st::windowSubTextFg)->c,
-			Custom::NicknameGradientFor(
-				&peer()->session()).configFor(peer()));
-		_clientBadgeRect = QRect(
-			badgeLeft,
-			nameTop,
-			std::max(badgeWidth, clientReserve),
-			st::msgNameFont->height);
-		added += badgeWidth;
-	}
 	if (!_type.restricted) {
 		return added;
 	}

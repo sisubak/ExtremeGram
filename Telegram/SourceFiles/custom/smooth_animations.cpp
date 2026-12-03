@@ -34,6 +34,10 @@ public:
 			return;
 		}
 		pruneStates();
+		if (_states.find(itemId) == _states.end()
+			&& _states.size() >= kMaxAppearStates) {
+			return;
+		}
 		auto &entry = _states[itemId];
 		if (entry.finished || entry.progress.animating()) {
 			return;
@@ -51,7 +55,7 @@ public:
 			0.0,
 			1.0,
 			kAppearDurationMs,
-			CubicSmoothOut);
+			anim::linear);
 	}
 
 	[[nodiscard]] std::optional<PaintTransform> currentTransform(
@@ -86,9 +90,6 @@ private:
 		}
 		for (const auto &id : finished) {
 			_states.erase(id);
-		}
-		while (_states.size() >= kMaxAppearStates) {
-			_states.erase(_states.begin());
 		}
 	}
 

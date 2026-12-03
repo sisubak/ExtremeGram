@@ -151,7 +151,6 @@ private:
 	std::unique_ptr<Ui::RippleAnimation> _removeRipple;
 	Fn<void()> _refreshCallback;
 	base::Timer _restrictionTimer;
-	QRect _clientBadgeRect;
 	bool _wasHovered = false;
 
 };

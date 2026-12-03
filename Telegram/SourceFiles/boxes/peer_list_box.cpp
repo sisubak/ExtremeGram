@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "boxes/peer_list_section_headers.h"
 #include "boxes/peer_list_section_index.h"
+#include "custom/client_badge_detector.h"
 #include "custom/client_badge_popup.h"
 #include "custom/nickname_gradient.h"
 #include "data/stickers/data_custom_emoji.h"
@@ -915,6 +916,7 @@ int PeerListRow::paintNameIconGetWidth(
 		int outerWidth,
 		bool selected) {
 	_statusIconRect = QRect();
+	_clientBadgeRect = QRect();
 	if (_skipPeerBadge
 		|| special()
 		|| !_savedMessagesStatus.isEmpty()
@@ -922,7 +924,7 @@ int PeerListRow::paintNameIconGetWidth(
 		|| _isVerifyCodesChat) {
 		return 0;
 	}
-	const auto width = _badge.drawGetWidth(p, {
+	const auto badgeWidth = _badge.drawGetWidth(p, {
 		.peer = peer(),
 		.rectForName = QRect(
 			nameLeft,
@@ -949,7 +951,34 @@ int PeerListRow::paintNameIconGetWidth(
 		.paused = false,
 	});
 	_statusIconRect = _badge.emojiStatusRect();
-	return width;
+	auto added = badgeWidth;
+	auto &detector = Custom::ClientBadgeFor(&peer()->owner().session());
+	const auto clientReserve = detector.badgeWidth(peer());
+	if (clientReserve) {
+		const auto nameAvailable = std::max(
+			availableWidth - clientReserve - badgeWidth,
+			0);
+		const auto badgeLeft = nameLeft
+			+ std::min(nameWidth, nameAvailable)
+			+ badgeWidth;
+		const auto painted = detector.drawBadgeGetWidth(
+			p,
+			badgeLeft,
+			nameTop,
+			st::semiboldFont->height,
+			peer(),
+			st::boxBg->c,
+			(selected ? st::windowSubTextFgOver : st::windowSubTextFg)->c,
+			Custom::NicknameGradientFor(
+				&peer()->session()).configFor(peer()));
+		_clientBadgeRect = QRect(
+			badgeLeft,
+			nameTop,
+			std::max(painted, clientReserve),
+			st::semiboldFont->height);
+		added += std::max(painted, clientReserve);
+	}
+	return added;
 }
 
 int PeerListRow::paintNameIconGetLeadingWidth(
@@ -1237,11 +1266,6 @@ PeerListContent::PeerListContent(
 	style::PaletteChanged(
 	) | rpl::on_next([=] {
 		invalidatePixmapsCache();
-	}, lifetime());
-
-	Custom::NicknameGradientFor(&_controller->session()).ticks(
-	) | rpl::on_next([=] {
-		update();
 	}, lifetime());
 
 	_repaintByStatus.setCallback([this] { update(); });
@@ -2281,7 +2305,9 @@ void PeerListContent::paintRowContent(
 		: std::nullopt;
 	if (gradient) {
 		p.setPen(Custom::NicknameGradientFor(
-			&_controller->session()).penFor(*gradient, namew));
+			&_controller->session()).penFor(
+				*gradient,
+				std::min(name.maxWidth(), namew)));
 	} else {
 		p.setPen(anim::pen(st.nameFg, st.nameFgChecked, nameCheckedRatio));
 	}

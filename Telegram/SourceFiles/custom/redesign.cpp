@@ -29,6 +29,7 @@ namespace {
 using Window::Theme::EmbeddedType;
 
 constexpr auto kSwitchDurationMs = 320;
+constexpr auto kBaseAccentsPref = "extremegram/redesign-base-accents";
 
 // The GitHub Actions build is the only compile check, so this module reuses
 // only APIs that are already proven by existing callers: the embedded theme
@@ -136,24 +137,53 @@ void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {
 		EnhancedSettings::Option::RedesignMode));
 	auto &settings = Core::App().settings();
 	auto &colors = settings.themesAccentColors();
-	for (const auto type : {
-		EmbeddedType::DayBlue,
-		EmbeddedType::Default,
-		EmbeddedType::Night,
-		EmbeddedType::NightGreen,
-	}) {
-		if (accent) {
+	const auto backup = settings.readPref<QByteArray>(kBaseAccentsPref);
+	if (accent) {
+		if (backup.isEmpty()) {
+			auto snapshot = QByteArray("EG1");
+			snapshot += colors.serialize();
+			settings.writePref<QByteArray>(kBaseAccentsPref, snapshot);
+		}
+		for (const auto type : {
+			EmbeddedType::DayBlue,
+			EmbeddedType::Default,
+			EmbeddedType::Night,
+			EmbeddedType::NightGreen,
+		}) {
 			colors.set(type, *accent);
+		}
+	} else {
+		if (backup.startsWith(QByteArray("EG1"))) {
+			if (!colors.setFromSerialized(backup.mid(3))) {
+				for (const auto type : {
+					EmbeddedType::DayBlue,
+					EmbeddedType::Default,
+					EmbeddedType::Night,
+					EmbeddedType::NightGreen,
+				}) {
+					colors.clear(type);
+				}
+			}
+			settings.clearPref(kBaseAccentsPref);
 		} else {
-			colors.clear(type);
+			for (const auto type : {
+				EmbeddedType::DayBlue,
+				EmbeddedType::Default,
+				EmbeddedType::Night,
+				EmbeddedType::NightGreen,
+			}) {
+				colors.clear(type);
+			}
 		}
 	}
 	Local::writeSettings();
 	if (Window::Theme::Background()->editingTheme()) {
+		TokensStream().fire({});
 		return;
 	}
 	const auto current = Window::Theme::CurrentEmbeddedType();
 	if (!current) {
+		TokensStream().fire({});
 		return;
 	}
 	for (const auto &scheme : Window::Theme::EmbeddedThemes()) {

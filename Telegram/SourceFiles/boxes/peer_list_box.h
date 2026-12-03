@@ -145,7 +145,7 @@ public:
 	}
 
 	[[nodiscard]] virtual bool clientBadgeAt(QPoint point) const {
-		return false;
+		return _clientBadgeRect.contains(point);
 	}
 	void paintStatusIcon(Painter &p, crl::time now, bool paused);
 
@@ -343,6 +343,7 @@ private:
 	Ui::Text::String _status;
 	Ui::PeerBadge _badge;
 	QRect _statusIconRect;
+	QRect _clientBadgeRect;
 	StatusType _statusType = StatusType::Online;
 	crl::time _statusValidTill = 0;
 	base::flat_set<QChar> _nameFirstLetters;

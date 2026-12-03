@@ -811,12 +811,17 @@ void TopBarWidget::paintTopBar(Painter &p) {
 				Window::GifPauseReason::Any),
 		});
 		namewidth -= badgeWidth;
+		auto &clientBadge = Custom::ClientBadgeFor(&_controller->session());
+		const auto clientBadgeWidth = clientBadge.badgeWidth(namePeer);
+		namewidth = std::max(namewidth - clientBadgeWidth, 0);
 
 		const auto gradient = Custom::NicknameGradientFor(
 			&_controller->session()).configFor(namePeer);
 		if (gradient) {
 			p.setPen(Custom::NicknameGradientFor(
-				&_controller->session()).penFor(*gradient, namewidth));
+				&_controller->session()).penFor(
+					*gradient,
+					std::min(_title.maxWidth(), namewidth)));
 		} else {
 			p.setPen(st::dialogsNameFg);
 		}
@@ -825,14 +830,11 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.availableWidth = namewidth,
 			.elisionLines = 1,
 		});
-		if (Custom::ClientBadgeFor(
-				&_controller->session()).hasCustomClientBadge(namePeer)) {
+		if (clientBadgeWidth > 0) {
 			const auto badgeLeft = nameleft
 				+ std::min(_title.maxWidth(), namewidth)
 				+ badgeWidth;
-			const auto painted = Custom::ClientBadgeFor(
-				&_controller->session()
-			).drawBadgeGetWidth(
+			const auto painted = clientBadge.drawBadgeGetWidth(
 				p,
 				badgeLeft,
 				nametop,

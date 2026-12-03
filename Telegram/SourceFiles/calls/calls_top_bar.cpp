@@ -332,6 +332,14 @@ void TopBar::initControls() {
 		}, _extremeBadge->lifetime());
 		_extremeBadgeShown = Custom::ClientBadgeFor(
 			&user->session()).hasCustomClientBadge(user);
+		Custom::ClientBadgeFor(&user->session()).badgeDetectedChanges(
+		) | rpl::filter([=](PeerId peerId) {
+			return peerId == user->id;
+		}) | rpl::on_next([=] {
+			_extremeBadgeShown = Custom::ClientBadgeFor(
+				&user->session()).hasCustomClientBadge(user);
+			updateControlsGeometry();
+		}, _extremeBadge->lifetime());
 		_extremeBadge->hide();
 		Custom::NicknameGradientFor(&user->session()).ticks(
 		) | rpl::on_next([=] {

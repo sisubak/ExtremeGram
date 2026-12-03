@@ -1022,11 +1022,15 @@ void PaintRow(
 			paintPeerBadge(rowName.maxWidth());
 			badgeWidth = widthBefore - rectForName.width();
 		}
-		const auto nameGradient = Custom::NicknameGradientFor(
-			&from->owner().session()).configFor(from);
+		auto nameGradient = std::optional<Custom::NicknameGradientConfig>();
+		if (!context.active && !context.selected) {
+			nameGradient = Custom::NicknameGradientFor(
+				&from->owner().session()).configFor(from);
+		}
+		const auto nameW = std::min(rowName.maxWidth(), rectForName.width());
 		if (nameGradient) {
 			p.setPen(Custom::NicknameGradientFor(&from->owner().session())
-				.penFor(*nameGradient, rectForName.width()));
+				.penFor(*nameGradient, nameW));
 		} else {
 			p.setPen(context.active
 				? st::dialogsNameFgActive
@@ -1040,9 +1044,6 @@ void PaintRow(
 			.elisionLines = 1,
 		});
 		if (clientBadgeWidth) {
-			const auto nameW = std::min(
-				rowName.maxWidth(),
-				rectForName.width());
 			const auto badgeLeft = rectForName.left() + nameW + badgeWidth;
 			const auto badgePainted = Custom::ClientBadgeFor(
 				&from->owner().session()
@@ -1074,9 +1075,6 @@ void PaintRow(
 				st::dialogsMuteIcon,
 				context.active,
 				context.selected);
-			const auto nameW = std::min(
-				rowName.maxWidth(),
-				rectForName.width());
 			const auto muteLeft = rectForName.left()
 				+ nameW
 				+ badgeWidth

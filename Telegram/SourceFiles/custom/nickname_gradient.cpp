@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
+#include "ui/effects/animations.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
@@ -471,6 +472,9 @@ int GradientPeriodMs(int speed) {
 }
 
 float64 GradientPhase(int speed) {
+	if (anim::Disabled()) {
+		return 0.;
+	}
 	const auto ms = GradientPeriodMs(speed);
 	return ms ? std::fmod((crl::now() % ms) / float64(ms), 1.0) : 0.;
 }
@@ -614,6 +618,10 @@ void NicknameGradient::repaintPeer(PeerId peerId) {
 }
 
 void NicknameGradient::ensureTimer() {
+	if (anim::Disabled()) {
+		_tickTimer.cancel();
+		return;
+	}
 	_lastRequest = crl::now();
 	if (!_tickTimer.isActive()) {
 		_tickTimer.callEach(50);

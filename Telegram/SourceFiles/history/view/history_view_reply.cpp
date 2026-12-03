@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "history/view/history_view_item_preview.h"
 #include "history/history.h"
+#include "custom/client_badge_detector.h"
 #include "custom/nickname_gradient.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
@@ -742,10 +743,15 @@ bool Reply::hasBackgroundEmoji() const {
 }
 
 int Reply::nameIconsSkip() const {
-	return (_hasQuoteIcon
+	auto result = (_hasQuoteIcon
 		? st::messageTextStyle.blockquote.icon.width()
 		: 0)
 		+ (_hasBackgroundEmoji ? st::messageGiftIconSkip : 0);
+	if (_namePeer) {
+		result += Custom::ClientBadgeFor(
+			&_namePeer->owner().session()).badgeWidth(_namePeer);
+	}
+	return result;
 }
 
 int Reply::previewSkip() const {
@@ -1022,20 +1028,21 @@ void Reply::paint(
 					? Custom::NicknameGradientFor(
 						&view->history()->session()).configFor(_namePeer)
 					: std::nullopt;
+				auto nameFg = !inBubble
+					? st->msgImgReplyBarColor()->c
+					: (colorCollectible || colorIndexPlusOne)
+					? FromNameFg(
+						context,
+						colorIndexPlusOne - 1,
+						colorCollectible)
+					: stm->msgServiceFg->c;
 				if (gradient) {
 					p.setPen(Custom::NicknameGradientFor(
 						&view->history()->session()).penFor(
 							*gradient,
-							namew));
+							std::min(_name.maxWidth(), namew)));
 				} else {
-					p.setPen(!inBubble
-						? st->msgImgReplyBarColor()->c
-						: (colorCollectible || colorIndexPlusOne)
-						? FromNameFg(
-							context,
-							colorIndexPlusOne - 1,
-							colorCollectible)
-						: stm->msgServiceFg->c);
+					p.setPen(nameFg);
 				}
 				_name.drawLeftElided(
 					p,
@@ -1044,6 +1051,25 @@ void Reply::paint(
 					namew,
 					w + 2 * x,
 					_nameTwoLines ? 2 : 1);
+				if (!_nameTwoLines && _namePeer) {
+					auto &detector = Custom::ClientBadgeFor(
+						&view->history()->session());
+					if (detector.badgeWidth(_namePeer) > 0) {
+						detector.drawBadgeGetWidth(
+							p,
+							x + st::historyReplyPadding.left()
+								+ previewSkip
+								+ std::min(_name.maxWidth(), namew),
+							y + st::historyReplyPadding.top(),
+							st::msgServiceNameFont->height,
+							_namePeer,
+							inBubble
+								? stm->msgBg->c
+								: st->msgServiceBg->c,
+							nameFg,
+							gradient);
+					}
+				}
 
 				p.setPen(inBubble
 					? stm->historyTextFg
