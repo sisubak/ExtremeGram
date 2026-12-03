@@ -732,11 +732,6 @@ Domain::StartModernResult Domain::startModern(
 	_keyData->openKeyVerified = openKey && openKey->equals(_localKey);
 	openKey = nullptr;
 
-	if (_keyData->legacy) {
-		_keyData->legacyPasscode = !derived.empty();
-		migrateFromLegacy(derived._passcode);
-	}
-
 	// The empty start cannot tell an open wrap that holds another key from a
 	// broken accounts info: only the passcode can, and while a live passcode
 	// wrap survives asking for it is the honest answer. The candidate key and
@@ -804,6 +799,11 @@ Domain::StartModernResult Domain::startModern(
 		info.stream >> active;
 	}
 	_owner->activateFromStorage(active);
+
+	if (_keyData->legacy) {
+		_keyData->legacyPasscode = !derived.empty();
+		migrateFromLegacy(derived._passcode);
+	}
 
 	Ensures(!sessions.empty());
 	return StartModernResult::Success;

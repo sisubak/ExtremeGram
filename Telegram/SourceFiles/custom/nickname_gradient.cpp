@@ -570,7 +570,7 @@ std::optional<NicknameGradientConfig> NicknameGradient::configFor(
 		entry.about = about;
 		entry.config = ParseBioGradient(about);
 	}
-	if (entry.config && entry.config->speed > 0) {
+	if (entry.config) {
 		ensureTimer();
 	}
 	return entry.config;

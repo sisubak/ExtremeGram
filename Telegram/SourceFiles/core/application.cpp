@@ -569,21 +569,27 @@ void Application::showOpenGLCrashNotification() {
 void Application::startDomain() {
 	Custom::SelfDefense::GuardKeyFiles(cDataFile());
 	const auto state = _domain->start(QByteArray());
-	if (state == Storage::StartResult::DeviceMismatch) {
+	switch (state) {
+	case Storage::StartResult::DeviceMismatch:
 		crl::on_main(this, [=] { showDeviceMismatch(); });
 		return;
-	} else if (state == Storage::StartResult::CorruptKeyData) {
+	case Storage::StartResult::CorruptKeyData:
 		crl::on_main(this, [=] { showCorruptKeyData(); });
 		return;
-	}
-	if (state != Storage::StartResult::IncorrectPasscodeLegacy) {
-		// In case of non-legacy passcoded app all global settings are ready.
-		startSettingsAndBackground();
-	}
-	if (state != Storage::StartResult::Success) {
+	case Storage::StartResult::IncorrectPasscodeLegacy:
 		lockByPasscode();
 		DEBUG_LOG(("Application Info: passcode needed..."));
+		return;
+	case Storage::StartResult::IncorrectPasscode:
+		startSettingsAndBackground();
+		lockByPasscode();
+		DEBUG_LOG(("Application Info: passcode needed..."));
+		return;
+	case Storage::StartResult::Success:
+		startSettingsAndBackground();
+		return;
 	}
+	Unexpected("Unknown Storage::StartResult value.");
 }
 
 // A profile whose only wrap is mixed with a device secret that is not here
@@ -598,9 +604,12 @@ void Application::showDeviceMismatch() {
 	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
 		.text = tr::lng_passcode_device_mismatch_about(),
 		.confirmed = crl::guard(this, [=](Fn<void()> close) {
-			if (!deleteDeviceBoundData()) {
+			const auto result = deleteDeviceBoundData();
+			if (result != DeleteLocalDataResult::Success) {
 				Ui::Toast::Show(
-					tr::lng_passcode_local_data_delete_failed(tr::now));
+					result == DeleteLocalDataResult::FolderRemains
+					? tr::lng_passcode_local_data_delete_failed(tr::now)
+					: tr::lng_passcode_device_secret_delete_failed(tr::now));
 				return;
 			}
 			close();
@@ -628,9 +637,12 @@ void Application::showCorruptKeyData() {
 	_lastActivePrimaryWindow->show(Ui::MakeConfirmBox({
 		.text = tr::lng_passcode_corrupt_key_about(),
 		.confirmed = crl::guard(this, [=](Fn<void()> close) {
-			if (!deleteDeviceBoundData()) {
+			const auto result = deleteDeviceBoundData();
+			if (result != DeleteLocalDataResult::Success) {
 				Ui::Toast::Show(
-					tr::lng_passcode_local_data_delete_failed(tr::now));
+					result == DeleteLocalDataResult::FolderRemains
+					? tr::lng_passcode_local_data_delete_failed(tr::now)
+					: tr::lng_passcode_device_secret_delete_failed(tr::now));
 				return;
 			}
 			close();
@@ -647,19 +659,20 @@ void Application::showCorruptKeyData() {
 	}));
 }
 
-bool Application::deleteDeviceBoundData() {
+Application::DeleteLocalDataResult Application::deleteDeviceBoundData() {
 	const auto folder = cWorkingDir() + u"tdata"_q;
 	Custom::SelfDefense::PauseKeyFiles();
 	base::Platform::DeleteDirectory(folder);
 	Custom::SelfDefense::ResumeKeyFiles();
 	if (QFileInfo::exists(folder)) {
 		LOG(("App Error: could not delete the local data."));
-		return false;
+		return DeleteLocalDataResult::FolderRemains;
 	}
 	if (!Storage::RemoveDeviceSecret(_domain->local().dataName())) {
 		LOG(("App Error: could not remove the device secret."));
+		return DeleteLocalDataResult::SecretRemains;
 	}
-	return true;
+	return DeleteLocalDataResult::Success;
 }
 
 void Application::startSettingsAndBackground() {

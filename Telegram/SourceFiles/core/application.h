@@ -326,6 +326,9 @@ public:
 	rpl::producer<bool> passcodeLockChanges() const;
 	rpl::producer<bool> passcodeLockValue() const;
 
+	void showDeviceMismatch();
+	void showCorruptKeyData();
+
 	void lockBySetupEmail();
 	void unlockSetupEmail();
 
@@ -385,9 +388,12 @@ private:
 	void startLocalStorage();
 	void startShortcuts();
 	void startDomain();
-	void showDeviceMismatch();
-	void showCorruptKeyData();
-	bool deleteDeviceBoundData();
+	enum class DeleteLocalDataResult {
+		Success,
+		FolderRemains,
+		SecretRemains,
+	};
+	DeleteLocalDataResult deleteDeviceBoundData();
 	void startEmojiImageLoader();
 	void startSystemDarkModeViewer();
 	void startMediaView();

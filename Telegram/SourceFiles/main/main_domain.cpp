@@ -120,12 +120,28 @@ bool Domain::tryPasscode(
 			if (Core::Quitting()) {
 				return;
 			}
-			const auto correct = (cold == started())
-				? false
-				: cold
-				? (startWith(std::move(derived))
-					== Storage::StartResult::Success)
-				: _local->checkPasscode(std::move(derived));
+			auto correct = false;
+			if (cold != started()) {
+				if (cold) {
+					const auto state = startWith(std::move(derived));
+					correct = (state == Storage::StartResult::Success);
+					if (state == Storage::StartResult::CorruptKeyData) {
+						done(false);
+						crl::on_main(&Core::App(), [=] {
+							Core::App().showCorruptKeyData();
+						});
+						return;
+					} else if (state == Storage::StartResult::DeviceMismatch) {
+						done(false);
+						crl::on_main(&Core::App(), [=] {
+							Core::App().showDeviceMismatch();
+						});
+						return;
+					}
+				} else {
+					correct = _local->checkPasscode(std::move(derived));
+				}
+			}
 			done(correct);
 		}));
 	return true;
