@@ -63,8 +63,9 @@ public:
 	// attempt from one that should start every account. An attempt that
 	// outlives the domain is dropped together with its done.
 	// A corrupt or device-bound cold profile drops done as well: the answer
-	// goes to showCorruptKeyData / showDeviceMismatch, whose every outcome
-	// quits the application, so the lock widget stays disabled until then.
+	// goes to showCorruptKeyData / showDeviceMismatch. Their Delete ends in
+	// Core::Quit(), Close does too; a failed delete keeps the box open, so
+	// the lock widget stays disabled while that box is the only way out.
 	[[nodiscard]] bool tryPasscode(
 		const QByteArray &passcode,
 		Fn<void(bool correct)> done);

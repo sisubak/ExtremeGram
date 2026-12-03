@@ -1249,7 +1249,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_passcode_change_title" = "Enter Passcode";
 "lng_passcode_unlock_about" = "Unlock Telegram to continue.";
 "lng_passcode_device_mismatch_title" = "Profile is bound to a device secret this system lacks";
-"lng_passcode_device_mismatch_about" = "This profile opens only with the device secret created on the machine that made it. That secret is missing or does not match this system.\n\nIf the system was not reinstalled and you still have the device secret file shown below, put it back at exactly this path: {path}. Otherwise delete the local data and log in again. Local chats and cache will be lost.";
+"lng_passcode_device_mismatch_about" = "This profile opens only with the device secret created on the machine that made it. That secret is missing or does not match this system.\n\nIf the system was not reinstalled and you still have the device secret file shown below, put it back at exactly this path: {path}, then close ExtremeGram and start it again. Otherwise delete the local data and log in again. Local chats and cache will be lost.";
 "lng_passcode_device_mismatch_delete" = "Delete local data";
 "lng_passcode_device_mismatch_quit" = "Close";
 "lng_passcode_corrupt_key_title" = "Local profile cannot be read";
