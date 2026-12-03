@@ -1659,7 +1659,7 @@ QImage HistoryInner::renderSelectedMessagesToImage() {
 						st::msgPhotoSize);
 				} else {
 					auto &userpic = _hiddenSenderUserpics[item->id];
-					info->paintCustomUserpic(
+					(void)info->paintCustomUserpic(
 						p,
 						userpic,
 						st::historyPhotoLeft,

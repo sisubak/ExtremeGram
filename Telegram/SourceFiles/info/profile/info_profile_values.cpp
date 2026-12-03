@@ -74,26 +74,6 @@ auto PlainPrimaryUsernameValue(not_null<PeerData*> peer) {
 	}) | rpl::flatten_latest();
 }
 
-void StripExternalLinks(
-		not_null<Main::Session*> session,
-		TextWithEntities &text) {
-	const auto local = [&](const QString &url) {
-		return !UrlRequiresConfirmation(session, QUrl::fromUserInput(url));
-	};
-	const auto notLocal = [&](const EntityInText &entity) {
-		if (entity.type() == EntityType::CustomUrl) {
-			return !local(entity.data());
-		} else if (entity.type() == EntityType::Url) {
-			return !local(text.text.mid(entity.offset(), entity.length()));
-		} else {
-			return false;
-		}
-	};
-	text.entities.erase(
-		ranges::remove_if(text.entities, notLocal),
-		text.entities.end());
-}
-
 } // namespace
 
 rpl::producer<TextWithEntities> StringValue(QString text) {
