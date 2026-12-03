@@ -127,7 +127,8 @@ private:
 		FullMsgId replyToId,
 		Window::SessionController *controller);
 	bool handleStatsCommand(not_null<History*> history);
-	bool stopScan(not_null<History*> history);
+	bool stopScan(PeerId peerId);
+	int stopAllScans();
 	bool handleWhoisCommand(
 		not_null<History*> history,
 		const QString &argsText,

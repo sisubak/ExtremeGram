@@ -18,14 +18,16 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/extremegram-build.yml'
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 jobs:
   build:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:e11e3290000221a77c27b1e033e82808c8104b66ce397681a7f2cd0f7f7c3c4b
     steps:
@@ -103,18 +105,40 @@ jobs:
             ExtremeGram-x86_64.AppImage.sha256
           if-no-files-found: error
           retention-days: 30
+
+  publish-linux:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download AppImage artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir -p dist
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name ExtremeGram-x86_64 \
+            --dir dist
       - name: Publish AppImage release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          cd dist
           tag="build-${GITHUB_RUN_ID}"
           gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "ExtremeGram build ${GITHUB_RUN_ID}" \
             --notes "Automated AppImage build of ${GITHUB_REF_NAME} at ${GITHUB_SHA}." \
             || true
           gh release upload "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
             ExtremeGram-x86_64.AppImage \
             ExtremeGram-x86_64.AppImage.sha256 \
             --clobber
@@ -123,6 +147,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-2022
     timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       # Checkout one level deeper: prepare.py places Libraries/, ThirdParty/
       # and cache_keys/ next to the checkout, so nesting the repo under
@@ -154,6 +182,7 @@ jobs:
           echo "libs=win-libs-${HASH}" >> "$GITHUB_OUTPUT"
           echo "qt=win-qt-${HASH}" >> "$GITHUB_OUTPUT"
       - name: Restore ThirdParty cache
+        id: third
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: TBuild/ThirdParty
@@ -161,6 +190,7 @@ jobs:
           restore-keys: |
             win-thirdparty-
       - name: Restore libraries cache
+        id: libs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -171,6 +201,7 @@ jobs:
             !TBuild/Libraries/win64/cache_keys/[qQ]t[_-]*
           key: ${{ steps.keys.outputs.libs }}
       - name: Restore Qt cache
+        id: qt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -248,12 +279,26 @@ jobs:
         shell: pwsh
         run: |
           $out = "TBuild/ExtremeGram/out/Release"
-          $exe = Get-ChildItem -Path $out -Filter *.exe | Select-Object -First 1
+          $exe = Get-ChildItem -Path $out -Filter "Yurigram.exe" | Select-Object -First 1
           if (-not $exe) {
-            Get-ChildItem -Path TBuild/ExtremeGram/out -Recurse -Filter *.exe | Select-Object FullName | Out-String
-            throw "no .exe found under out/"
+            Get-ChildItem -Path $out -Recurse -Filter *.exe | Select-Object FullName | Out-String
+            throw "Yurigram.exe not found under $out"
           }
-          Compress-Archive -Path $exe.FullName -DestinationPath ExtremeGram-win64.zip -Force
+          $stage = Join-Path $PWD "dist-win64"
+          if (Test-Path $stage) {
+            Remove-Item $stage -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item $exe.FullName $stage
+          $modules = Join-Path $out "modules"
+          if (Test-Path $modules) {
+            Copy-Item $modules $stage -Recurse
+          }
+          $helper = Get-ChildItem -Path $stage -Recurse -Filter "TelegramWidgetHelper.exe" | Select-Object -First 1
+          if (-not $helper) {
+            throw "TelegramWidgetHelper.exe is missing from the widget modules folder."
+          }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath ExtremeGram-win64.zip -Force
           (Get-FileHash ExtremeGram-win64.zip -Algorithm SHA256).Hash | Out-File -Encoding ascii ExtremeGram-win64.zip.sha256
       - name: Attest archive provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -269,12 +314,31 @@ jobs:
             ExtremeGram-win64.zip.sha256
           if-no-files-found: error
           retention-days: 30
-      - name: Publish release
-        shell: bash
+
+  publish-windows:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: build-windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download Windows artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          mkdir -p dist
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name ExtremeGram-win64 \
+            --dir dist
+      - name: Publish Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd dist
           tag="build-${GITHUB_RUN_ID}"
           gh release create "$tag" \
             --repo "$GITHUB_REPOSITORY" \

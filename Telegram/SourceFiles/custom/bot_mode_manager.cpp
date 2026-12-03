@@ -474,13 +474,16 @@ bool BotModeManager::interceptCommand(
 	if (isBot || isStopBot) {
 		const auto enable = isBot;
 		EnhancedSettings::Set(EnhancedSettings::Option::BotMode, enable);
-		if (!enable) {
-			stopScan(history);
-		}
+		const auto stopped = enable ? 0 : stopAllScans();
 		if (controller) {
-			controller->showToast(QString::fromUtf8(enable
-				? "Бот-режим включён: доступны !mute, !stats, !stop."
-				: "Бот-режим выключен."));
+			controller->showToast(enable
+				? QString::fromUtf8(
+					"Бот-режим включён: доступны !mute, !stats, !stop.")
+				: (stopped > 0
+					? QString::fromUtf8(
+						"Бот-режим выключен. Остановлено подсчётов: %1."
+					).arg(stopped)
+					: QString::fromUtf8("Бот-режим выключен.")));
 		}
 		return true;
 	}
@@ -533,7 +536,7 @@ bool BotModeManager::interceptCommand(
 		return handleMuteCommand(history, rest, replyToId, controller);
 	}
 	if (isStop) {
-		if (stopScan(history)) {
+		if (stopScan(history->peer->id)) {
 			if (controller) {
 				controller->showToast(QString::fromUtf8(
 					"Подсчёт статистики остановлен. Команда !stats запустит заново."));
@@ -892,13 +895,18 @@ bool BotModeManager::handleStatsCommand(not_null<History*> history) {
 	return true;
 }
 
-bool BotModeManager::stopScan(not_null<History*> history) {
-	const auto peerId = history->peer->id;
+bool BotModeManager::stopScan(PeerId peerId) {
 	const auto it = _jobs.find(peerId);
 	if (it == _jobs.end() || !it->second) {
 		return false;
 	}
 	auto &job = *it->second;
+	const auto wasActive = job.active
+		|| job.liveTracking
+		|| job.sendingLeaderboard
+		|| job.waitingRateLimit
+		|| (job.currentRequestId != 0)
+		|| !job.pendingOutgoingChunks.empty();
 	if (job.currentRequestId) {
 		_api.request(job.currentRequestId).cancel();
 		job.currentRequestId = 0;
@@ -925,12 +933,32 @@ bool BotModeManager::stopScan(not_null<History*> history) {
 	job.countedMsgIds.clear();
 	_dirtyLivePeers.erase(peerId);
 	saveStats(job);
-	return true;
+	return wasActive;
+}
+
+int BotModeManager::stopAllScans() {
+	auto peers = std::vector<PeerId>();
+	peers.reserve(_jobs.size());
+	for (const auto &[peerId, job] : _jobs) {
+		if (job) {
+			peers.push_back(peerId);
+		}
+	}
+	auto stopped = 0;
+	for (const auto peerId : peers) {
+		if (stopScan(peerId)) {
+			++stopped;
+		}
+	}
+	return stopped;
 }
 
 void BotModeManager::requestBatch(PeerId peerId) {
 	const auto it = _jobs.find(peerId);
 	if (it == _jobs.end() || !it->second || !it->second->active) {
+		return;
+	} else if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+		stopScan(peerId);
 		return;
 	}
 	auto &job = *it->second;
@@ -952,6 +980,13 @@ void BotModeManager::requestBatch(PeerId peerId) {
 			return;
 		}
 		auto &st = *jobIt->second;
+		if (!st.active) {
+			return;
+		} else if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+			st.currentRequestId = 0;
+			stopScan(peerId);
+			return;
+		}
 
 		const QVector<MTPMessage> *messagesList = nullptr;
 		int totalCount = st.estimatedTotal;
@@ -1049,6 +1084,15 @@ void BotModeManager::requestBatch(PeerId peerId) {
 		}
 		timer->callOnce(kBatchDelayMs);
 	}).fail([=](const MTP::Error &error) {
+		const auto jobIt = _jobs.find(peerId);
+		if (jobIt == _jobs.end() || !jobIt->second) {
+			return;
+		} else if (!jobIt->second->active) {
+			return;
+		} else if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+			stopScan(peerId);
+			return;
+		}
 		const auto waitSec = ExtractWaitSeconds(error.type());
 		scheduleRetry(peerId, (waitSec > 0) ? waitSec : 3, [=] {
 			requestBatch(peerId);
@@ -1094,6 +1138,12 @@ void BotModeManager::finishScan(PeerId peerId) {
 		return;
 	}
 	auto &job = *it->second;
+	if (!job.active) {
+		return;
+	} else if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+		stopScan(peerId);
+		return;
+	}
 	job.liveTracking = true;
 	job.sendingLeaderboard = true;
 	saveStats(job);
@@ -1150,6 +1200,12 @@ void BotModeManager::sendChunk(PeerId peerId) {
 		return;
 	}
 	auto &job = *it->second;
+	if (!job.active) {
+		return;
+	} else if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+		stopScan(peerId);
+		return;
+	}
 	if (job.pendingOutgoingChunks.empty()) {
 		job.active = false;
 		job.sendingLeaderboard = false;
@@ -1228,6 +1284,9 @@ void BotModeManager::loadStats(not_null<PeerData*> peer) {
 }
 
 void BotModeManager::onItemAdded(not_null<HistoryItem*> item) {
+	if (!EnhancedSettings::Get(EnhancedSettings::Option::BotMode)) {
+		return;
+	}
 	if (!item->isRegular() || !IsServerMsgId(item->id)) {
 		return;
 	}
