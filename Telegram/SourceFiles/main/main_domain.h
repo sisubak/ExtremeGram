@@ -62,6 +62,9 @@ public:
 	// as it found it, so started-ness alone cannot tell a quitting cold
 	// attempt from one that should start every account. An attempt that
 	// outlives the domain is dropped together with its done.
+	// A corrupt or device-bound cold profile drops done as well: the answer
+	// goes to showCorruptKeyData / showDeviceMismatch, whose every outcome
+	// quits the application, so the lock widget stays disabled until then.
 	[[nodiscard]] bool tryPasscode(
 		const QByteArray &passcode,
 		Fn<void(bool correct)> done);
