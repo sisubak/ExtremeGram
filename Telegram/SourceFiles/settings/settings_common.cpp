@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 
 #include "base/timer.h"
+#include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
 #include "menu/menu_send_details.h"
 #include "settings/settings_key_navigation.h"
@@ -273,6 +274,16 @@ void HighlightWidget(QWidget *target, HighlightArgs &&args) {
 		}
 	}
 	new HighlightOverlay(target, std::move(args));
+}
+
+rpl::producer<QString> TitleWithSettings(QString prefix) {
+	return tr::lng_menu_settings() | rpl::map(
+		[prefix = std::move(prefix)](QString word) {
+			if (!word.isEmpty()) {
+				word[0] = word.at(0).toLower();
+			}
+			return prefix + u" "_q + word;
+		});
 }
 
 void ScrollToWidget(not_null<QWidget*> target) {

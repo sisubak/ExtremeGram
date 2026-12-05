@@ -384,7 +384,7 @@ ExtremeGram::ExtremeGram(
 }
 
 rpl::producer<QString> ExtremeGram::title() {
-	return tr::lng_extremegram_settings();
+	return TitleWithSettings(u"ExtremeGram"_q);
 }
 
 void ExtremeGram::setupContent() {

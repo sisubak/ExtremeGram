@@ -254,7 +254,7 @@ void BotUseSettings::setupContent() {
 		tr::lng_bot_use_about(
 			lt_link,
 			tr::lng_bot_use_about_link(tr::url(
-				u"https://github.com/Revincx/Yurigram/wiki/BotUse-Description"_q)),
+				u"https://github.com/sisubak/ExtremeGram"_q)),
 			tr::marked),
 		st::defaultBoxDividerLabelPadding,
 		st::defaultDividerLabel,

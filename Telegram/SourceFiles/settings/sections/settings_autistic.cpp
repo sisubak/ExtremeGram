@@ -171,7 +171,7 @@ AutisticGramm::AutisticGramm(
 }
 
 rpl::producer<QString> AutisticGramm::title() {
-	return tr::lng_extremegram_autistic_title();
+	return TitleWithSettings(u"Autismgram"_q);
 }
 
 void AutisticGramm::setupContent() {

@@ -515,13 +515,13 @@ void BuildEnhancedSection(SectionBuilder &builder) {
 		.keywords = { u"enhanced"_q },
 	});
 	builder.addSectionButton({
-		.title = tr::lng_extremegram_settings(),
+		.title = TitleWithSettings(u"ExtremeGram"_q),
 		.targetSection = ExtremeGramId(),
 		.icon = { &st::menuIconManage },
 		.keywords = { u"extremegram"_q, u"bot"_q, u"mute"_q, u"stats"_q },
 	});
 	builder.addSectionButton({
-		.title = tr::lng_extremegram_autistic_title(),
+		.title = TitleWithSettings(u"Autismgram"_q),
 		.targetSection = AutisticId(),
 		.icon = { &st::menuIconManage },
 		.keywords = { u"autisticgramm"_q, u"autistic"_q, u"режим"_q },

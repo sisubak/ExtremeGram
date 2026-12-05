@@ -1,5 +1,5 @@
 /*
-This file is part of Yurigram Desktop,
+This file is part of ExtremeGram Desktop,
 the unofficial app based on Telegram Desktop.
 For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL

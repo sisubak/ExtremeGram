@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component type="desktop">
-    <id>rua.Yurigram</id>
+    <id>rua.ExtremeGram</id>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>GPL-3.0</project_license>
-    <name>Yurigram</name>
+    <name>ExtremeGram</name>
     <summary>Unofficial Telegram desktop client with additional features</summary>
     <description>
-        <p>Yurigram is an unofficial Telegram desktop client with additional features and enhancements.</p>
+        <p>ExtremeGram is an unofficial Telegram desktop client with additional features and enhancements.</p>
     </description>
     <categories>
         <category>Network</category>
         <category>InstantMessaging</category>
     </categories>
-    <developer_name>Revincx</developer_name>
-    <url type="homepage">https://t.me/ruadevs</url>
+    <developer_name>ExtremeGram</developer_name>
+    <url type="homepage">https://github.com/sisubak/ExtremeGram</url>
     <keywords>
         <keyword>tg</keyword>
         <keyword>telegram</keyword>
@@ -65,10 +65,10 @@
         <content_attribute id="money-gambling">none</content_attribute>
         <content_attribute id="money-advertising">moderate</content_attribute>
     </content_rating>
-    <launchable type="desktop-id">rua.Yurigram.desktop</launchable>
+    <launchable type="desktop-id">rua.ExtremeGram.desktop</launchable>
     <provides>
-        <binary>yurigram</binary>
-        <dbus type="session">rua.Yurigram</dbus>
+        <binary>extremegram</binary>
+        <dbus type="session">rua.ExtremeGram</dbus>
         <mediatype>x-scheme-handler/tg</mediatype>
     </provides>
 </component>

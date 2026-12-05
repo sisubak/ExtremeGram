@@ -1,11 +1,11 @@
 [Desktop Entry]
-Name=Yurigram
+Name=ExtremeGram
 Comment=Unofficial desktop version of Telegram messaging app
-TryExec=yurigram
-Exec=yurigram -- %U
-Icon=rua.Yurigram
+TryExec=extremegram
+Exec=extremegram -- %U
+Icon=rua.ExtremeGram
 Terminal=false
-StartupWMClass=rua.Yurigram
+StartupWMClass=rua.ExtremeGram
 Type=Application
 Categories=Chat;Network;InstantMessaging;Qt;
 MimeType=x-scheme-handler/tg;x-scheme-handler/tonsite;x-scheme-handler/ton;
@@ -17,6 +17,6 @@ X-GNOME-UsesNotifications=true
 X-GNOME-SingleWindow=true
 
 [Desktop Action quit]
-Exec=yurigram -quit
-Name=Quit Yurigram
+Exec=extremegram -quit
+Name=Quit ExtremeGram
 Icon=application-exit

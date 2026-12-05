@@ -490,7 +490,7 @@ LastCrashedWindow::LastCrashedWindow(
 	_getApp.setText(u"GET THE LATEST OFFICIAL VERSION OF %1"_q
 		.arg(AppNameFull.utf16().toUpper()));
 	connect(&_getApp, &QPushButton::clicked, [=] {
-		QDesktopServices::openUrl(u"https://github.com/TDesktop-x64/tdesktop"_q);
+		QDesktopServices::openUrl(u"https://github.com/sisubak/ExtremeGram/releases"_q);
 	});
 
 	//_send.setText(u"SEND CRASH REPORT"_q);

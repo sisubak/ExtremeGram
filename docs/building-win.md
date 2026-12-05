@@ -51,7 +51,7 @@ Run both `Clone source code and prepare libraries` and `Build the project` secti
 
 In the initialized terminal, go to ***BuildPath*** and run
 
-    git clone --recursive https://github.com/TDesktop-x64/tdesktop.git
+    git clone --recursive https://github.com/sisubak/ExtremeGram.git
     tdesktop\Telegram\build\prepare\win.bat
 
 ## Build the project
@@ -72,7 +72,7 @@ For `winarm` (ARM64):
 
 * Open ***BuildPath*\\tdesktop\\out\\Telegram.slnx** in Visual Studio 2026
 * Select Telegram project and press Build > Build Telegram (Debug and Release configurations)
-* The result Telegram.exe will be located in **D:\TBuild\tdesktop\out\Debug** (and **Release**)
+* The result ExtremeGram.exe will be located in **D:\TBuild\tdesktop\out\Debug** (and **Release**)
 
 ### Qt Visual Studio Tools
 

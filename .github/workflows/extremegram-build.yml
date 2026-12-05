@@ -79,10 +79,10 @@ jobs:
         run: |
           set -eu
           appdir="$PWD/pkg"
-          cp "$appdir/usr/share/applications/rua.Yurigram.desktop" "$appdir/rua.Yurigram.desktop"
-          sed -i -e 's/^Name=Yurigram$/Name=ExtremeGram/' -e 's/^DBusActivatable=true$/DBusActivatable=false/' "$appdir/rua.Yurigram.desktop"
-          cp "$appdir/usr/share/icons/hicolor/256x256/apps/rua.Yurigram.png" "$appdir/rua.Yurigram.png"
-          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/yurigram" "$@"' > "$appdir/AppRun"
+          cp "$appdir/usr/share/applications/rua.ExtremeGram.desktop" "$appdir/rua.ExtremeGram.desktop"
+          sed -i -e 's/^DBusActivatable=true$/DBusActivatable=false/' "$appdir/rua.ExtremeGram.desktop"
+          cp "$appdir/usr/share/icons/hicolor/256x256/apps/rua.ExtremeGram.png" "$appdir/rua.ExtremeGram.png"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/extremegram" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
           curl -fL --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage' | sha256sum -c -
@@ -279,10 +279,10 @@ jobs:
         shell: pwsh
         run: |
           $out = "TBuild/ExtremeGram/out/Release"
-          $exe = Get-ChildItem -Path $out -Filter "Yurigram.exe" | Select-Object -First 1
+          $exe = Get-ChildItem -Path $out -Filter "ExtremeGram.exe" | Select-Object -First 1
           if (-not $exe) {
             Get-ChildItem -Path $out -Recurse -Filter *.exe | Select-Object FullName | Out-String
-            throw "Yurigram.exe not found under $out"
+            throw "ExtremeGram.exe not found under $out"
           }
           $stage = Join-Path $PWD "dist-win64"
           if (Test-Path $stage) {

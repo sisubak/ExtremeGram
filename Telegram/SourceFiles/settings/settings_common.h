@@ -97,6 +97,8 @@ void HighlightWidget(QWidget *target, HighlightArgs &&args = {});
 void ScrollToWidget(not_null<QWidget*> target);
 void RevealWidget(not_null<QWidget*> target, int margin = 0);
 
+[[nodiscard]] rpl::producer<QString> TitleWithSettings(QString prefix);
+
 [[nodiscard]] HighlightArgs SubsectionTitleHighlight();
 
 struct HighlightEntry {
