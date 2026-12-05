@@ -114,6 +114,8 @@ void AddSavedMusic(
 		anim::type::instant);
 }
 
+} // namespace
+
 void AddUnofficialSecurityRiskWarning(
 		not_null<Ui::VerticalLayout*> layout,
 		not_null<UserData*> user) {
@@ -155,8 +157,6 @@ void AddUnofficialSecurityRiskWarning(
 		wrap->toggle(risk, anim::type::instant);
 	}, content->lifetime());
 }
-
-} // namespace
 
 InnerWidget::InnerWidget(
 	QWidget *parent,
