@@ -42,7 +42,9 @@ void ChooseContactRecipient(
 			Fn<bool()> checkPaid,
 			TextWithTags &&comment,
 			Api::SendOptions options,
-			Data::ForwardOptions) {
+			Data::ForwardOptions,
+			Data::GroupingOptions,
+			bool) {
 		const auto session = &navigation->session();
 		const auto limit = Data::PremiumLimits(
 			session).captionLengthCurrent();

@@ -156,6 +156,8 @@ void AddUnofficialSecurityRiskWarning(
 	}, content->lifetime());
 }
 
+} // namespace
+
 InnerWidget::InnerWidget(
 	QWidget *parent,
 	not_null<Controller*> controller,

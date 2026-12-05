@@ -310,9 +310,9 @@ QRect LayerWidget::countGeometry(int newWidth) {
 	const auto &parentSize = parentWidget()->size();
 	const auto windowWidth = parentSize.width();
 	const auto windowHeight = parentSize.height();
-	const auto maxVisibleHeight = MaxVisibleSize(parentSize).height();
+	auto maxVisibleHeight = MaxVisibleSize(parentSize).height();
 	const auto newLeft = (windowWidth - newWidth) / 2;
-	const auto newTop = windowHeight - maxVisibleHeight;
+	auto newTop = windowHeight - maxVisibleHeight;
 	const auto newBottom = newTop;
 
 	const auto bottomRadius = st::boxRadius;

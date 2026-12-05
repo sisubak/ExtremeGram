@@ -14,6 +14,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Info::Profile {
 
+struct PillColors {
+	QColor fill;
+	QColor primary;
+	QColor secondary;
+};
+
+[[nodiscard]] PillColors ComputePillColors(std::optional<QColor> edge);
+void PaintPillBackground(
+	QPainter &p,
+	const QRect &rect,
+	const PillColors &colors);
+
 struct MusicButtonData {
 	Ui::Text::FormatSongName name;
 };

@@ -6791,7 +6791,9 @@ void HistoryWidget::sendTextWithTags(
 	session().api().sendMessage(std::move(message), nextLocalMessageId);
 	_justMarkingAsRead = false;
 
-	const auto created = session().data().message(_peer, nextLocalMessageId);
+	const auto created = nextLocalMessageId
+		? session().data().message(_peer, *nextLocalMessageId)
+		: nullptr;
 	const auto key = Data::DraftKey::Local(MsgId(), PeerId());
 	const auto sent = (fromField && created) ? &textWithTags : nullptr;
 	HistoryView::Controls::DropSentDraft(_history, key, _field, sent);

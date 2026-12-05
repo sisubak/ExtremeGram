@@ -3175,7 +3175,8 @@ bool VoiceRecordBar::showImportedVoice(::Media::AudioEditResult &&voice) {
 		&_data,
 		true,
 		false,
-		_cancelFont);
+		_cancelFont,
+		nullptr);
 	_showListenAnimation.stop();
 	_listenChanges.fire({});
 	visibilityAnimate(true, nullptr);

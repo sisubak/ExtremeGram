@@ -3026,8 +3026,9 @@ void ChatWidget::sendTextWithTags(
 	session().api().sendMessage(std::move(message), nextLocalMessageId);
 	_justMarkingAsRead = false;
 
-	const auto created = fromField
-		&& session().data().message(_peer, nextLocalMessageId);
+	const auto created = (fromField && nextLocalMessageId)
+		? session().data().message(_peer, *nextLocalMessageId)
+		: nullptr;
 	_composeControls->clear(
 		justMarkingAsRead,
 		created ? &textWithTags : nullptr);

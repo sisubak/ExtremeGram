@@ -3649,7 +3649,7 @@ void SessionController::applyActiveChatsFilter(FilterId id) {
 	}
 	if (!EnhancedSettings::Get(EnhancedSettings::Option::HideAllChats)
 		&& adaptive().isOneColumn()) {
-		clearSectionStack(params);
+		clearSectionStack();
 	}
 }
 

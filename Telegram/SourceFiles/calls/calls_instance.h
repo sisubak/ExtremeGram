@@ -254,7 +254,6 @@ private:
 	base::flat_set<std::shared_ptr<crl::semaphore>> _asyncWaiters;
 
 	const std::unique_ptr<base::Platform::SystemMediaControls> _controls;
-	rpl::lifetime _lifetime;
 	base::flat_map<
 		not_null<Main::Session*>,
 		std::vector<base::weak_ptr<GroupCall>>> _streams;

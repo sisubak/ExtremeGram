@@ -18,6 +18,42 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 namespace Info::Profile {
 
+PillColors ComputePillColors(std::optional<QColor> edge) {
+	if (!edge) {
+		return {
+			.fill = anim::with_alpha(
+				st::boxBg->c,
+				1. - st::infoProfileTopBarActionButtonBgOpacity),
+			.primary = st::windowBoldFg->c,
+			.secondary = st::windowSubTextFg->c,
+		};
+	}
+	const auto light = Ui::IsLightBackground(*edge);
+	return {
+		.fill = Ui::BlendColors(
+			*edge,
+			Qt::black,
+			st::infoProfileTopBarActionButtonBgOpacity),
+		.primary = light ? QColor(Qt::black) : st::groupCallMembersFg->c,
+		.secondary = light
+			? anim::with_alpha(
+				QColor(Qt::black),
+				st::groupCallVideoSubTextFg->c.alphaF())
+			: st::groupCallVideoSubTextFg->c,
+	};
+}
+
+void PaintPillBackground(
+		QPainter &p,
+		const QRect &rect,
+		const PillColors &colors) {
+	auto hq = PainterHighQualityEnabler(p);
+	const auto radius = rect.height() / 2.;
+	p.setPen(Qt::NoPen);
+	p.setBrush(colors.fill);
+	p.drawRoundedRect(rect, radius, radius);
+}
+
 MusicButton::MusicButton(
 	QWidget *parent,
 	MusicButtonData data,

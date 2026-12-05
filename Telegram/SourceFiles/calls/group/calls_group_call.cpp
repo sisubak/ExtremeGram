@@ -3086,7 +3086,7 @@ bool GroupCall::tryCreateController() {
 		},
 		.e2eEncryptDecrypt = e2eEncryptDecrypt(),
 		.enableStereoMode = EnhancedSettings::Get(EnhancedSettings::Option::StereoMode),
-		.customBitrate = getCustomBitrate(),
+		.customAudioBitrateKbit = getCustomBitrate(),
 		.enableHDVideo = EnhancedSettings::Get(EnhancedSettings::Option::HdVideo),
 	};
 	if (Logs::DebugEnabled()) {
