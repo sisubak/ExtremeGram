@@ -21,8 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // used in Updater.cpp and Setup.iss for Windows
 constexpr auto AppId = "{9DB6C981-7FD2-41B5-AEF2-20C933FD3F21}"_cs;
 constexpr auto AppNameOld = "Telegram Win (Unofficial)"_cs;
-constexpr auto AppFile = "Yurigram"_cs;
-constexpr auto AppVersion = 7004007;
-constexpr auto AppVersionStr = "7.4.7";
+constexpr auto AppFile = "ExtremeGram"_cs;
+constexpr auto AppVersion = 7005001;
+constexpr auto AppVersionStr = "7.5.1";
 constexpr auto AppBetaVersion = false;
 constexpr auto AppAlphaVersion = TDESKTOP_ALPHA_VERSION;

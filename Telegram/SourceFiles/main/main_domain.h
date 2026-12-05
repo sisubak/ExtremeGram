@@ -89,6 +89,7 @@ public:
 	[[nodiscard]] rpl::producer<Account*> activeValue() const;
 	[[nodiscard]] rpl::producer<> accountsChanges() const;
 	[[nodiscard]] Account *maybeLastOrSomeAuthedAccount();
+	[[nodiscard]] Account *maybeProductionAccount() const;
 	[[nodiscard]] int accountsAuthedCount() const;
 
 	// Expects(started());
