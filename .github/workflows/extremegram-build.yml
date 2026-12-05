@@ -29,7 +29,7 @@ jobs:
       id-token: write
       attestations: write
     env:
-      IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:e11e3290000221a77c27b1e033e82808c8104b66ce397681a7f2cd0f7f7c3c4b
+      IMAGE: ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:970a12ac1b8eb0a41a3d5313e627db34eb4e973ce41e04478f47c04d7c1ef80c
     steps:
       - name: Checkout source and submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
