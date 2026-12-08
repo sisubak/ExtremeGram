@@ -213,7 +213,7 @@ int32_t HostSettingsGetBool(void *user, const char *key, int32_t fallback) {
 	if (!plugin) {
 		return fallback ? 1 : 0;
 	}
-	return plugin->settings.value(HostKey(key), fallback != 0).toBool() ? 1 : 0;
+	return plugin->settings.value(HostKey(key)).toBool(fallback != 0) ? 1 : 0;
 }
 
 void HostSettingsSetBool(void *user, const char *key, int32_t value) {
@@ -230,7 +230,7 @@ int32_t HostSettingsGetInt(void *user, const char *key, int32_t fallback) {
 	if (!plugin) {
 		return fallback;
 	}
-	return plugin->settings.value(HostKey(key), fallback).toInt();
+	return plugin->settings.value(HostKey(key)).toInt(fallback);
 }
 
 void HostSettingsSetInt(void *user, const char *key, int32_t value) {

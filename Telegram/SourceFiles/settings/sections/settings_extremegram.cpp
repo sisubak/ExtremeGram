@@ -50,8 +50,8 @@ Ui::SettingsButton *BuildExtremeGramToggle(
 		.title = std::move(title),
 		.st = &st::settingsButtonNoIcon,
 		.toggled = EnhancedSettings::Watch(key),
-		.shown = std::move(shown),
 		.keywords = std::move(keywords),
+		.shown = std::move(shown),
 	});
 	if (!button || !controller) {
 		return button;
