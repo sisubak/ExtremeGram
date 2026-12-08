@@ -703,6 +703,11 @@ PRIVATE
     core/deadlock_detector.h
     core/enhanced_settings.cpp
     core/enhanced_settings.h
+    plugins/plugin_api.h
+    plugins/plugin_anti_ad.cpp
+    plugins/plugin_anti_ad.h
+    plugins/plugin_manager.cpp
+    plugins/plugin_manager.h
     custom/autistic/autistic_ignore.cpp
     custom/autistic/autistic_ignore.h
     custom/autistic/autistic_antiayu.cpp

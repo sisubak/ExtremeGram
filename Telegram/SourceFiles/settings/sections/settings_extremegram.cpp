@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/nickname_gradient.h"
 #include "lang/lang_keys.h"
 #include "platform/platform_specific.h"
+#include "plugins/plugin_manager.h"
 #include "settings/settings_builder.h"
 #include "settings/sections/settings_main.h"
 #include "styles/style_menu_icons.h"
@@ -42,12 +43,14 @@ Ui::SettingsButton *BuildExtremeGramToggle(
 		QString id,
 		rpl::producer<QString> title,
 		EnhancedSettings::Key<bool> key,
-		QStringList keywords) {
+		QStringList keywords,
+		rpl::producer<bool> shown = nullptr) {
 	const auto button = builder.addButton({
 		.id = std::move(id),
 		.title = std::move(title),
 		.st = &st::settingsButtonNoIcon,
 		.toggled = EnhancedSettings::Watch(key),
+		.shown = std::move(shown),
 		.keywords = std::move(keywords),
 	});
 	if (!button || !controller) {
@@ -353,6 +356,42 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		},
 		.keywords = { u"hidden"_q, u"chats"_q, u"reveal"_q },
 	});
+
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"extremegram/plugins"_q,
+		.title = tr::lng_extremegram_plugins_section(),
+		.keywords = { u"плагины"_q, u"plugins"_q, u"реклама"_q, u"ad"_q },
+	});
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/anti-ad"_q,
+		tr::lng_extremegram_anti_ad(),
+		EnhancedSettings::Option::AntiAd,
+		{ u"реклама"_q, u"ad"_q, u"анти"_q, u"канал"_q });
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/anti-ad-without"_q,
+		tr::lng_extremegram_anti_ad_without(),
+		EnhancedSettings::Option::AntiAdWithout,
+		{ u"реклама"_q, u"ad"_q, u"без"_q },
+		EnhancedSettings::Watch(EnhancedSettings::Option::AntiAd));
+	builder.addDividerText(tr::lng_extremegram_anti_ad_about());
+	builder.addButton({
+		.id = u"extremegram/plugins-manager"_q,
+		.title = tr::lng_extremegram_plugins(),
+		.st = &st::settingsButtonNoIcon,
+		.onClick = [=] {
+			if (controller) {
+				Plugins::ShowManager(
+					not_null<Window::SessionController*>(controller));
+			}
+		},
+		.keywords = { u"plugins"_q, u"плагины"_q, u"расширения"_q },
+	});
+	builder.addDividerText(tr::lng_extremegram_plugins_manage_about());
 }
 
 class ExtremeGram : public Section<ExtremeGram> {

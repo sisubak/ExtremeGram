@@ -91,6 +91,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_instance.h" // instance()->play()
 #include "mtproto/mtproto_config.h"
 #include "passport/passport_form_controller.h"
+#include "plugins/plugin_manager.h"
 #include "spellcheck/spellcheck_highlight_syntax.h"
 #include "storage/storage_account.h"
 #include "storage/storage_encrypted_file.h"
@@ -3771,6 +3772,11 @@ HistoryItem *Session::addNewMessage(
 			MessageIdsList{ result->fullId() },
 			MessageExtraState::HiddenSource::BlockedPeer);
 		return nullptr;
+	}
+	if (result
+		&& type == NewMessageType::Unread
+		&& !result->out()) {
+		Plugins::NotifyIncoming(result);
 	}
 	if (type == NewMessageType::Unread) {
 		CheckForSwitchInlineButton(result);

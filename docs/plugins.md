@@ -1,0 +1,135 @@
+# ExtremeGram plugins
+
+ExtremeGram loads native plugins from the `tdata/plugins` directory inside the
+working directory of the client.
+
+Supported file extensions:
+
+- Linux: `.so`
+- Windows: `.dll`
+- macOS: `.dylib` and `.so`
+
+A plugin is a shared library that exports four symbols:
+
+```c
+EG_PLUGIN_EXPORT const EGPluginInfo *eg_plugin_info(void);
+EG_PLUGIN_EXPORT int32_t eg_plugin_init(const EGHostApi *api);
+EG_PLUGIN_EXPORT void eg_plugin_finish(void);
+EG_PLUGIN_EXPORT void eg_plugin_event(const EGPluginEvent *event);
+```
+
+`EG_PLUGIN_EXPORT` expands to the correct visibility attribute on the platform,
+so the exports stay visible even when the plugin is built with hidden symbol
+visibility.
+
+`eg_plugin_info` and `eg_plugin_init` are required. `eg_plugin_finish` and
+`eg_plugin_event` are optional. `eg_plugin_init` must return `0` on success and
+any other value on failure.
+
+The public ABI lives in `Telegram/SourceFiles/plugins/plugin_api.h`. Use it
+unchanged so that the plugin keeps binary compatibility with the client.
+
+## Minimal plugin
+
+```c
+#include "plugin_api.h"
+
+static const EGPluginInfo kInfo = {
+	.api_version = EG_PLUGIN_API_VERSION,
+	.id = "com.example.hello",
+	.name = "Hello",
+	.version = "1.0.0",
+	.author = "Example",
+	.description = "Sends a hello message",
+};
+
+EG_PLUGIN_EXPORT const EGPluginInfo *eg_plugin_info(void) {
+	return &kInfo;
+}
+
+static const EGHostApi *gHost = 0;
+
+EG_PLUGIN_EXPORT int32_t eg_plugin_init(const EGHostApi *api) {
+	gHost = api;
+	gHost->show_toast(gHost->user, "Hello plugin loaded");
+	return 0;
+}
+
+EG_PLUGIN_EXPORT void eg_plugin_finish(void) {
+	gHost = 0;
+}
+```
+
+Build it as a shared library and place the result into `tdata/plugins`.
+
+## Host services
+
+All services are fields of `EGHostApi`:
+
+| Field | Purpose |
+| --- | --- |
+| `log` | Writes a message to the client log |
+| `plugin_id` | Returns the plugin id |
+| `plugin_directory` | Returns the absolute plugin folder path |
+| `settings_get_bool` / `settings_set_bool` | Boolean settings persisted per plugin |
+| `settings_get_int` / `settings_set_int` | Integer settings persisted per plugin |
+| `settings_get_string` / `settings_set_string` | String settings persisted per plugin |
+| `send_text` | Sends text to the active chat |
+| `send_text_to` | Sends text to an explicit peer |
+| `active_chat_peer_id` | Returns the current chat peer id or `0` |
+| `show_toast` | Shows a toast in the active window |
+| `contains_telegram_link` | Tests text for Telegram channel links |
+| `strip_telegram_links` | Removes Telegram channel links from text |
+
+String getters write into a caller-provided buffer and return the required
+buffer size in bytes, including the terminating zero. Call the getter with a
+null buffer to query the size.
+
+`send_text` and `send_text_to` always pass through the ExtremeGram anti-ad
+filter. The filter is controlled by the "Анти реклама" and "Сообщение без
+рекламы" settings.
+
+## Events
+
+`eg_plugin_event` receives:
+
+- `EGPluginEventIncomingMessage` when a new incoming message arrives.
+- `EGPluginEventMessageSent` after a plugin message is accepted for sending.
+- `EGPluginEventActiveChatChanged` reserved for future use.
+
+Each event carries `peer_id`, `message_id`, `text` and `sender_name`. Pointers
+are valid only during the callback. Copy anything that must outlive the call.
+
+## Settings storage
+
+Each plugin gets a JSON file at `tdata/plugins/settings/<plugin-id>.json`. The
+client writes it synchronously on every setter call. Treat the file as owned by
+the client and do not edit it while the client is running.
+
+## Anti-ad
+
+The anti-ad filter detects:
+
+- `t.me/<channel>` and `t.me/<channel>/<post>` links
+- `telegram.me` and `telegram.dog` links
+- `t.me/+invite` and `t.me/joinchat/<hash>` invite links
+- `tg://resolve?domain=<channel>` and `tg://join?invite=<hash>` links
+
+Service links such as `t.me/addstickers`, `t.me/share`, `t.me/proxy` and
+`t.me/setlanguage` are not treated as advertising.
+
+With "Анти реклама" enabled and "Сообщение без рекламы" disabled, a plugin
+message that contains such a link is blocked. With "Сообщение без рекламы"
+enabled, the link and pure advertising lines are removed and the remaining
+text is sent. If nothing remains, the message is blocked.
+
+## Example
+
+A complete example lives in `plugins/examples/echo_plugin`.
+
+```sh
+cmake -S plugins/examples/echo_plugin -B build/echo_plugin
+cmake --build build/echo_plugin
+```
+
+Copy `libecho_plugin.so` (or the platform equivalent) into `tdata/plugins`.

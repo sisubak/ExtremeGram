@@ -1,0 +1,51 @@
+/*
+This file is part of ExtremeGram Desktop,
+the unofficial app based on Telegram Desktop.
+
+For license and copyright information please follow this link:
+https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
+*/
+#pragma once
+
+#include "base/basic_types.h"
+
+#include <QtCore/QString>
+
+#include <vector>
+
+class HistoryItem;
+
+namespace Window {
+class SessionController;
+} // namespace Window
+
+namespace Plugins {
+
+struct PluginInfo {
+	QString id;
+	QString name;
+	QString version;
+	QString author;
+	QString description;
+	QString path;
+	bool enabled = true;
+	bool loaded = false;
+	QString error;
+};
+
+void Start();
+void Finish();
+void Reload();
+const std::vector<PluginInfo> &List();
+bool SetEnabled(const QString &id, bool enabled);
+QString Directory();
+
+bool SendText(const QString &text);
+bool SendTextTo(qint64 peerId, const QString &text);
+void NotifyIncoming(not_null<HistoryItem*> item);
+bool ContainsTelegramAd(const QString &text);
+QString StripTelegramAd(const QString &text);
+
+void ShowManager(not_null<Window::SessionController*> controller);
+
+} // namespace Plugins

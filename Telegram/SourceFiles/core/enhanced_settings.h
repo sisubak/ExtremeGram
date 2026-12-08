@@ -124,6 +124,8 @@ enum class OptionId {
 	AntiSpy,
 	AntiSpyOtherApps,
 	AntiSpyApps,
+	AntiAd,
+	AntiAdWithout,
 	Count,
 };
 
@@ -261,6 +263,9 @@ inline constexpr auto MarkdownPaste = Key<bool>{ OptionId::MarkdownPaste };
 		= Key<bool>{ OptionId::AntiSpyOtherApps };
 	inline constexpr auto AntiSpyApps
 		= Key<QList<int>>{ OptionId::AntiSpyApps };
+	inline constexpr auto AntiAd = Key<bool>{ OptionId::AntiAd };
+	inline constexpr auto AntiAdWithout
+		= Key<bool>{ OptionId::AntiAdWithout };
 inline constexpr auto LlmTranslateEndpoint
 	= Key<QString>{ OptionId::LlmTranslateEndpoint };
 inline constexpr auto LlmTranslateModel

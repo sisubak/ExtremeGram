@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/platform/base_platform_file_utilities.h"
 #include "platform/platform_specific.h"
 #include "platform/platform_integration.h"
+#include "plugins/plugin_manager.h"
 #include "history/history.h"
 #include "apiwrap.h"
 #include "api/api_feed_events.h"
@@ -323,6 +324,7 @@ Application::~Application() {
 	Media::Player::finish(_audio.get());
 	style::StopManager();
 
+	Plugins::Finish();
 	EnhancedSettings::Finish();
 	Instance = nullptr;
 }
@@ -330,6 +332,7 @@ Application::~Application() {
 void Application::run() {
 	Custom::SelfDefense::Start();
 	EnhancedSettings::Start();
+	Plugins::Start();
 	// Depends on OpenSSL on macOS, so on ThirdParty::start().
 	// Depends on notifications settings.
 	_notifications = std::make_unique<Window::Notifications::System>();

@@ -484,6 +484,20 @@ const DescriptorList &DescriptorData() {
 			.title = &tr::lng_extremegram_anti_spy_apps,
 			.defaultValue = QList<int>(),
 		},
+		Bool(OptionId::AntiAd,
+			"extremegram_anti_ad",
+			&tr::lng_extremegram_anti_ad,
+			"enhanced/extremegram-anti-ad",
+			{},
+			false,
+			true),
+		Bool(OptionId::AntiAdWithout,
+			"extremegram_anti_ad_without",
+			&tr::lng_extremegram_anti_ad_without,
+			"enhanced/extremegram-anti-ad-without",
+			{},
+			false,
+			true),
 	};
 	return result;
 }
