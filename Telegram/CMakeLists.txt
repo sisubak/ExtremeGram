@@ -42,14 +42,33 @@ if (TDESKTOP_PLUGINS_PYTHON)
     endif()
     target_compile_definitions(Telegram PRIVATE TDESKTOP_USE_PYTHON_PLUGINS)
     target_link_libraries(Telegram PRIVATE Python3::Python)
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} -c
-            "import sysconfig; print(sysconfig.get_paths()['platstdlib'])"
-        OUTPUT_VARIABLE tdesktop_python_platstdlib
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET)
+
+    find_program(EXTREMEGRAM_PYTHON_EXECUTABLE NAMES python3 python)
+    set(tdesktop_python_stdlib "")
+    set(tdesktop_python_platstdlib "")
+    if (EXTREMEGRAM_PYTHON_EXECUTABLE)
+        execute_process(
+            COMMAND ${EXTREMEGRAM_PYTHON_EXECUTABLE} -c
+                "import sys, sysconfig; paths = sysconfig.get_paths(); print('%d.%d' % sys.version_info[:2]); print(paths['stdlib']); print(paths['platstdlib'])"
+            OUTPUT_VARIABLE tdesktop_python_query
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        string(REPLACE "\n" ";" tdesktop_python_query "${tdesktop_python_query}")
+        list(LENGTH tdesktop_python_query tdesktop_python_query_length)
+        if (tdesktop_python_query_length GREATER 2)
+            list(GET tdesktop_python_query 0 tdesktop_python_query_version)
+            string(REGEX MATCH "^[0-9]+\\.[0-9]+" tdesktop_python_version "${Python3_VERSION}")
+            if (tdesktop_python_query_version STREQUAL tdesktop_python_version)
+                list(GET tdesktop_python_query 1 tdesktop_python_stdlib)
+                list(GET tdesktop_python_query 2 tdesktop_python_platstdlib)
+            endif()
+        endif()
+    endif()
+    if (NOT tdesktop_python_stdlib OR NOT Python3_RUNTIME_LIBRARY)
+        message(FATAL_ERROR "Cannot determine the Python runtime paths to bundle; set EXTREMEGRAM_PYTHON_EXECUTABLE or disable TDESKTOP_PLUGINS_PYTHON.")
+    endif()
     file(WRITE ${CMAKE_BINARY_DIR}/python_runtime.txt
-        "${Python3_RUNTIME_LIBRARY}\n${Python3_STDLIB}\n${tdesktop_python_platstdlib}\n")
+        "${Python3_RUNTIME_LIBRARY}\n${tdesktop_python_stdlib}\n${tdesktop_python_platstdlib}\n")
 endif()
 
 if (APPLE
