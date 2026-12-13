@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
+#include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
 #include <QtCore/QDir>
@@ -250,7 +251,7 @@ PythonPlugin *ResolvePlugin(const char *pluginId) {
 	if (pluginId && *pluginId) {
 		const auto i = gRuntime->plugins.find(QString::fromUtf8(pluginId));
 		if (i != gRuntime->plugins.end()) {
-			return i->second.get();
+			return i->get();
 		}
 	}
 	return gCurrentPlugin;
@@ -1114,22 +1115,21 @@ bool PythonLoadPlugin(
 		return false;
 	}
 	const auto lock = GilLock();
-	auto i = gRuntime->plugins.find(id);
-	if (i == gRuntime->plugins.end()) {
-		auto plugin = std::make_unique<PythonPlugin>();
+	auto &plugin = gRuntime->plugins[id];
+	if (!plugin) {
+		plugin = std::make_unique<PythonPlugin>();
 		plugin->id = id;
 		plugin->path = path;
 		ReadMetadata(*plugin);
-		i = gRuntime->plugins.insert(id, std::move(plugin));
 	} else if (!path.isEmpty()) {
-		i->second->path = path;
+		plugin->path = path;
 	}
-	i->second->enabled = true;
+	plugin->enabled = true;
 	gRuntime->disabled.remove(id);
 	SaveState();
-	const auto result = LoadPluginModule(*i->second);
+	const auto result = LoadPluginModule(*plugin);
 	if (!result && error) {
-		*error = i->second->error;
+		*error = plugin->error;
 	}
 	return result;
 #else
@@ -1151,7 +1151,7 @@ void PythonUnloadPlugin(const QString &id) {
 	const auto lock = GilLock();
 	const auto i = gRuntime->plugins.find(id);
 	if (i != gRuntime->plugins.end()) {
-		UnloadPluginModule(*i->second);
+		UnloadPluginModule(**i);
 	}
 #else
 	Q_UNUSED(id);
@@ -1164,7 +1164,7 @@ bool PythonPluginLoaded(const QString &id) {
 		return false;
 	}
 	const auto i = gRuntime->plugins.find(id);
-	return (i != gRuntime->plugins.end()) && i->second->loaded;
+	return (i != gRuntime->plugins.end()) && (*i)->loaded;
 #else
 	Q_UNUSED(id);
 	return false;
@@ -1186,12 +1186,12 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 	if (i == gRuntime->plugins.end()) {
 		return false;
 	}
-	i->second->enabled = enabled;
+	(*i)->enabled = enabled;
 	const auto lock = GilLock();
 	if (enabled) {
-		LoadPluginModule(*i->second);
+		LoadPluginModule(**i);
 	} else {
-		UnloadPluginModule(*i->second);
+		UnloadPluginModule(**i);
 	}
 	return true;
 #else
