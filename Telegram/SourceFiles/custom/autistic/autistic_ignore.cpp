@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/storage_account.h"
 
@@ -65,7 +66,7 @@ void UnignorePeer(not_null<PeerData*> peer) {
 QString IgnoredListText(not_null<Main::Session*> session) {
 	const auto ids = IgnoredIds(*session);
 	if (ids.isEmpty()) {
-		return QString::fromUtf8("Игнор-лист пуст.");
+		return tr::lng_extremegram_autistic_ignore_empty(tr::now);
 	}
 	auto names = QStringList();
 	for (const auto &text : ids) {
@@ -80,12 +81,14 @@ QString IgnoredListText(not_null<Main::Session*> session) {
 		}
 	}
 	if (names.isEmpty()) {
-		return QString::fromUtf8(
-			"Игнор-лист пуст (участники ещё не загружены).");
+		return tr::lng_extremegram_autistic_ignore_empty_loading(tr::now);
 	}
-	return QString::fromUtf8("Игнор-лист (%1): %2")
-		.arg(names.size())
-		.arg(names.join(u", "_q));
+	return tr::lng_extremegram_autistic_ignore_list(
+		tr::now,
+		lt_amount,
+		QString::number(names.size()),
+		lt_names,
+		names.join(u", "_q));
 }
 
 int IgnoredCount(not_null<Main::Session*> session) {

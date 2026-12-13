@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 
 #include <QtCore/QString>
+#include <QtCore/QtGlobal>
 
 #include <vector>
 
@@ -30,6 +31,7 @@ struct PluginInfo {
 	QString path;
 	bool enabled = true;
 	bool loaded = false;
+	bool python = false;
 	QString error;
 };
 
@@ -45,6 +47,8 @@ bool SendTextTo(qint64 peerId, const QString &text);
 void NotifyIncoming(not_null<HistoryItem*> item);
 bool ContainsTelegramAd(const QString &text);
 QString StripTelegramAd(const QString &text);
+void ShowToast(const QString &text);
+qint64 ActiveChatPeerId();
 
 void ShowManager(not_null<Window::SessionController*> controller);
 

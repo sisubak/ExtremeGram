@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
 #include "ui/layers/generic_box.h"
+#include "ui/widgets/box_content_divider.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
@@ -55,7 +56,7 @@ constexpr auto kPollInterval = 900;
 		{ u"ShareX"_q, { u"sharex.exe"_q, u"sharex"_q } },
 		{ u"Bandicam"_q, { u"bdcam.exe"_q, u"bandicam"_q } },
 		{ u"Fraps"_q, { u"fraps.exe"_q, u"fraps"_q } },
-		{ u"Ножницы Windows"_q, {
+		{ tr::lng_extremegram_anti_spy_app_snipping(tr::now), {
 			u"snippingtool.exe"_q,
 			u"snippingtool"_q,
 			u"screenclippinghost.exe"_q } },
@@ -300,7 +301,7 @@ void ShowSettingsBox(not_null<Window::SessionController*> controller) {
 				st::boxPadding.left(),
 				0,
 				st::boxPadding.right(),
-				8));
+				st::boxMediumSkip));
 
 		if (!PlatformSupported()) {
 			layout->add(
@@ -312,7 +313,7 @@ void ShowSettingsBox(not_null<Window::SessionController*> controller) {
 					st::boxPadding.left(),
 					0,
 					st::boxPadding.right(),
-					8));
+					st::boxMediumSkip));
 		}
 
 		const auto &apps = KnownApps();
@@ -351,12 +352,16 @@ void ShowSettingsBox(not_null<Window::SessionController*> controller) {
 				st::defaultBoxCheckbox),
 			QMargins(
 				st::boxPadding.left() + st::boxOptionListPadding.left(),
-				12,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
 				0));
 		other->checkedValue() | rpl::on_next([=](bool value) {
 			ApplyOption(controller, Option::AntiSpyOtherApps, value);
 		}, other->lifetime());
+
+		layout->add(
+			object_ptr<Ui::BoxContentDivider>(layout),
+			QMargins(0, st::boxMediumSkip, 0, 0));
 
 		const auto off = layout->add(
 			object_ptr<Ui::SettingsButton>(
@@ -365,9 +370,9 @@ void ShowSettingsBox(not_null<Window::SessionController*> controller) {
 				st::settingsButtonNoIcon),
 			QMargins(
 				st::boxPadding.left(),
-				12,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
-				4));
+				st::boxPadding.bottom()));
 		off->setClickedCallback([=] {
 			ApplyOption(controller, Option::AntiSpy, false);
 			box->closeBox();

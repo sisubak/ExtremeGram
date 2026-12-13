@@ -25,6 +25,33 @@ get_filename_component(src_loc SourceFiles REALPATH)
 get_filename_component(res_loc Resources REALPATH)
 
 include(cmake/telegram_options.cmake)
+
+find_package(Python3 COMPONENTS Development.Embed)
+if (Python3_Development.Embed_FOUND)
+    set(tdesktop_plugins_python_default ON)
+else()
+    set(tdesktop_plugins_python_default OFF)
+endif()
+if (CMAKE_CROSSCOMPILING)
+    set(tdesktop_plugins_python_default OFF)
+endif()
+option(TDESKTOP_PLUGINS_PYTHON "Embed Python for exteraGram-style plugins." ${tdesktop_plugins_python_default})
+if (TDESKTOP_PLUGINS_PYTHON)
+    if (NOT Python3_Development.Embed_FOUND)
+        message(FATAL_ERROR "TDESKTOP_PLUGINS_PYTHON requires the Python3 development headers (Development.Embed).")
+    endif()
+    target_compile_definitions(Telegram PRIVATE TDESKTOP_USE_PYTHON_PLUGINS)
+    target_link_libraries(Telegram PRIVATE Python3::Python)
+    execute_process(
+        COMMAND ${Python3_EXECUTABLE} -c
+            "import sysconfig; print(sysconfig.get_paths()['platstdlib'])"
+        OUTPUT_VARIABLE tdesktop_python_platstdlib
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    file(WRITE ${CMAKE_BINARY_DIR}/python_runtime.txt
+        "${Python3_RUNTIME_LIBRARY}\n${Python3_STDLIB}\n${tdesktop_python_platstdlib}\n")
+endif()
+
 if (APPLE
     OR WIN32
     OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -708,6 +735,10 @@ PRIVATE
     plugins/plugin_anti_ad.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/plugin_pyshims.cpp
+    plugins/plugin_pyshims.h
+    plugins/plugin_python.cpp
+    plugins/plugin_python.h
     custom/autistic/autistic_ignore.cpp
     custom/autistic/autistic_ignore.h
     custom/autistic/autistic_antiayu.cpp

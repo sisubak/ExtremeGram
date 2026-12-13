@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/msg_extra_state.h"
 #include "custom/autistic/autistic_ignore.h"
 #include "history/history_item.h"
+#include "lang/lang_keys.h"
 
 namespace Autistic {
 namespace {
@@ -122,14 +123,21 @@ void ToggleMaster(not_null<Window::SessionController*> controller) {
 QString HideForeignLabel(HideForeign mode) {
 	switch (mode) {
 	case HideForeign::Blur:
-		return QString::fromUtf8("размытие");
+		return tr::lng_extremegram_autistic_hide_foreign_blur(tr::now);
 	case HideForeign::Invisible:
-		return QString::fromUtf8("невидимые");
+		return tr::lng_extremegram_autistic_hide_foreign_invisible(tr::now);
 	case HideForeign::Collapsed:
-		return QString::fromUtf8("схлопнутые");
+		return tr::lng_extremegram_autistic_hide_foreign_collapsed(tr::now);
 	default:
-		return QString::fromUtf8("выкл");
+		return tr::lng_extremegram_autistic_hide_foreign_off(tr::now);
 	}
+}
+
+QString HideForeignToastText() {
+	return tr::lng_extremegram_autistic_hide_foreign_toast(
+		tr::now,
+		lt_text,
+		HideForeignLabel(hideForeign()));
 }
 
 } // namespace Autistic

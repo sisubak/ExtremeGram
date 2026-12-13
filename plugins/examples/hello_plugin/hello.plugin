@@ -1,0 +1,19 @@
+from base_plugin import BasePlugin
+from client_utils import send_text
+
+__id__ = "com.extremegram.hello"
+__name__ = "Hello"
+__description__ = "Answers /hello in the chat where it was sent."
+__author__ = "ExtremeGram"
+__version__ = "1.0.0"
+
+
+class HelloPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.log("Hello plugin loaded")
+        self.add_hook("message_incoming")
+
+    def message_incoming_hook(self, message):
+        if message.text.strip() != "/hello":
+            return
+        send_text(message.peer_id, "Hello from ExtremeGram Desktop")

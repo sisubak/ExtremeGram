@@ -595,6 +595,7 @@ void Session::clear() {
 	base::take(_nonChannelMessages);
 	_messageByRandomId.clear();
 	_sentMessagesData.clear();
+	_notifiedIncoming.clear();
 	cSetRecentStickers(RecentStickerPack());
 	HistoryView::Element::ClearGlobal();
 	_contactsNoChatsList.clear();
@@ -3734,6 +3735,22 @@ HistoryItem *Session::addNewMessage(
 		return nullptr;
 	}
 
+	const auto notifyIncoming = [&](not_null<HistoryItem*> item) {
+		if (type != NewMessageType::Unread
+			|| item->out()
+			|| item->isService()) {
+			return;
+		}
+		const auto fullId = item->fullId();
+		if (_notifiedIncoming.emplace(fullId).second) {
+			crl::on_main(_session, [=] {
+				if (const auto item = message(fullId)) {
+					Plugins::NotifyIncoming(item);
+				}
+			});
+		}
+	};
+
 	if (type == NewMessageType::Unread
 		&& data.type() == mtpc_message) {
 		if (const auto h = historyLoaded(peerId)) {
@@ -3742,6 +3759,7 @@ HistoryItem *Session::addNewMessage(
 						data.c_message())) {
 					fillMessagePeers(peerId, data);
 					CheckForSwitchInlineButton(adopted);
+					notifyIncoming(adopted);
 					return adopted;
 				}
 			}
@@ -3756,6 +3774,7 @@ HistoryItem *Session::addNewMessage(
 					h,
 					id,
 					data.c_messageService())) {
+				notifyIncoming(adopted);
 				return adopted;
 			}
 		}
@@ -3773,10 +3792,8 @@ HistoryItem *Session::addNewMessage(
 			MessageExtraState::HiddenSource::BlockedPeer);
 		return nullptr;
 	}
-	if (result
-		&& type == NewMessageType::Unread
-		&& !result->out()) {
-		Plugins::NotifyIncoming(result);
+	if (result) {
+		notifyIncoming(result);
 	}
 	if (type == NewMessageType::Unread) {
 		CheckForSwitchInlineButton(result);

@@ -29,7 +29,10 @@ namespace {
 
 constexpr auto kPanelWidth = 300;
 constexpr auto kMargin = 12;
-constexpr auto kHeaderHeight = 38;
+constexpr auto kHeaderTextTop = 8;
+constexpr auto kHeaderTextBottom = 8;
+constexpr auto kHeaderTextLeft = 14;
+constexpr auto kCardRadius = 10;
 
 class Panel final : public Ui::RpWidget {
 public:
@@ -66,16 +69,19 @@ Panel::Panel(not_null<Window::SessionController*> controller)
 	const auto rowCount = 10;
 	const auto shadow = st::boxRoundShadow.extend;
 	const auto panelWidth = style::ConvertScale(kPanelWidth);
+	const auto headerHeight = st::semiboldFont->height
+		+ style::ConvertScale(kHeaderTextTop)
+		+ style::ConvertScale(kHeaderTextBottom);
 	const auto rowsHeight = rowCount * rowHeight;
 	resize(
 		panelWidth + shadow.left() + shadow.right(),
-		style::ConvertScale(kHeaderHeight)
+		headerHeight
 			+ rowsHeight
 			+ shadow.top()
 			+ shadow.bottom());
 	body->setGeometry(QRect(
 		shadow.left(),
-		shadow.top() + style::ConvertScale(kHeaderHeight),
+		shadow.top() + headerHeight,
 		panelWidth,
 		rowsHeight));
 
@@ -146,9 +152,7 @@ Panel::Panel(not_null<Window::SessionController*> controller)
 		st::settingsButtonNoIcon);
 	cycle->setClickedCallback([=] {
 		CycleHideForeign();
-		_controller->showToast(
-			QString::fromUtf8("Скрытие чужих: ")
-			+ HideForeignLabel(hideForeign()));
+		_controller->showToast(HideForeignToastText());
 	});
 	cycle->setGeometry(0, rowTop, panelWidth, rowHeight);
 
@@ -179,7 +183,7 @@ void Panel::updatePosition() {
 void Panel::paintEvent(QPaintEvent *) {
 	auto p = QPainter(this);
 	const auto card = cardGeometry();
-	const auto radius = style::ConvertScale(10);
+	const auto radius = style::ConvertScale(kCardRadius);
 
 	Ui::Shadow::paint(p, card, width(), st::boxRoundShadow);
 
@@ -193,12 +197,12 @@ void Panel::paintEvent(QPaintEvent *) {
 	p.setFont(st::semiboldFont);
 	p.drawText(
 		QRect(
-			card.left() + style::ConvertScale(14),
-			card.top() + style::ConvertScale(8),
-			card.width() - style::ConvertScale(28),
+			card.left() + style::ConvertScale(kHeaderTextLeft),
+			card.top() + style::ConvertScale(kHeaderTextTop),
+			card.width() - 2 * style::ConvertScale(kHeaderTextLeft),
 			st::semiboldFont->height),
 		Qt::AlignVCenter | Qt::AlignLeft,
-		QString::fromUtf8("Autistic Telegram"));
+		tr::lng_extremegram_autistic_panel_title(tr::now));
 }
 
 bool Panel::eventFilter(QObject *object, QEvent *event) {

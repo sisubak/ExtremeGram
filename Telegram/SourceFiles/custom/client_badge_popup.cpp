@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
 #include "custom/smooth_animations.h"
+#include "core/app_name.h"
 #include "data/data_peer.h"
 #include "lang/lang_keys.h"
 #include "styles/palette.h"
@@ -87,7 +88,7 @@ BadgePopup::BadgePopup(QWidget *parent, QImage icon, QRect anchor)
 	setCursor(style::cur_pointer);
 	setAttribute(Qt::WA_ShowWithoutActivating);
 
-	_title = u"ExtremeGram"_q;
+	_title = AppName.utf16();
 	_subtitle = tr::lng_extremegram_badge_clicked(tr::now);
 
 	const auto iconSize = style::ConvertScale(kIconSize);

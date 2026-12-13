@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "styles/palette.h"
 #include "styles/style_basic.h"
@@ -185,11 +186,11 @@ QString FormatRegistrationDay(int64 epoch) {
 
 QString FormatJoinDateTime(int64 epoch) {
 	if (epoch <= 0) {
-		return QString::fromUtf8("неизвестно");
+		return tr::lng_extremegram_bot_mode_date_unknown(tr::now);
 	}
 	return QDateTime::fromSecsSinceEpoch(epoch, Qt::UTC)
 		.toString(u"dd.MM.yyyy HH:mm"_q)
-		+ QString::fromUtf8(" UTC");
+		+ tr::lng_extremegram_bot_mode_date_utc_suffix(tr::now);
 }
 
 BotStatsOverlayWidget::BotStatsOverlayWidget(
@@ -325,10 +326,12 @@ void BotStatsOverlayWidget::paintEvent(QPaintEvent *) {
 
 	auto header = _snapshot.statusText;
 	if (_snapshot.waitingRateLimit && _snapshot.waitSecondsLeft > 0) {
-		header = QString::fromUtf8(
-			"Ожидание лимита API: %1 с — обработано %2 сообщ.")
-			.arg(_snapshot.waitSecondsLeft)
-			.arg(_snapshot.scannedMessages);
+		header = tr::lng_extremegram_bot_mode_overlay_waiting(
+			tr::now,
+			lt_seconds,
+			QString::number(_snapshot.waitSecondsLeft),
+			lt_amount,
+			QString::number(_snapshot.scannedMessages));
 	}
 	p.drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter, header);
 
@@ -370,8 +373,8 @@ BotModeManager::BotModeManager(not_null<Main::Session*> session)
 			--job->waitSecondsLeft;
 			anyWaiting = true;
 			reportProgress(*job, job->sendingLeaderboard
-				? QString::fromUtf8("Ожидание лимита перед отправкой...")
-				: QString::fromUtf8("Ожидание лимита Telegram API..."));
+				? tr::lng_extremegram_bot_mode_waiting_sending(tr::now)
+				: tr::lng_extremegram_bot_mode_waiting_api(tr::now));
 		}
 	}
 	if (!anyWaiting) {
@@ -477,13 +480,13 @@ bool BotModeManager::interceptCommand(
 		const auto stopped = enable ? 0 : stopAllScans();
 		if (controller) {
 			controller->showToast(enable
-				? QString::fromUtf8(
-					"Бот-режим включён: доступны !mute, !stats, !stop.")
+				? tr::lng_extremegram_bot_mode_enabled(tr::now)
 				: (stopped > 0
-					? QString::fromUtf8(
-						"Бот-режим выключен. Остановлено подсчётов: %1."
-					).arg(stopped)
-					: QString::fromUtf8("Бот-режим выключен.")));
+					? tr::lng_extremegram_bot_mode_disabled_stopped(
+						tr::now,
+						lt_amount,
+						QString::number(stopped))
+					: tr::lng_extremegram_bot_mode_disabled(tr::now)));
 		}
 		return true;
 	}
@@ -519,9 +522,14 @@ bool BotModeManager::interceptCommand(
 			return false;
 		}
 		if (controller) {
-			auto text = QString::fromUtf8("Команды ExtremeGram:");
+			auto text = tr::lng_extremegram_bot_mode_commands_title(tr::now);
 			for (const auto &[command, hint] : CommandHints()) {
-				text += QString::fromUtf8("\n!%1 — %2").arg(command, hint);
+				text += tr::lng_extremegram_bot_mode_commands_line(
+					tr::now,
+					lt_command,
+					command,
+					lt_hint,
+					hint);
 			}
 			controller->showToast(text);
 		}
@@ -538,18 +546,18 @@ bool BotModeManager::interceptCommand(
 	if (isStop) {
 		if (stopScan(history->peer->id)) {
 			if (controller) {
-				controller->showToast(QString::fromUtf8(
-					"Подсчёт статистики остановлен. Команда !stats запустит заново."));
+				controller->showToast(
+					tr::lng_extremegram_bot_mode_stats_stopped(tr::now));
 			}
 		} else if (controller) {
-			controller->showToast(QString::fromUtf8(
-				"В этом чате нет активного подсчёта статистики."));
+			controller->showToast(
+				tr::lng_extremegram_bot_mode_stats_not_active(tr::now));
 		}
 		return true;
 	}
 	if (controller) {
-		controller->showToast(QString::fromUtf8(
-			"Запущен фоновый подсчёт статистики сообщений..."));
+		controller->showToast(
+			tr::lng_extremegram_bot_mode_stats_started(tr::now));
 	}
 	return handleStatsCommand(history);
 }
@@ -602,8 +610,8 @@ bool BotModeManager::handleMuteCommand(
 	const auto channel = history->peer->asChannel();
 	if (!channel || !channel->isMegagroup()) {
 		if (controller) {
-			controller->showToast(QString::fromUtf8(
-				"Команда !mute доступна только в супергруппах."));
+			controller->showToast(
+				tr::lng_extremegram_bot_mode_mute_only_groups(tr::now));
 		}
 		return true;
 	}
@@ -620,8 +628,8 @@ bool BotModeManager::handleMuteCommand(
 		Qt::SkipEmptyParts);
 	if (parts.isEmpty() && !targetPeer) {
 		if (controller) {
-			controller->showToast(QString::fromUtf8(
-				"Ответьте на сообщение участника: !mute [время] [причина]"));
+			controller->showToast(
+				tr::lng_extremegram_bot_mode_mute_need_reply(tr::now));
 		}
 		return true;
 	}
@@ -635,8 +643,8 @@ bool BotModeManager::handleMuteCommand(
 
 	if (!targetPeer) {
 		if (controller) {
-			controller->showToast(QString::fromUtf8(
-				"Ответьте на сообщение участника: !mute [время] [причина]"));
+			controller->showToast(
+				tr::lng_extremegram_bot_mode_mute_need_reply(tr::now));
 		}
 		return true;
 	}
@@ -680,10 +688,17 @@ bool BotModeManager::handleMuteCommand(
 	)).done([=, targetName = targetPeer->name(), peer = history->peer](
 			const MTPUpdates &result) {
 		_session->updates().applyUpdates(result);
-		auto report = QString::fromUtf8("Пользователь %1 заглушен на %2.")
-			.arg(targetName, FormatDurationHuman(*durationSec));
+		auto report = tr::lng_extremegram_bot_mode_mute_report(
+			tr::now,
+			lt_user,
+			targetName,
+			lt_duration,
+			FormatDurationHuman(*durationSec));
 		if (!reason.isEmpty()) {
-			report += QString::fromUtf8("\nПричина: %1").arg(reason);
+			report += tr::lng_extremegram_bot_mode_mute_reason(
+				tr::now,
+				lt_reason,
+				reason);
 		}
 		sendWithRetry(peer, report, replyToId);
 	}).fail([=, peer = history->peer](const MTP::Error &error) {
@@ -695,8 +710,10 @@ bool BotModeManager::handleMuteCommand(
 			return;
 		}
 		if (controller) {
-			controller->showToast(
-				QString::fromUtf8("Ошибка мута: %1").arg(error.type()));
+			controller->showToast(tr::lng_extremegram_bot_mode_mute_failed(
+				tr::now,
+				lt_error,
+				error.type()));
 		}
 	}).send();
 
@@ -726,8 +743,8 @@ bool BotModeManager::handleWhoisCommand(
 	}
 	if (!targetPeer) {
 		if (controller) {
-			controller->showToast(QString::fromUtf8(
-				"Ответьте на сообщение участника или укажите @username: !whois"));
+			controller->showToast(
+				tr::lng_extremegram_bot_mode_whois_need_target(tr::now));
 		}
 		return true;
 	}
@@ -736,26 +753,33 @@ bool BotModeManager::handleWhoisCommand(
 	if (!user) {
 		sendWithRetry(
 			peer,
-			QString::fromUtf8("!whois возвращает данные только по людям."),
+			tr::lng_extremegram_bot_mode_whois_only_users(tr::now),
 			replyToId);
 		return true;
 	}
 
 	const auto userId = peerToUser(user->id).bare;
-	auto base = QString::fromUtf8(
-		"%1: данных об этом боте в чате нет.")
-		.arg(user->name());
+	auto base = tr::lng_extremegram_bot_mode_whois_bot_no_data(
+		tr::now,
+		lt_name,
+		user->name());
 	if (!user->isBot()) {
 		const auto registered = ApproximateRegistrationEpoch(userId);
 		const auto registeredLine = registered
-			? FormatRegistrationDay(*registered)
-				+ QString::fromUtf8(" (приблизительно)")
-			: QString::fromUtf8("недоступна");
-		base = QString::fromUtf8(
-			"%1\nID: %2\nРегистрация аккаунта: %3")
-			.arg(user->name())
-			.arg(userId)
-			.arg(registeredLine);
+			? tr::lng_extremegram_bot_mode_whois_registered_approx(
+				tr::now,
+				lt_date,
+				FormatRegistrationDay(*registered))
+			: tr::lng_extremegram_bot_mode_whois_registered_unavailable(
+				tr::now);
+		base = tr::lng_extremegram_bot_mode_whois_account(
+			tr::now,
+			lt_name,
+			user->name(),
+			lt_id,
+			QString::number(userId),
+			lt_registered,
+			registeredLine);
 	}
 
 	if (style == WhoisStyle::Account) {
@@ -766,7 +790,7 @@ bool BotModeManager::handleWhoisCommand(
 	if (style == WhoisStyle::Vxod && !(channel && channel->isMegagroup())) {
 		sendWithRetry(
 			peer,
-			QString::fromUtf8("!vxod: дата входа видна только в супергруппах."),
+			tr::lng_extremegram_bot_mode_vxod_only_groups(tr::now),
 			replyToId);
 		return true;
 	}
@@ -778,8 +802,8 @@ bool BotModeManager::handleWhoisCommand(
 				const MTPchannels_ChannelParticipant &result) {
 			const auto &data = result.data();
 			channel->owner().processUsers(data.vusers());
-			auto joinedLine = QString::fromUtf8(
-				"Дата входа в группу: недоступна");
+			auto joinedLine = tr::lng_extremegram_bot_mode_join_date_unavailable(
+				tr::now);
 			data.vparticipant().match([&](
 					const MTPDchannelParticipant &d) {
 				joinedLine = FormatJoinDateTime(d.vdate().v);
@@ -792,17 +816,18 @@ bool BotModeManager::handleWhoisCommand(
 			}, [&](const MTPDchannelParticipantSelf &d) {
 				joinedLine = FormatJoinDateTime(d.vdate().v);
 			}, [](const auto &) {});
-			const auto report = QString::fromUtf8(
-				"%1\nВход в группу: %2")
-				.arg(
-					(style == WhoisStyle::Vxod) ? user->name() : base,
-					joinedLine);
+			const auto report = tr::lng_extremegram_bot_mode_join_report(
+				tr::now,
+				lt_name,
+				(style == WhoisStyle::Vxod) ? user->name() : base,
+				lt_date,
+				joinedLine);
 			sendWithRetry(lower, report, FullMsgId());
 		}).fail([=, lower = history->peer](const MTP::Error &) {
 			const auto report = ((style == WhoisStyle::Vxod)
 				? user->name()
-				: base) + QString::fromUtf8(
-				"\nВход в группу: участник не найден");
+				: base) + tr::lng_extremegram_bot_mode_join_not_found(
+					tr::now);
 			sendWithRetry(lower, report, FullMsgId());
 		}).send();
 	} else {
@@ -842,9 +867,9 @@ bool BotModeManager::handleIgnoreCommand(
 			return true;
 		}
 		if (controller) {
-			controller->showToast(QString::fromUtf8(unignore
-				? "Ответьте на сообщение участника или укажите @username: !unignore"
-				: "Ответьте на сообщение участника или укажите @username: !ignore"));
+			controller->showToast(unignore
+				? tr::lng_extremegram_bot_mode_unignore_need_target(tr::now)
+				: tr::lng_extremegram_bot_mode_ignore_need_target(tr::now));
 		}
 		return true;
 	}
@@ -852,7 +877,7 @@ bool BotModeManager::handleIgnoreCommand(
 	if (!user) {
 		sendWithRetry(
 			history->peer,
-			QString::fromUtf8("!ignore работает только с людьми."),
+			tr::lng_extremegram_bot_mode_ignore_only_users(tr::now),
 			replyToId);
 		return true;
 	}
@@ -860,13 +885,13 @@ bool BotModeManager::handleIgnoreCommand(
 		Autistic::UnignorePeer(user);
 		sendWithRetry(
 			history->peer,
-			QString::fromUtf8("%1 убран из игнор-листа.").arg(user->name()),
+			tr::lng_extremegram_bot_mode_unignored(tr::now, lt_name, user->name()),
 			replyToId);
 	} else {
 		Autistic::IgnorePeer(user);
 		sendWithRetry(
 			history->peer,
-			QString::fromUtf8("%1 добавлен в игнор-лист.").arg(user->name()),
+			tr::lng_extremegram_bot_mode_ignored(tr::now, lt_name, user->name()),
 			replyToId);
 	}
 	return true;
@@ -890,7 +915,7 @@ bool BotModeManager::handleStatsCommand(not_null<History*> history) {
 
 	reportProgress(
 		*jobPtr,
-		QString::fromUtf8("Запуск фонового подсчёта сообщений..."));
+		tr::lng_extremegram_bot_mode_count_started(tr::now));
 	requestBatch(peer->id);
 	return true;
 }
@@ -1066,10 +1091,14 @@ void BotModeManager::requestBatch(PeerId peerId) {
 		}
 		reportProgress(
 			st,
-			QString::fromUtf8("Подсчёт: %1 / %2 (участников: %3)")
-				.arg(st.scannedMessages)
-				.arg(std::max(st.scannedMessages, st.estimatedTotal))
-				.arg(st.counts.size()));
+			tr::lng_extremegram_bot_mode_count_progress(
+				tr::now,
+				lt_progress,
+				QString::number(st.scannedMessages),
+				lt_total,
+				QString::number(std::max(st.scannedMessages, st.estimatedTotal)),
+				lt_amount,
+				QString::number(st.counts.size())));
 
 		if (messagesList->size() < kBatchSize || minId.bare <= 1) {
 			finishScan(peerId);
@@ -1110,7 +1139,10 @@ void BotModeManager::scheduleRetry(
 		it->second->waitSecondsLeft = seconds + 1;
 		reportProgress(
 			*it->second,
-			QString::fromUtf8("Ожидание лимита API: %1 с...").arg(seconds + 1));
+			tr::lng_extremegram_bot_mode_waiting_seconds(
+				tr::now,
+				lt_seconds,
+				QString::number(seconds + 1)));
 	}
 
 	if (!_countdownTicker.isActive()) {
@@ -1163,25 +1195,36 @@ void BotModeManager::finishScan(PeerId peerId) {
 		});
 
 	job.pendingOutgoingChunks.clear();
-	auto currentChunk = QString::fromUtf8(
-		"Лидерборд чата по сообщениям (всего: %1, участников: %2):\n\n")
-		.arg(job.scannedMessages)
-		.arg(sorted.size());
+	auto currentChunk = tr::lng_extremegram_bot_mode_leaderboard_header(
+		tr::now,
+		lt_amount,
+		QString::number(job.scannedMessages),
+		lt_users,
+		QString::number(sorted.size()));
 
 	int rank = 1;
 	for (const auto &u : sorted) {
 		const auto handle = u.username.isEmpty()
 			? u.name
-			: QString::fromUtf8("%1 (@%2)").arg(u.name, u.username);
-		const auto line = QString::fromUtf8("%1. %2 — %3\n")
-			.arg(rank++)
-			.arg(handle)
-			.arg(u.count);
+			: tr::lng_extremegram_bot_mode_user_handle(
+				tr::now,
+				lt_name,
+				u.name,
+				lt_username,
+				u.username);
+		const auto line = tr::lng_extremegram_bot_mode_leaderboard_line(
+			tr::now,
+			lt_index,
+			QString::number(rank++),
+			lt_name,
+			handle,
+			lt_amount,
+			QString::number(u.count));
 
 		if (currentChunk.size() + line.size() > kMaxMessageChars) {
 			job.pendingOutgoingChunks.push_back(currentChunk);
-			currentChunk = QString::fromUtf8("Лидерборд (продолжение):\n\n")
-				+ line;
+			currentChunk = tr::lng_extremegram_bot_mode_leaderboard_continued(
+				tr::now) + line;
 		} else {
 			currentChunk += line;
 		}
@@ -1190,7 +1233,9 @@ void BotModeManager::finishScan(PeerId peerId) {
 		job.pendingOutgoingChunks.push_back(currentChunk);
 	}
 
-	reportProgress(job, QString::fromUtf8("Отправка лидерборда в чат..."));
+	reportProgress(
+		job,
+		tr::lng_extremegram_bot_mode_leaderboard_sending(tr::now));
 	sendChunk(peerId);
 }
 
@@ -1213,7 +1258,7 @@ void BotModeManager::sendChunk(PeerId peerId) {
 		saveStats(job);
 		reportProgress(
 			job,
-			QString::fromUtf8("Подсчёт завершён. Фоновый учёт активен."));
+			tr::lng_extremegram_bot_mode_count_finished(tr::now));
 		return;
 	}
 
@@ -1390,8 +1435,8 @@ StatsProgressSnapshot BotModeManager::currentProgress(PeerId peerId) const {
 		.estimatedTotal = job.estimatedTotal,
 		.uniqueUsers = static_cast<int>(job.counts.size()),
 		.statusText = job.waitingRateLimit
-			? QString::fromUtf8("Ожидание лимита API...")
-			: QString::fromUtf8("Подсчёт сообщений..."),
+			? tr::lng_extremegram_bot_mode_status_waiting(tr::now)
+			: tr::lng_extremegram_bot_mode_status_counting(tr::now),
 	};
 }
 

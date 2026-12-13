@@ -20,11 +20,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "plugins/plugin_anti_ad.h"
 #include "plugins/plugin_api.h"
+#include "plugins/plugin_python.h"
 #include "settings.h"
 #include "styles/style_layers.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
 #include "ui/layers/generic_box.h"
+#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/labels.h"
@@ -32,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -42,6 +45,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
 #include <QtCore/QStringList>
+#include <QtCore/QThread>
 
 #include <algorithm>
 #include <cstring>
@@ -62,6 +66,7 @@ struct LoadedPlugin {
 	EGPluginFinishFunction finish = nullptr;
 	EGPluginEventFunction event = nullptr;
 	bool initialized = false;
+	bool python = false;
 };
 
 std::vector<PluginInfo> gPlugins;
@@ -107,7 +112,15 @@ void WriteJsonObject(const QString &path, const QJsonObject &object) {
 	if (!file.open(QIODevice::WriteOnly)) {
 		return;
 	}
-	file.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
+	const auto data = QJsonDocument(object).toJson(QJsonDocument::Indented);
+	if (file.write(data) != data.size()) {
+		LOG(("Plugins: failed to write %1").arg(path));
+	}
+}
+
+bool OnMainThread() {
+	const auto application = QCoreApplication::instance();
+	return application && QThread::currentThread() == application->thread();
 }
 
 void SavePluginSettings(LoadedPlugin &plugin) {
@@ -147,9 +160,12 @@ void FireEvent(
 		qint64 messageId,
 		const QString &text,
 		const QString &senderName) {
-	if (gLoaded.empty()) {
+	static auto firing = false;
+	if (firing || gLoaded.empty()) {
 		return;
 	}
+	firing = true;
+	const auto resetFiring = gsl::finally([&] { firing = false; });
 	const auto textUtf8 = text.toUtf8();
 	const auto senderUtf8 = senderName.toUtf8();
 	const auto event = EGPluginEvent{
@@ -159,10 +175,15 @@ void FireEvent(
 		.text = textUtf8.constData(),
 		.sender_name = senderUtf8.constData(),
 	};
+	auto handlers = std::vector<EGPluginEventFunction>();
+	handlers.reserve(gLoaded.size());
 	for (const auto &plugin : gLoaded) {
 		if (plugin->event) {
-			plugin->event(&event);
+			handlers.push_back(plugin->event);
 		}
+	}
+	for (const auto handler : handlers) {
+		handler(&event);
 	}
 }
 
@@ -182,8 +203,16 @@ int32_t CopyToBuffer(
 	return needed;
 }
 
+LoadedPlugin *HostPlugin(void *user) {
+	if (!OnMainThread()) {
+		LOG(("Plugin host call from a non-main thread"));
+		return nullptr;
+	}
+	return static_cast<LoadedPlugin*>(user);
+}
+
 void HostLog(void *user, int32_t level, const char *message) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return;
 	}
@@ -195,12 +224,12 @@ void HostLog(void *user, int32_t level, const char *message) {
 }
 
 const char *HostPluginId(void *user) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	return plugin ? plugin->idUtf8.constData() : "";
 }
 
 const char *HostPluginDirectory(void *user) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	return plugin ? plugin->directoryUtf8.constData() : "";
 }
 
@@ -209,7 +238,7 @@ QString HostKey(const char *key) {
 }
 
 int32_t HostSettingsGetBool(void *user, const char *key, int32_t fallback) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return fallback ? 1 : 0;
 	}
@@ -217,7 +246,7 @@ int32_t HostSettingsGetBool(void *user, const char *key, int32_t fallback) {
 }
 
 void HostSettingsSetBool(void *user, const char *key, int32_t value) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return;
 	}
@@ -226,7 +255,7 @@ void HostSettingsSetBool(void *user, const char *key, int32_t value) {
 }
 
 int32_t HostSettingsGetInt(void *user, const char *key, int32_t fallback) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return fallback;
 	}
@@ -234,7 +263,7 @@ int32_t HostSettingsGetInt(void *user, const char *key, int32_t fallback) {
 }
 
 void HostSettingsSetInt(void *user, const char *key, int32_t value) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return;
 	}
@@ -248,7 +277,7 @@ int32_t HostSettingsGetString(
 		const char *fallback,
 		char *buffer,
 		int32_t bufferSize) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	const auto value = plugin
 		? plugin->settings.value(HostKey(key)).toString(CopyString(fallback))
 		: CopyString(fallback);
@@ -256,7 +285,7 @@ int32_t HostSettingsGetString(
 }
 
 void HostSettingsSetString(void *user, const char *key, const char *value) {
-	const auto plugin = static_cast<LoadedPlugin*>(user);
+	const auto plugin = HostPlugin(user);
 	if (!plugin) {
 		return;
 	}
@@ -273,18 +302,11 @@ int32_t HostSendTextTo(void *user, int64_t peerId, const char *text) {
 }
 
 int64_t HostActiveChatPeerId(void *user) {
-	const auto controller = ActiveController();
-	if (!controller) {
-		return 0;
-	}
-	const auto thread = controller->activeChatCurrent().thread();
-	return thread ? qint64(thread->peer()->id.value) : 0;
+	return ActiveChatPeerId();
 }
 
 void HostShowToast(void *user, const char *text) {
-	if (const auto controller = ActiveController()) {
-		controller->showToast(CopyString(text));
-	}
+	ShowToast(CopyString(text));
 }
 
 int32_t HostContainsTelegramLink(void *user, const char *text) {
@@ -385,15 +407,43 @@ void UnloadPlugin(const QString &id) {
 		return;
 	}
 	const auto &plugin = gLoaded[index];
-	if (plugin->initialized && plugin->finish) {
-		plugin->finish();
+	if (plugin->python) {
+		PythonUnloadPlugin(id);
+	} else {
+		if (plugin->initialized && plugin->finish) {
+			plugin->finish();
+		}
+		plugin->library.unload();
 	}
-	plugin->library.unload();
 	gLoaded.erase(gLoaded.begin() + index);
 }
 
 bool LoadPlugin(PluginInfo &info) {
 	if (LoadedById(info.id)) {
+		info.loaded = true;
+		info.error.clear();
+		return true;
+	}
+	if (info.python) {
+		if (PythonPluginLoaded(info.id)) {
+			auto loaded = std::make_unique<LoadedPlugin>();
+			loaded->id = info.id;
+			loaded->python = true;
+			gLoaded.push_back(std::move(loaded));
+			info.loaded = true;
+			info.error.clear();
+			return true;
+		}
+		auto error = QString();
+		if (!PythonLoadPlugin(info.id, info.path, Directory(), &error)) {
+			info.loaded = false;
+			info.error = error;
+			return false;
+		}
+		auto loaded = std::make_unique<LoadedPlugin>();
+		loaded->id = info.id;
+		loaded->python = true;
+		gLoaded.push_back(std::move(loaded));
 		info.loaded = true;
 		info.error.clear();
 		return true;
@@ -446,7 +496,7 @@ void Scan() {
 	const auto entries = directory.entryInfoList(
 		QDir::Files | QDir::Readable,
 		QDir::Name);
-	auto suffixes = QStringList{ u"so"_q, u"dll"_q, u"dylib"_q };
+	static const auto suffixes = QStringList{ u"so"_q, u"dll"_q, u"dylib"_q };
 	for (const auto &entry : entries) {
 		if (!suffixes.contains(entry.suffix().toLower())) {
 			continue;
@@ -471,8 +521,25 @@ void Scan() {
 		info.enabled = !gDisabled.contains(info.id);
 		gPlugins.push_back(std::move(info));
 	}
-	if (gPlugins.empty()) {
-		return;
+	if (PythonAvailable()) {
+		for (auto &python : PythonList()) {
+			if (seen.contains(python.id)) {
+				continue;
+			}
+			seen.insert(python.id);
+			auto info = PluginInfo();
+			info.id = python.id;
+			info.name = python.name;
+			info.version = python.version;
+			info.author = python.author;
+			info.description = python.description;
+			info.path = python.path;
+			info.enabled = python.enabled;
+			info.loaded = python.loaded;
+			info.python = true;
+			info.error = python.error;
+			gPlugins.push_back(std::move(info));
+		}
 	}
 	for (auto &info : gPlugins) {
 		if (info.enabled) {
@@ -481,32 +548,70 @@ void Scan() {
 	}
 }
 
+bool ApplyOutgoingHooks(
+		not_null<Data::Thread*> thread,
+		QString &text);
+
 bool SendFiltered(
 		not_null<Window::SessionController*> controller,
-		not_null<History*> history,
+		not_null<Data::Thread*> thread,
 		const QString &text,
 		bool notify) {
 	if (text.trimmed().isEmpty()) {
 		return false;
 	}
 	auto filtered = text;
+	if (!ApplyOutgoingHooks(thread, filtered)
+		|| filtered.trimmed().isEmpty()) {
+		return false;
+	}
 	const auto result = AntiAd::FilterOutgoing(filtered);
 	if (result == AntiAd::FilterResult::Blocked
 		|| filtered.trimmed().isEmpty()) {
 		controller->showToast(tr::lng_extremegram_anti_ad_blocked(tr::now));
 		return false;
 	}
-	auto message = Api::MessageToSend(Api::SendAction(history));
+	auto message = Api::MessageToSend(Api::SendAction(thread));
 	message.textWithTags = TextWithTags{ filtered, {} };
 	message.action.clearDraft = false;
-	controller->session().api().sendMessage(std::move(message));
-	if (notify) {
-		FireEvent(
-			EGPluginEventMessageSent,
-			qint64(history->peer->id.value),
-			0,
-			filtered,
-			QString());
+	message.action.pluginSend = true;
+	const auto peerId = qint64(thread->owningHistory()->peer->id.value);
+	const auto localId = controller->session().data().nextLocalMessageId();
+	controller->session().api().sendMessage(
+		std::move(message),
+		localId,
+		notify
+			? Fn<void(bool)>([=](bool sent) {
+				if (sent) {
+					FireEvent(
+						EGPluginEventMessageSent,
+						peerId,
+						qint64(localId.bare),
+						filtered,
+						QString());
+				}
+			})
+			: Fn<void(bool)>());
+	return true;
+}
+
+bool ApplyOutgoingHooks(
+		not_null<Data::Thread*> thread,
+		QString &text) {
+	const auto peerId = qint64(thread->owningHistory()->peer->id.value);
+	auto event = PluginPythonEvent();
+	event.peerId = QString::number(peerId);
+	event.messageId = QString();
+	event.text = text;
+	event.senderName = QString();
+	event.outgoing = true;
+	event.phase = u"pre"_q;
+	const auto result = PythonDispatch(u"message_outgoing"_q, event);
+	if (result.cancelled) {
+		return false;
+	}
+	if (result.handled && !result.text.isEmpty()) {
+		text = result.text;
 	}
 	return true;
 }
@@ -525,6 +630,12 @@ void Start() {
 	QDir().mkpath(Directory());
 	QDir().mkpath(SettingsDirectory());
 	LoadState();
+	if (PythonAvailable()
+		&& !QDir(Directory()).entryList(
+			QStringList{ u"*.plugin"_q },
+			QDir::Files).isEmpty()) {
+		PythonStart(Directory());
+	}
 	Scan();
 	LOG(("Plugins: loaded %1 of %2").arg(
 		int(gLoaded.size())
@@ -540,6 +651,7 @@ void Finish() {
 		plugin->library.unload();
 	}
 	gLoaded.clear();
+	PythonFinish();
 	gPlugins.clear();
 	gStarted = false;
 }
@@ -559,6 +671,13 @@ bool SetEnabled(const QString &id, bool enabled) {
 			continue;
 		}
 		if (info.enabled == enabled) {
+			return true;
+		}
+		if (info.python) {
+			if (!PythonSetEnabled(id, enabled)) {
+				return false;
+			}
+			info.enabled = enabled;
 			return true;
 		}
 		info.enabled = enabled;
@@ -587,7 +706,7 @@ bool SendText(const QString &text) {
 	if (!thread) {
 		return false;
 	}
-	return SendFiltered(controller, thread->owningHistory(), text, true);
+	return SendFiltered(controller, thread, text, true);
 }
 
 bool SendTextTo(qint64 peerId, const QString &text) {
@@ -601,23 +720,29 @@ bool SendTextTo(qint64 peerId, const QString &text) {
 	if (!peer) {
 		return false;
 	}
-	const auto history = session.data().historyLoaded(peer);
-	if (!history) {
-		return false;
-	}
+	const auto history = session.data().history(peer);
 	return SendFiltered(controller, history, text, true);
 }
 
 void NotifyIncoming(not_null<HistoryItem*> item) {
-	if (gLoaded.empty() || item->out()) {
+	if (gLoaded.empty() || item->out() || item->isService()) {
 		return;
 	}
+	if (item->groupId()) {
+		const auto group = item->history()->owner().groups().find(item);
+		if (group && group->items.size() > 1 && group->items.front() != item) {
+			return;
+		}
+	}
 	const auto from = item->displayFrom();
+	const auto text = item->originalText().text.isEmpty()
+		? item->notificationText().text
+		: item->originalText().text;
 	FireEvent(
 		EGPluginEventIncomingMessage,
 		qint64(item->history()->peer->id.value),
 		qint64(item->id.bare),
-		item->originalText().text,
+		text,
 		from ? from->name() : QString());
 }
 
@@ -629,79 +754,109 @@ QString StripTelegramAd(const QString &text) {
 	return AntiAd::StripTelegramLinks(text);
 }
 
+void ShowToast(const QString &text) {
+	if (const auto controller = ActiveController()) {
+		controller->showToast(text);
+	}
+}
+
+qint64 ActiveChatPeerId() {
+	const auto controller = ActiveController();
+	if (!controller) {
+		return 0;
+	}
+	const auto thread = controller->activeChatCurrent().thread();
+	return thread ? qint64(thread->peer()->id.value) : 0;
+}
+
 void ShowManager(not_null<Window::SessionController*> controller) {
 	controller->uiShow()->show(Box([=](not_null<Ui::GenericBox*> box) {
 		box->setTitle(tr::lng_extremegram_plugins());
+		box->setMaxHeight(st::boxMaxListHeight);
 		const auto layout = box->verticalLayout();
 		const auto padding = QMargins(
 			st::boxPadding.left(),
 			0,
 			st::boxPadding.right(),
-			8);
+			0);
+		const auto optionPadding = QMargins(
+			st::boxPadding.left() + st::boxOptionListPadding.left(),
+			0,
+			st::boxPadding.right(),
+			0);
 
 		layout->add(
 			object_ptr<Ui::FlatLabel>(
 				layout,
 				tr::lng_extremegram_plugins_about(tr::now),
 				st::boxLabel),
-			padding);
+			padding + QMargins(0, 0, 0, 8));
 
 		if (gPlugins.empty()) {
-			layout->add(
+			const auto empty = layout->add(
 				object_ptr<Ui::FlatLabel>(
 					layout,
 					tr::lng_extremegram_plugins_empty(
 						tr::now,
 						lt_path,
 						Directory()),
-					st::boxLabel),
-				padding);
+					st::settingsSearchNoResults),
+				st::settingsSearchNoResultsPadding);
+			empty->setBreakEverywhere(true);
+			empty->setSelectable(true);
 		}
 		for (const auto &info : gPlugins) {
 			const auto id = info.id;
 			const auto name = info.name.isEmpty() ? info.id : info.name;
-			const auto text = info.version.isEmpty()
-				? name
-				: u"%1  %2"_q.arg(name, info.version);
+			const auto title = info.python
+				? u"%1  [py]"_q.arg(name)
+				: name;
 			const auto row = layout->add(
 				object_ptr<Ui::Checkbox>(
 					layout,
-					text,
+					title,
 					info.enabled,
 					st::defaultBoxCheckbox),
-				QMargins(
-					st::boxPadding.left() + st::boxOptionListPadding.left(),
-					0,
-					st::boxPadding.right(),
-					0));
+				optionPadding);
 			row->checkedValue(
 			) | rpl::on_next([=](bool value) {
 				SetEnabled(id, value);
 			}, row->lifetime());
+
+			auto meta = QStringList();
+			if (!info.version.isEmpty()) {
+				meta.push_back(tr::lng_extremegram_plugins_version(
+					tr::now,
+					lt_version,
+					info.version));
+			}
+			if (!info.author.isEmpty()) {
+				meta.push_back(tr::lng_extremegram_plugins_author(
+					tr::now,
+					lt_user,
+					info.author));
+			}
+			auto details = QStringList();
+			if (!meta.isEmpty()) {
+				details.push_back(meta.join(u" · "_q));
+			}
 			if (!info.error.isEmpty()) {
-				layout->add(
-					object_ptr<Ui::FlatLabel>(
-						layout,
-						info.error,
-						st::boxDividerLabel),
-					QMargins(
-						st::boxPadding.left() + st::boxOptionListPadding.left(),
-						0,
-						st::boxPadding.right(),
-						8));
+				details.push_back(info.error);
 			} else if (!info.description.isEmpty()) {
-				layout->add(
+				details.push_back(info.description);
+			}
+			if (!details.isEmpty()) {
+				const auto label = layout->add(
 					object_ptr<Ui::FlatLabel>(
 						layout,
-						info.description,
+						details.join(u"\n"_q),
 						st::boxDividerLabel),
-					QMargins(
-						st::boxPadding.left() + st::boxOptionListPadding.left(),
-						0,
-						st::boxPadding.right(),
-						8));
+					optionPadding + QMargins(0, 0, 0, 8));
+				label->setBreakEverywhere(true);
 			}
 		}
+
+		Ui::AddSkip(layout);
 
 		const auto reload = layout->add(
 			object_ptr<Ui::SettingsButton>(
@@ -710,7 +865,7 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 				st::settingsButtonNoIcon),
 			QMargins(
 				st::boxPadding.left(),
-				12,
+				0,
 				st::boxPadding.right(),
 				4));
 		reload->setClickedCallback([=] {

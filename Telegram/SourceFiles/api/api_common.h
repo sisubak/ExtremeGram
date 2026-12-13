@@ -67,6 +67,7 @@ struct SendAction {
 	FullReplyTo replyTo;
 	bool clearDraft = true;
 	bool generateLocal = true;
+	bool pluginSend = false;
 	Window::SeparateId originWindow = nullptr;
 	MsgId replaceMediaOf = 0;
 

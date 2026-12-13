@@ -86,9 +86,13 @@ void ShowOriginalHistory(not_null<HistoryItem*> item) {
 		if (i > 0) {
 			text += QString::fromUtf8("\n\n");
 		}
-		text += QString::fromUtf8("Версия %1 из %2:\n")
-			.arg(i + 1)
-			.arg(int(versions.size()));
+		text += tr::lng_extremegram_orig_version(
+			tr::now,
+			lt_index,
+			QString::number(i + 1),
+			lt_total,
+			QString::number(int(versions.size())))
+			+ QString::fromUtf8("\n");
 		text += versions[i].text;
 	}
 	window->show(Box([=](not_null<Ui::GenericBox*> box) {

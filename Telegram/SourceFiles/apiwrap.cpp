@@ -5586,7 +5586,7 @@ void ApiWrap::sendMessage(
 			} else {
 				sendMessageFail(error, peer, randomId, newId);
 				if (!commandOnly && !action.options.scheduled
-					&& !action.options.shortcutId) {
+					&& !action.options.shortcutId && !action.pluginSend) {
 					Core::App().materializeLocalDrafts();
 					const auto failed = _session->data().message(newId);
 					const auto local = history->localDraft(

@@ -56,4 +56,7 @@ void ToggleMaster(not_null<Window::SessionController*> controller);
 
 [[nodiscard]] QString HideForeignLabel(HideForeign mode);
 
+// Title of the "hide foreign" toast: "Скрытие чужих: <mode>".
+[[nodiscard]] QString HideForeignToastText();
+
 } // namespace Autistic

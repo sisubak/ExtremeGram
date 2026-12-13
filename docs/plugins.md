@@ -1,5 +1,18 @@
 # ExtremeGram plugins
 
+ExtremeGram loads plugins from the `tdata/plugins` directory inside the
+working directory of the client. Two backends are supported:
+
+- native shared libraries written against the C ABI described below;
+- exteraGram-style `.plugin` files, which are Python source files that import
+  `base_plugin`, `hook_utils`, `client_utils` and `plugin_settings`.
+
+The Python backend embeds the system CPython when the build finds its
+development headers (`TDESKTOP_PLUGINS_PYTHON`). See
+[PLUGIN_PORT.md](PLUGIN_PORT.md) for the ported SDK surface and its limits.
+
+## Native plugins
+
 ExtremeGram loads native plugins from the `tdata/plugins` directory inside the
 working directory of the client.
 
@@ -133,3 +146,41 @@ cmake --build build/echo_plugin
 ```
 
 Copy `libecho_plugin.so` (or the platform equivalent) into `tdata/plugins`.
+
+## exteraGram plugins
+
+A `.plugin` file declares its metadata in module dunders (`__id__`,
+`__name__`, `__description__`, `__author__`, `__version__`) and defines one
+`BasePlugin` subclass. Hooks receive a message object with `peer_id`,
+`message_id`, `text`, `sender_name` and `outgoing` fields; a hook may return a
+replacement string, `False` or `_eg_runtime.CANCEL` to drop the message.
+
+```python
+from base_plugin import BasePlugin
+from client_utils import send_text
+
+__id__ = "com.example.hello"
+__name__ = "Hello"
+
+class HelloPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_hook("message_incoming")
+
+    def message_incoming_hook(self, message):
+        if message.text.strip() == "/hello":
+            send_text(message.peer_id, "Hello from ExtremeGram Desktop")
+```
+
+The supported events are `message_incoming`, `message_outgoing`,
+`send_message_hook` and `chat_opened`. Settings are stored per plugin in
+`tdata/plugins/settings/<plugin-id>.json`; the enabled state lives in
+`tdata/plugins/python_state.json`. A complete example is in
+`plugins/examples/hello_plugin`.
+
+## Python plugins
+
+When the client is built with Python development headers available
+(`TDESKTOP_PLUGINS_PYTHON`), `*.plugin` files from the exteraGram ecosystem are
+loaded too, through an embedded CPython interpreter. They are listed in the
+same plugin manager next to native plugins. See `PLUGIN_PORT.md` for the
+supported API subset.

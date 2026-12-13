@@ -74,7 +74,8 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD:/usr/src/tdesktop" -e DESTDIR=/usr/src/tdesktop \
             -w /usr/src/tdesktop/Telegram "$IMAGE" \
-            cmake --install /usr/src/tdesktop/out --config Release --prefix /pkg/usr
+            bash -c 'cmake --install /usr/src/tdesktop/out --config Release --prefix /pkg/usr
+              && bash /usr/src/tdesktop/Telegram/build/bundle_python/bundle_linux.sh'
       - name: Package AppImage
         run: |
           set -eu
@@ -82,7 +83,7 @@ jobs:
           cp "$appdir/usr/share/applications/rua.ExtremeGram.desktop" "$appdir/rua.ExtremeGram.desktop"
           sed -i -e 's/^DBusActivatable=true$/DBusActivatable=false/' "$appdir/rua.ExtremeGram.desktop"
           cp "$appdir/usr/share/icons/hicolor/256x256/apps/rua.ExtremeGram.png" "$appdir/rua.ExtremeGram.png"
-          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/extremegram" "$@"' > "$appdir/AppRun"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib64:${LD_LIBRARY_PATH:-}"' 'exec "$HERE/usr/bin/extremegram" "$@"' > "$appdir/AppRun"
           chmod +x "$appdir/AppRun"
           curl -fL --retry 3 -o appimagetool.AppImage https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
           echo 'ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage' | sha256sum -c -
@@ -290,6 +291,9 @@ jobs:
           }
           New-Item -ItemType Directory -Path $stage | Out-Null
           Copy-Item $exe.FullName $stage
+          & "$PWD/TBuild/ExtremeGram/Telegram/build/bundle_python/bundle_windows.ps1" `
+            -Info "$PWD/TBuild/ExtremeGram/out/python_runtime.txt" `
+            -Stage $stage
           $modules = Join-Path $out "modules"
           if (Test-Path $modules) {
             Copy-Item $modules $stage -Recurse

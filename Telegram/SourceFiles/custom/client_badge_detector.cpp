@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "history/history.h"
 #include "history/view/history_view_element.h"
+#include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "storage/storage_facade.h"
 #include "storage/storage_user_photos.h"
@@ -115,7 +116,7 @@ ClientBadgeDetector::ClientBadgeDetector(not_null<Main::Session*> session)
 					if (done) {
 						done(
 							false,
-							QString::fromUtf8("Не удалось загрузить видео-аватарку."));
+							tr::lng_extremegram_stamp_video_load_failed(tr::now));
 					}
 				}
 			}
@@ -702,7 +703,7 @@ void ClientBadgeDetector::stampSelfAvatar(
 		if (done) {
 			done(
 				false,
-				QString::fromUtf8("Обновление аватарки уже выполняется..."));
+				tr::lng_extremegram_stamp_in_progress(tr::now));
 		}
 		return;
 	}
@@ -715,8 +716,7 @@ void ClientBadgeDetector::stampSelfAvatar(
 		if (done) {
 			done(
 				false,
-				QString::fromUtf8(
-					"Аватарка ещё подгружается или не установлена. Повторите через пару секунд."));
+				tr::lng_extremegram_stamp_loading(tr::now));
 		}
 		return;
 	}
@@ -726,8 +726,7 @@ void ClientBadgeDetector::stampSelfAvatar(
 		if (done) {
 			done(
 				true,
-				QString::fromUtf8(
-					"На вашей аватарке уже установлен маркер #1a0200!"));
+				tr::lng_extremegram_stamp_already(tr::now));
 		}
 		return;
 	}
@@ -769,7 +768,7 @@ void ClientBadgeDetector::stampSelfAvatar(
 
 	if (jpegBytes.isEmpty()) {
 		if (done) {
-			done(false, QString::fromUtf8("Ошибка кодирования аватарки."));
+			done(false, tr::lng_extremegram_stamp_encode_failed(tr::now));
 		}
 		return;
 	}
@@ -824,8 +823,7 @@ void ClientBadgeDetector::stampSelfAvatar(
 			if (done) {
 				done(
 					true,
-					QString::fromUtf8(
-						"Аватарка обновлена с маркером #1a0200!"));
+					tr::lng_extremegram_stamp_updated(tr::now));
 			}
 		}).fail([=, this](const MTP::Error &err) {
 			_stampInProgress = false;
@@ -833,8 +831,10 @@ void ClientBadgeDetector::stampSelfAvatar(
 			if (done) {
 				done(
 					false,
-					QString::fromUtf8("Ошибка загрузки аватарки: %1")
-						.arg(err.type()));
+					tr::lng_extremegram_stamp_upload_failed(
+						tr::now,
+						lt_error,
+						err.type()));
 			}
 		}).send();
 	};
@@ -863,8 +863,10 @@ void ClientBadgeDetector::stampSelfAvatar(
 			if (done) {
 				done(
 					false,
-					QString::fromUtf8("Ошибка передачи файла: %1")
-						.arg(err.type()));
+					tr::lng_extremegram_stamp_file_failed(
+						tr::now,
+						lt_error,
+						err.type()));
 			}
 		}).send();
 	};
@@ -886,8 +888,10 @@ void ClientBadgeDetector::stampSelfAvatar(
 			if (done) {
 				done(
 					false,
-					QString::fromUtf8("Ошибка передачи видео-аватарки: %1")
-						.arg(err.type()));
+					tr::lng_extremegram_stamp_video_failed(
+						tr::now,
+						lt_error,
+						err.type()));
 			}
 		}).send();
 	};

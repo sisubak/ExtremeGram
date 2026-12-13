@@ -62,6 +62,17 @@ constexpr auto kInvisibleSymbols = std::array<ushort, kSymbolsInAlphabet>{
 constexpr auto kLegacyMarker = "\xE2\x80\x8B" "EG";
 constexpr int kLegacyEncodedLength = 13;
 constexpr std::array<float64, 3> kSpeedPeriods = { 14.0, 8.0, 4.0 };
+constexpr int kPresetsInColumn = 8;
+constexpr int kColorRowWidth = 320;
+constexpr int kColorRowHeight = 76;
+constexpr int kCurrentSwatchSize = 44;
+constexpr int kCurrentSwatchTop = 16;
+constexpr int kPresetSwatchSize = 24;
+constexpr int kPresetsLeft = 52;
+constexpr int kPresetsTop = 6;
+constexpr int kPresetStep = 28;
+constexpr int kRemoveSize = 24;
+constexpr int kRemoveTop = 26;
 
 [[nodiscard]] int ToNibble(int channel) {
 	return std::clamp((channel + 8) / 17, 0, 15);
@@ -422,7 +433,8 @@ public:
 	RemoveButton(QWidget *parent, Fn<void()> clicked)
 	: Ui::RpWidget(parent)
 	, _clicked(std::move(clicked)) {
-		resize(24, 24);
+		const auto size = style::ConvertScale(kRemoveSize);
+		resize(size, size);
 		paintRequest(
 		) | rpl::on_next([=] {
 			auto p = Painter(this);
@@ -430,8 +442,9 @@ public:
 			pen.setWidthF(1.6);
 			p.setPen(pen);
 			p.setRenderHint(QPainter::Antialiasing, true);
-			p.drawLine(8, 8, 16, 16);
-			p.drawLine(16, 8, 8, 16);
+			const auto inset = width() / 3;
+			p.drawLine(inset, inset, width() - inset, height() - inset);
+			p.drawLine(width() - inset, inset, inset, height() - inset);
 		}, lifetime());
 	}
 
@@ -718,10 +731,10 @@ void ShowNicknameGradientBox(
 			object_ptr<Ui::RpWidget>(layout),
 			QMargins(
 				st::boxPadding.left(),
-				8,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
 				0));
-		preview->setFixedHeight(18);
+		preview->setFixedHeight(st::boxPadding.top() * 2);
 		preview->paintRequest(
 		) | rpl::on_next([=] {
 			const auto count = int(colors->size());
@@ -770,11 +783,12 @@ void ShowNicknameGradientBox(
 				st::settingsButtonNoIcon),
 			QMargins(
 				st::boxPadding.left(),
-				4,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
-				4));
+				0));
 
 		const auto rebuild = std::make_shared<Fn<void()>>();
+		const auto rebuilding = std::make_shared<bool>(false);
 		const auto openEditor = [=](int index) {
 			controller->show(Box([=](not_null<Ui::GenericBox*> editorBox) {
 				editorBox->setTitle(
@@ -798,30 +812,45 @@ void ShowNicknameGradientBox(
 		};
 
 		*rebuild = [=] {
+			if (*rebuilding) {
+				return;
+			}
+			*rebuilding = true;
+			const auto guard = gsl::finally([=] { *rebuilding = false; });
 			colorsList->clear();
+			const auto rowWidth = std::max(
+				colorsList->width()
+					- st::boxPadding.left()
+					- st::boxPadding.right(),
+				style::ConvertScale(kColorRowWidth));
+			const auto removeSize = style::ConvertScale(kRemoveSize);
 			for (auto i = 0; i != int(colors->size()); ++i) {
 				const auto row = Ui::CreateChild<Ui::RpWidget>(colorsList);
-				row->resize(320, 76);
+				row->resize(rowWidth, style::ConvertScale(kColorRowHeight));
 				const auto currentSwatch = Ui::CreateChild<Swatch>(
 					row,
 					(*colors)[i],
-					44,
+					style::ConvertScale(kCurrentSwatchSize),
 					[=] { openEditor(i); });
-				currentSwatch->moveToLeft(0, 16);
+				currentSwatch->moveToLeft(
+					0,
+					style::ConvertScale(kCurrentSwatchTop));
 				const auto &presets = PresetColors();
 				for (auto j = 0; j != int(presets.size()); ++j) {
-					const auto column = j % 8;
-					const auto line = j / 8;
+					const auto column = j % kPresetsInColumn;
+					const auto line = j / kPresetsInColumn;
 					const auto swatch = Ui::CreateChild<Swatch>(
 						row,
 						presets[j],
-						24,
+						style::ConvertScale(kPresetSwatchSize),
 						[=, color = presets[j]] {
 							(*colors)[i] = color;
 							currentSwatch->setColor(color);
 							preview->update();
 						});
-					swatch->moveToLeft(52 + column * 28, 6 + line * 28);
+					swatch->moveToLeft(
+						style::ConvertScale(kPresetsLeft + column * kPresetStep),
+						style::ConvertScale(kPresetsTop + line * kPresetStep));
 				}
 				if (colors->size() > kMinColors) {
 					const auto remove = Ui::CreateChild<RemoveButton>(
@@ -830,7 +859,9 @@ void ShowNicknameGradientBox(
 							colors->erase(colors->begin() + i);
 							(*rebuild)();
 						});
-					remove->moveToLeft(280, 26);
+					remove->moveToLeft(
+						rowWidth - removeSize - st::boxPadding.right(),
+						style::ConvertScale(kRemoveTop));
 				}
 				colorsList->add(
 					object_ptr<Ui::RpWidget>::fromRaw(row),
@@ -843,6 +874,13 @@ void ShowNicknameGradientBox(
 			add->setVisible(colors->size() < kMaxColors);
 		};
 		(*rebuild)();
+
+		colorsList->widthValue(
+		) | rpl::on_next([=](int) {
+			if (!*rebuilding) {
+				(*rebuild)();
+			}
+		}, colorsList->lifetime());
 
 		add->setClickedCallback([=] {
 			if (colors->size() >= kMaxColors) {
@@ -862,7 +900,11 @@ void ShowNicknameGradientBox(
 				layout,
 				tr::lng_extremegram_nickname_gradient_speed(),
 				st::defaultFlatLabel),
-			QMargins(st::boxPadding.left(), 4, 0, 0));
+			QMargins(
+				st::boxPadding.left(),
+				st::boxMediumSkip,
+				st::boxPadding.right(),
+				0));
 		for (auto i = 0; i != 3; ++i) {
 			const auto text = (i == 0)
 				? tr::lng_extremegram_nickname_gradient_slow(tr::now)
@@ -892,7 +934,7 @@ void ShowNicknameGradientBox(
 				st::defaultBoxCheckbox),
 			QMargins(
 				st::boxPadding.left(),
-				10,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
 				0));
 		surfacesToggle->checkedValue() | rpl::on_next([=](bool checked) {
@@ -906,9 +948,9 @@ void ShowNicknameGradientBox(
 				st::settingsButtonNoIcon),
 			QMargins(
 				st::boxPadding.left(),
-				12,
+				st::boxMediumSkip,
 				st::boxPadding.right(),
-				4));
+				st::boxPadding.bottom()));
 		off->setClickedCallback([=] {
 			ApplyNicknameGradient(
 				session,

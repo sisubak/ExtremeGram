@@ -19,13 +19,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_main.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_widgets.h"
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/ui_utility.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/fields/number_input.h"
-#include "styles/style_widgets.h"
 #include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
@@ -78,66 +78,78 @@ void BuildOnlineSpamInterval(
 			lt_amount,
 			QString::number(value));
 	};
-	const auto label = [formatMs](int value) {
-		return formatMs(value);
-	};
-	const auto valueLabel = builder.container()->lifetime(
-	).make_state<rpl::event_stream<QString>>();
+	const auto valueLabel = controller
+		? controller->lifetime().make_state<rpl::event_stream<QString>>()
+		: nullptr;
+	auto label = rpl::producer<QString>(
+		rpl::single(formatMs(EnhancedSettings::Get(key))));
+	if (valueLabel) {
+		label = valueLabel->events_starting_with(
+			formatMs(EnhancedSettings::Get(key)));
+	}
 	const auto button = builder.addButton({
 		.id = u"extremegram/online-spam-interval"_q,
 		.title = tr::lng_extremegram_online_spam_interval(),
 		.st = &st::settingsButtonNoIcon,
-		.label = valueLabel->events_starting_with(
-			label(EnhancedSettings::Get(key))),
+		.label = std::move(label),
 		.keywords = { u"online"_q, u"ms"_q, u"interval"_q },
 	});
 	if (!button || !controller) {
 		return;
 	}
-	const auto wrap = builder.container()->add(
-		object_ptr<Ui::FixedHeightWidget>(
-			builder.container(),
-			st::defaultInputField.heightMin),
-		st::settingsBigScalePadding);
-	const auto input = Ui::CreateChild<Ui::NumberInput>(
-		wrap,
-		st::defaultInputField,
-		rpl::single(QString::fromUtf8("Интервал, мс")),
-		QString::number(EnhancedSettings::Get(key)),
-		60000);
-	input->setAccessibleName(EnhancedSettings::OptionTitle(key.id));
-	wrap->widthValue(
-	) | rpl::on_next([=](int width) {
-		input->resize(width, input->height());
-		input->moveToLeft(0, 0);
-	}, input->lifetime());
+	builder.scope([&] {
+		const auto container = builder.container();
+		if (!container) {
+			return;
+		}
+		const auto wrap = container->add(
+			object_ptr<Ui::FixedHeightWidget>(
+				container,
+				st::defaultInputField.heightMin),
+			st::settingsBigScalePadding);
+		const auto input = Ui::CreateChild<Ui::NumberInput>(
+			wrap,
+			st::defaultInputField,
+			rpl::single(
+				tr::lng_extremegram_online_spam_interval_placeholder(tr::now)),
+			QString::number(EnhancedSettings::Get(key)),
+			60000);
+		input->setAccessibleName(EnhancedSettings::OptionTitle(key.id));
+		wrap->widthValue(
+		) | rpl::on_next([=](int width) {
+			input->resize(width, input->height());
+			input->moveToLeft(0, 0);
+		}, wrap->lifetime());
 
-	const auto apply = [=] {
-		const auto text = input->getLastText();
-		const auto current = EnhancedSettings::Get(key);
-		const auto value = text.isEmpty()
-			? current
-			: std::clamp(text.toInt(), 1000, 60000);
-		if (value != current) {
-			EnhancedSettings::ApplyOption(
-				not_null<Window::SessionController*>(controller),
-				key,
-				value);
-		}
-		input->setText(QString::number(EnhancedSettings::Get(key)));
-	};
-	QObject::connect(
-		input,
-		&Ui::NumberInput::submitted,
-		[=](Qt::KeyboardModifiers) { apply(); });
-	QObject::connect(input, &Ui::NumberInput::blurred, apply);
-	EnhancedSettings::Changes(key) | rpl::on_next([=] {
-		const auto value = EnhancedSettings::Get(key);
-		if (input->getLastText().toInt() != value) {
-			input->setText(QString::number(value));
-		}
-		valueLabel->fire(label(value));
-	}, builder.container()->lifetime());
+		const auto apply = crl::guard(controller, [=] {
+			const auto text = input->getLastText();
+			const auto current = EnhancedSettings::Get(key);
+			const auto value = text.isEmpty()
+				? current
+				: std::clamp(text.toInt(), 1000, 60000);
+			if (value != current) {
+				EnhancedSettings::ApplyOption(
+					not_null<Window::SessionController*>(controller),
+					key,
+					value);
+			}
+			input->setText(QString::number(EnhancedSettings::Get(key)));
+		});
+		QObject::connect(
+			input,
+			&Ui::NumberInput::submitted,
+			[=](Qt::KeyboardModifiers) { apply(); });
+		QObject::connect(input, &Ui::NumberInput::blurred, apply);
+		EnhancedSettings::Changes(key) | rpl::on_next([=] {
+			const auto value = EnhancedSettings::Get(key);
+			if (input->getLastText().toInt() != value) {
+				input->setText(QString::number(value));
+			}
+			if (valueLabel) {
+				valueLabel->fire(formatMs(value));
+			}
+		}, input->lifetime());
+	}, EnhancedSettings::Watch(EnhancedSettings::Option::OnlineSpam));
 }
 
 void BuildExtremeGramSection(SectionBuilder &builder) {
@@ -327,13 +339,12 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 				addMode(
 					2,
 					tr::lng_extremegram_redesign_ultra);
-				group->setChangedCallback([=, raw = group.get()](int value) {
+				group->setChangedCallback([=](int value) {
 					EnhancedSettings::ApplyOption(
 						not_null<Window::SessionController*>(controller),
 						EnhancedSettings::Option::RedesignMode,
 						value);
-					raw->setValue(value);
-					box->closeBox();
+					crl::on_main(box, [=] { box->closeBox(); });
 				});
 				box->addButton(tr::lng_box_ok(), [=] { box->closeBox(); });
 			}));
@@ -352,10 +363,11 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 			EnhancedSettings::RevealHiddenChats(controller->session());
 			controller->showToast(count > 0
 				? tr::lng_extremegram_revealed(tr::now)
-				: QString::fromUtf8("Скрытых групп и каналов сейчас нет."));
+				: tr::lng_extremegram_no_hidden_chats(tr::now));
 		},
 		.keywords = { u"hidden"_q, u"chats"_q, u"reveal"_q },
 	});
+	builder.addDividerText(tr::lng_extremegram_reveal_chats_about());
 
 	builder.addSkip();
 	builder.addSubsectionTitle({
@@ -370,15 +382,17 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		tr::lng_extremegram_anti_ad(),
 		EnhancedSettings::Option::AntiAd,
 		{ u"реклама"_q, u"ad"_q, u"анти"_q, u"канал"_q });
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/anti-ad-without"_q,
-		tr::lng_extremegram_anti_ad_without(),
-		EnhancedSettings::Option::AntiAdWithout,
-		{ u"реклама"_q, u"ad"_q, u"без"_q },
-		EnhancedSettings::Watch(EnhancedSettings::Option::AntiAd));
-	builder.addDividerText(tr::lng_extremegram_anti_ad_about());
+	builder.scope([&] {
+		BuildExtremeGramToggle(
+			builder,
+			controller,
+			u"extremegram/anti-ad-without"_q,
+			tr::lng_extremegram_anti_ad_without(),
+			EnhancedSettings::Option::AntiAdWithout,
+			{ u"реклама"_q, u"ad"_q, u"без"_q });
+		builder.addSkip();
+		builder.addDividerText(tr::lng_extremegram_anti_ad_about());
+	}, EnhancedSettings::Watch(EnhancedSettings::Option::AntiAd));
 	builder.addButton({
 		.id = u"extremegram/plugins-manager"_q,
 		.title = tr::lng_extremegram_plugins(),
@@ -391,6 +405,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		},
 		.keywords = { u"plugins"_q, u"плагины"_q, u"расширения"_q },
 	});
+	builder.addSkip();
 	builder.addDividerText(tr::lng_extremegram_plugins_manage_about());
 }
 
