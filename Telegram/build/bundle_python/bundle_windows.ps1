@@ -10,37 +10,46 @@ if (-not (Test-Path $Info)) {
     exit 0
 }
 
-$lines = Get-Content -Path $Info
-$runtime = if ($lines.Count -ge 1) { $lines[0].Trim() } else { "" }
-$stdlib = if ($lines.Count -ge 2) { $lines[1].Trim() } else { "" }
-
-if (-not $runtime -or -not $stdlib -or -not (Test-Path $stdlib)) {
-    Write-Host "Python runtime or standard library is missing; skipping the bundle."
+$runtime = (Get-Content -Path $Info -TotalCount 1).Trim()
+if (-not $runtime -or -not (Test-Path $runtime)) {
+    Write-Host "Python runtime library not found; skipping the bundle."
     exit 0
 }
 
-$dllPath = $runtime
-if ([System.IO.Path]::GetExtension($dllPath) -ne ".dll") {
-    $candidate = [System.IO.Path]::ChangeExtension($dllPath, ".dll")
-    if (Test-Path $candidate) {
-        $dllPath = $candidate
-    } else {
-        $match = Get-ChildItem ([System.IO.Path]::GetDirectoryName($dllPath)) `
-            -Filter "python3*.dll" |
-            Where-Object { $_.Name -match '^python3\d+\.dll$' } |
+$item = Get-Item $runtime
+$searchDirs = @($item.DirectoryName, (Split-Path $item.DirectoryName -Parent))
+$dll = $null
+if ($item.Extension -eq ".dll") {
+    $dll = $item
+} else {
+    $stem = [System.IO.Path]::GetFileNameWithoutExtension($item.Name)
+    foreach ($dir in $searchDirs) {
+        $candidate = Get-ChildItem $dir -Filter "$stem.dll" -ErrorAction SilentlyContinue |
             Select-Object -First 1
-        if (-not $match) {
-            Write-Host "No Python DLL found near $runtime; skipping the bundle."
-            exit 0
+        if ($candidate) {
+            $dll = $candidate
+            break
         }
-        $dllPath = $match.FullName
     }
 }
+if (-not $dll) {
+    Write-Host "Python DLL for $runtime was not found; skipping the bundle."
+    exit 0
+}
 
-$dll = Get-Item $dllPath
 $dllDir = $dll.DirectoryName
-Copy-Item $dll.FullName $Stage -Force
+$root = $dllDir
+$lib = Join-Path $root "Lib"
+if (-not (Test-Path $lib)) {
+    $root = Split-Path $dllDir -Parent
+    $lib = Join-Path $root "Lib"
+}
+if (-not (Test-Path $lib)) {
+    Write-Host "Python standard library was not found next to $($dll.FullName); skipping the bundle."
+    exit 0
+}
 
+Copy-Item $dll.FullName $Stage -Force
 foreach ($name in @("python3.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
     $path = Join-Path $dllDir $name
     if (Test-Path $path) {
@@ -48,7 +57,7 @@ foreach ($name in @("python3.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
     }
 }
 
-$dlls = Join-Path $dllDir "DLLs"
+$dlls = Join-Path $root "DLLs"
 if (Test-Path $dlls) {
     Copy-Item $dlls $Stage -Recurse -Force
 }
@@ -58,7 +67,7 @@ $temp = Join-Path $env:TEMP "eg_python_stdlib"
 if (Test-Path $temp) {
     Remove-Item $temp -Recurse -Force
 }
-Copy-Item $stdlib $temp -Recurse
+Copy-Item $lib $temp -Recurse
 
 foreach ($dir in @(
         "test",

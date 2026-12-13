@@ -1,27 +1,30 @@
 #!/bin/bash
 set -eu
 
-info="/usr/src/tdesktop/out/python_runtime.txt"
+info="${2:-/usr/src/tdesktop/out/python_runtime.txt}"
 [ -f "$info" ] || exit 0
 
 runtime=$(sed -n 1p "$info")
-stdlib=$(sed -n 2p "$info")
-platstdlib=$(sed -n 3p "$info")
-
-[ -n "$runtime" ] || exit 0
-[ -d "$stdlib" ] || exit 0
+[ -n "$runtime" ] && [ -e "$runtime" ] || exit 0
 
 prefix="/pkg/usr"
-mkdir -p "$prefix/lib"
+destination="${1:-$prefix}"
 
+version=$(basename "$runtime" | sed -nE 's/^libpython([0-9]+\.[0-9]+).*/\1/p')
+[ -n "$version" ] || exit 0
+
+runtime_prefix="${runtime%%/lib*}"
+[ -n "$runtime_prefix" ] || runtime_prefix="/usr"
+
+mkdir -p "$destination/lib"
 for file in "$runtime"*; do
-    [ -e "$file" ] && cp -a "$file" "$prefix/lib/"
+    [ -e "$file" ] && cp -a "$file" "$destination/lib/"
 done
 
 copy_tree() {
     local source="$1"
-    local relative="${source#/usr}"
-    local target="$prefix/$relative"
+    local relative="${source#"$runtime_prefix"}"
+    local target="$destination$relative"
     rm -rf "$target"
     mkdir -p "$(dirname "$target")"
     cp -a "$source" "$target"
@@ -30,9 +33,13 @@ copy_tree() {
     done
 }
 
-copy_tree "$stdlib"
-if [ -n "$platstdlib" ] && [ -d "$platstdlib" ] && [ "$platstdlib" != "$stdlib" ]; then
-    copy_tree "$platstdlib"
-fi
+found=0
+for dir in "$runtime_prefix/lib/python$version" "$runtime_prefix/lib64/python$version"; do
+    if [ -d "$dir" ]; then
+        copy_tree "$dir"
+        found=1
+    fi
+done
+[ "$found" = 1 ] || exit 0
 
-echo "Bundled Python runtime from $runtime, $stdlib and $platstdlib into $prefix"
+echo "Bundled Python $version runtime from $runtime into $destination"
