@@ -43,11 +43,18 @@ if (TDESKTOP_PLUGINS_PYTHON)
     target_compile_definitions(Telegram PRIVATE TDESKTOP_USE_PYTHON_PLUGINS)
     target_link_libraries(Telegram PRIVATE Python3::Python)
 
-    if (NOT Python3_RUNTIME_LIBRARY)
+    set(tdesktop_python_runtime "${Python3_RUNTIME_LIBRARY}")
+    if (NOT tdesktop_python_runtime AND Python3_LIBRARIES)
+        list(GET Python3_LIBRARIES 0 tdesktop_python_runtime)
+    endif()
+    if (NOT tdesktop_python_runtime AND Python3_LIBRARY)
+        set(tdesktop_python_runtime "${Python3_LIBRARY}")
+    endif()
+    if (NOT tdesktop_python_runtime)
         message(FATAL_ERROR "The Python runtime library is unknown; the release cannot bundle Python. Disable TDESKTOP_PLUGINS_PYTHON.")
     endif()
     file(WRITE ${CMAKE_BINARY_DIR}/python_runtime.txt
-        "${Python3_RUNTIME_LIBRARY}\n")
+        "${tdesktop_python_runtime}\n")
 endif()
 
 if (APPLE
