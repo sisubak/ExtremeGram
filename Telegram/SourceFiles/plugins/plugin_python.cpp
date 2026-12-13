@@ -919,7 +919,8 @@ void Scan() {
 		if (plugin->enabled) {
 			LoadPluginModule(*plugin);
 		}
-		gRuntime->plugins.insert(plugin->id, std::move(plugin));
+		const auto id = plugin->id;
+		gRuntime->plugins[id] = std::move(plugin);
 	}
 }
 
