@@ -74,8 +74,8 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD:/usr/src/tdesktop" -e DESTDIR=/usr/src/tdesktop \
             -w /usr/src/tdesktop/Telegram "$IMAGE" \
-            bash -c 'cmake --install /usr/src/tdesktop/out --config Release --prefix /pkg/usr
-              && bash /usr/src/tdesktop/Telegram/build/bundle_python/bundle_linux.sh'
+            bash -c 'cmake --install /usr/src/tdesktop/out --config Release --prefix /pkg/usr &&
+              bash /usr/src/tdesktop/Telegram/build/bundle_python/bundle_linux.sh'
       - name: Package AppImage
         run: |
           set -eu
