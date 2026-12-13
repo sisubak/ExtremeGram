@@ -30,13 +30,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QJsonValue>
-#include <QtCore/QMap>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSet>
 
 #include <rpl/rpl.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 
 #if TDESKTOP_USE_PYTHON_PLUGINS
@@ -141,7 +141,7 @@ struct PythonPlugin {
 
 struct PythonRuntime {
 	QString directory;
-	QMap<QString, std::unique_ptr<PythonPlugin>> plugins;
+	std::map<QString, std::unique_ptr<PythonPlugin>> plugins;
 	QSet<QString> disabled;
 	QSet<Main::Session*> sessions;
 	rpl::lifetime lifetime;
@@ -251,7 +251,7 @@ PythonPlugin *ResolvePlugin(const char *pluginId) {
 	if (pluginId && *pluginId) {
 		const auto i = gRuntime->plugins.find(QString::fromUtf8(pluginId));
 		if (i != gRuntime->plugins.end()) {
-			return i->get();
+			return i->second.get();
 		}
 	}
 	return gCurrentPlugin;
@@ -912,7 +912,7 @@ void Scan() {
 		plugin->path = entry.absoluteFilePath();
 		plugin->id = entry.completeBaseName();
 		ReadMetadata(*plugin);
-		if (gRuntime->plugins.contains(plugin->id)) {
+		if (gRuntime->plugins.find(plugin->id) != gRuntime->plugins.end()) {
 			continue;
 		}
 		plugin->enabled = !gRuntime->disabled.contains(plugin->id);
@@ -1066,7 +1066,7 @@ bool PythonStart(const QString &directory) {
 		int(std::count_if(
 			gRuntime->plugins.begin(),
 			gRuntime->plugins.end(),
-			[](const auto &plugin) { return plugin->loaded; }))
+			[](const auto &entry) { return entry.second->loaded; }))
 	).arg(int(gRuntime->plugins.size())));
 	return true;
 #else
@@ -1083,7 +1083,11 @@ void PythonFinish() {
 	{
 		const auto lock = GilLock();
 		gRuntime->lifetime.destroy();
-		const auto ids = gRuntime->plugins.keys();
+		auto ids = std::vector<QString>();
+		ids.reserve(gRuntime->plugins.size());
+		for (const auto &entry : gRuntime->plugins) {
+			ids.push_back(entry.first);
+		}
 		for (auto i = ids.size(); i > 0; --i) {
 			UnloadPluginModule(*gRuntime->plugins[ids[i - 1]]);
 		}
@@ -1152,7 +1156,7 @@ void PythonUnloadPlugin(const QString &id) {
 	const auto lock = GilLock();
 	const auto i = gRuntime->plugins.find(id);
 	if (i != gRuntime->plugins.end()) {
-		UnloadPluginModule(**i);
+		UnloadPluginModule(*i->second);
 	}
 #else
 	Q_UNUSED(id);
@@ -1165,7 +1169,7 @@ bool PythonPluginLoaded(const QString &id) {
 		return false;
 	}
 	const auto i = gRuntime->plugins.find(id);
-	return (i != gRuntime->plugins.end()) && (*i)->loaded;
+	return (i != gRuntime->plugins.end()) && i->second->loaded;
 #else
 	Q_UNUSED(id);
 	return false;
@@ -1187,12 +1191,12 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 	if (i == gRuntime->plugins.end()) {
 		return false;
 	}
-	(*i)->enabled = enabled;
+	i->second->enabled = enabled;
 	const auto lock = GilLock();
 	if (enabled) {
-		LoadPluginModule(**i);
+		LoadPluginModule(*i->second);
 	} else {
-		UnloadPluginModule(**i);
+		UnloadPluginModule(*i->second);
 	}
 	return true;
 #else
@@ -1206,7 +1210,8 @@ std::vector<PythonPluginInfo> PythonList() {
 #if TDESKTOP_USE_PYTHON_PLUGINS
 	if (gRuntime) {
 		auto result = std::vector<PythonPluginInfo>();
-		for (const auto &plugin : gRuntime->plugins) {
+		for (const auto &entry : gRuntime->plugins) {
+			const auto &plugin = entry.second;
 			auto info = PythonPluginInfo();
 			info.id = plugin->id;
 			info.name = plugin->name;
