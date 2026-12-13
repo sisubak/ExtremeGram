@@ -135,6 +135,9 @@ private:
 	void setLinkFrom(
 		not_null<Element*> view,
 		not_null<HistoryMessageReply*> data);
+	void subscribeToOriginal(
+		not_null<Element*> view,
+		not_null<HistoryMessageReply*> data);
 
 	[[nodiscard]] PeerData *sender(
 		not_null<const Element*> view,
@@ -166,6 +169,8 @@ private:
 	mutable int _minHeight = 0;
 	mutable int _height = 0;
 	mutable int _nameVersion = 0;
+	HistoryItem *_subscribedTo = nullptr;
+	rpl::lifetime _lifetime;
 	uint8 _hiddenSenderColorIndexPlusOne : 7 = 0;
 	uint8 _hasQuoteIcon : 1 = 0;
 	uint8 _hasBackgroundEmoji : 1 = 0;

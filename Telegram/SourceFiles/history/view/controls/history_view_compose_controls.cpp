@@ -299,6 +299,8 @@ public:
 	}
 
 	[[nodiscard]] rpl::producer<bool> visibleChanged();
+	[[nodiscard]] int shownHeight() const;
+	void finishAnimating();
 
 private:
 	void updateControlsGeometry(QSize size);
@@ -352,11 +354,14 @@ private:
 	Ui::Text::String _shownMessageText;
 	std::unique_ptr<Ui::SpoilerAnimation> _shownPreviewSpoiler;
 	Ui::Animations::Simple _inMediaEditOver;
+	Ui::Animations::Simple _showAnimation;
+	int _shownHeight = 0;
 	bool _shownMessageHasPreview : 1 = false;
 	bool _inMediaEdit : 1 = false;
 	bool _previewEditAllowed : 1 = false;
 	bool _repaintScheduled : 1 = false;
 	bool _inClickable : 1 = false;
+	bool _shown : 1 = false;
 
 	HistoryView::MediaEditManager _mediaEditManager;
 
@@ -389,6 +394,7 @@ FieldHeader::FieldHeader(
 	_cancel->setAccessibleName(tr::lng_cancel(tr::now));
 	_updateEditTimeLeftDisplay.setCallback([=] { update(); });
 	resize(QSize(parent->width(), st::historyReplyHeight));
+	hide();
 	init();
 }
 
@@ -428,7 +434,13 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
+		_repaintScheduled = false;
 		p.fillRect(rect(), st::historyComposeAreaBg);
+
+		const auto offset = height() - _shownHeight;
+		if (offset > 0) {
+			p.translate(0, offset);
+		}
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -499,7 +511,7 @@ void FieldHeader::init() {
 				_replyToExternal = {};
 			}
 		} else if (update.item == _shownMessage) {
-			updateShownMessageText();
+			setShownMessage(_shownMessage);
 		}
 	}, lifetime());
 
@@ -754,8 +766,6 @@ void FieldHeader::paintWebPage(Painter &p, not_null<PeerData*> context) {
 }
 
 void FieldHeader::paintEditOrReplyToMessage(Painter &p) {
-	_repaintScheduled = false;
-
 	const auto replySkip = st::historyReplySkip;
 	const auto availableWidth = width()
 		- replySkip
@@ -925,8 +935,6 @@ void FieldHeader::paintEditTimeLeft(
 }
 
 void FieldHeader::paintForwardInfo(Painter &p) {
-	_repaintScheduled = false;
-
 	const auto replySkip = st::historyReplySkip;
 	const auto availableWidth = width()
 		- replySkip
@@ -936,8 +944,41 @@ void FieldHeader::paintForwardInfo(Painter &p) {
 }
 
 void FieldHeader::updateVisible() {
-	isDisplayed() ? show() : hide();
-	_visibleChanged.fire(isVisible());
+	const auto shown = isDisplayed();
+	if (shown == _shown) {
+		return;
+	}
+	_shown = shown;
+	if (!shown) {
+		_showAnimation.stop();
+		_shownHeight = 0;
+		_cancel->moveToRight(0, 0);
+		hide();
+		_visibleChanged.fire(false);
+		return;
+	}
+	show();
+	_showAnimation.start([=](float64 value) {
+		_shownHeight = anim::interpolate(0, height(), value);
+		_cancel->moveToRight(0, height() - _shownHeight);
+		_visibleChanged.fire(true);
+		update();
+	}, 0., 1., st::universalDuration);
+}
+
+int FieldHeader::shownHeight() const {
+	return _shownHeight;
+}
+
+void FieldHeader::finishAnimating() {
+	if (!_showAnimation.animating()) {
+		return;
+	}
+	_showAnimation.stop();
+	_shownHeight = height();
+	_cancel->moveToRight(0, 0);
+	_visibleChanged.fire(true);
+	update();
 }
 
 rpl::producer<bool> FieldHeader::visibleChanged() {
@@ -5338,6 +5379,7 @@ void ComposeControls::updateSendLockBadge() {
 }
 
 void ComposeControls::finishAnimating() {
+	_header->finishAnimating();
 	_send->finishAnimating();
 	_voiceRecordBar->finishAnimating();
 }
@@ -6244,7 +6286,7 @@ void ComposeControls::updateHeight() {
 		? _typingIndicator->currentHeight()
 		: 0;
 	const auto height = typingHeight
-		+ (_header->isDisplayed() ? _header->height() : 0)
+		+ _header->shownHeight()
 		+ _st.padding.top()
 		+ composeFieldHeight()
 		+ _st.padding.bottom();

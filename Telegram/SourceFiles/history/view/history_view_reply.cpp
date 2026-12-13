@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/click_handler_types.h"
 #include "core/ui_integration.h"
+#include "data/data_changes.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
@@ -29,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "rpl/rpl.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/effects/spoiler_mess.h"
@@ -477,6 +479,7 @@ void Reply::update(
 	}
 
 	updateName(view, data);
+	subscribeToOriginal(view, data);
 
 	if (_displaying) {
 		setLinkFrom(view, data);
@@ -491,6 +494,31 @@ void Reply::update(
 	} else {
 		_spoiler = nullptr;
 	}
+}
+
+void Reply::subscribeToOriginal(
+		not_null<Element*> view,
+		not_null<HistoryMessageReply*> data) {
+	const auto message = data->resolvedMessage.get();
+	if (_subscribedTo == message) {
+		return;
+	}
+	_lifetime.destroy();
+	_subscribedTo = message;
+	if (!message) {
+		return;
+	}
+	const auto weak = base::make_weak(view);
+	using Flag = Data::MessageUpdate::Flag;
+	view->history()->session().changes().messageUpdates(
+		message,
+		Flag::Edited
+	) | rpl::on_next([weak] {
+		if (const auto view = weak.get()) {
+			view->history()->owner().requestViewResize(view);
+			view->repaint();
+		}
+	}, _lifetime);
 }
 
 bool Reply::expand() {

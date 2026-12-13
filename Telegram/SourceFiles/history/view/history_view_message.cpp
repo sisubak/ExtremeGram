@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/share_box.h"
 #include "core/application.h"
 #include "core/click_handler_types.h" // ClickHandlerContext
+#include "core/enhanced_settings.h"
 #include "core/ui_integration.h"
 #include "core/update_checker.h"
 
@@ -3352,6 +3353,12 @@ void Message::paintText(
 	const auto stm = context.messageStyle();
 	p.setPen(stm->historyTextFg);
 	p.setFont(st::msgFont);
+	const auto editFade = _editContentFade.animating()
+		? _editContentFade.value(1.)
+		: 1.;
+	const auto editOpacity = ScopedPainterOpacity(
+		p,
+		p.opacity() * editFade);
 	if (const auto botTop = Get<FakeBotAboutTop>()) {
 		botTop->text.drawLeftElided(
 			p,
@@ -5785,6 +5792,12 @@ void Message::drawInfo(
 		return;
 	}
 	p.setFont(st::msgDateFont);
+	const auto editFade = _editContentFade.animating()
+		? _editContentFade.value(1.)
+		: 1.;
+	const auto editOpacity = ScopedPainterOpacity(
+		p,
+		p.opacity() * editFade);
 
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
@@ -5953,9 +5966,17 @@ void Message::itemDataChanged() {
 }
 
 void Message::animateEdit() {
+	if (anim::Disabled()
+		|| !EnhancedSettings::Get(
+			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
+		return;
+	}
 	_editAnimation.start([=](float64) {
 		repaint();
 	}, 0., 1., crl::time(1000), anim::easeOutCubic);
+	_editContentFade.start([=](float64) {
+		repaint();
+	}, 0., 1., crl::time(200), anim::easeOutCubic);
 }
 
 void Message::refreshDataIdHook() {
