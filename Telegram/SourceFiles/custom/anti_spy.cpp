@@ -28,6 +28,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QFileInfo>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include "ui/painter.h"
+#include "ui/rp_widget.h"
 
 #include <algorithm>
 #include <array>
@@ -267,7 +269,7 @@ void Manager::refresh() {
 	ensureTimer();
 }
 
-Manager &ManagerInstance() {
+[[maybe_unused]] Manager &ManagerInstance() {
 	static auto instance = Manager();
 	return instance;
 }
@@ -283,7 +285,53 @@ bool PlatformSupported() {
 }
 
 void RegisterWindow(not_null<QWidget*> window) {
+#ifdef Q_OS_LINUX
+	const auto cover = Ui::CreateChild<Ui::RpWidget>(window.get());
+	cover->hide();
+	cover->paintRequest(
+	) | rpl::on_next([=](const QRect &rect) {
+		auto p = QPainter(cover);
+		auto background = st::windowBg->c;
+		background.setAlpha(255);
+		p.fillRect(rect, background);
+		p.setPen(st::windowFg->c);
+		p.setFont(st::semiboldFont);
+		p.drawText(cover->rect(), Qt::AlignCenter, u"ExtremeGram"_q);
+	}, cover->lifetime());
+	const auto update = [=](bool active) {
+		const auto hideContent = !active
+			&& EnhancedSettings::Get(EnhancedSettings::Option::AntiSpy);
+		if (hideContent) {
+			cover->setGeometry(window->rect());
+			cover->raise();
+		}
+		cover->setVisible(hideContent);
+	};
+	base::install_event_filter(window, [=](not_null<QEvent*> event) {
+		switch (event->type()) {
+		case QEvent::WindowDeactivate:
+			update(false);
+			break;
+		case QEvent::WindowActivate:
+			update(true);
+			break;
+		case QEvent::Resize:
+		case QEvent::Show:
+			update(window->isActiveWindow());
+			break;
+		default:
+			break;
+		}
+		return base::EventFilterResult::Continue;
+	}, cover->lifetime());
+	EnhancedSettings::Watch(
+		EnhancedSettings::Option::AntiSpy
+	) | rpl::on_next([=] {
+		update(window->isActiveWindow());
+	}, cover->lifetime());
+#else
 	ManagerInstance().registerWindow(window);
+#endif
 }
 
 void ShowSettingsBox(not_null<Window::SessionController*> controller) {

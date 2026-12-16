@@ -678,7 +678,12 @@ bool SetEnabled(const QString &id, bool enabled) {
 				return false;
 			}
 			info.enabled = enabled;
+			info.loaded = enabled;
+			info.error.clear();
 			return true;
+		}
+		if (enabled && !LoadPlugin(info)) {
+			return false;
 		}
 		info.enabled = enabled;
 		if (enabled) {
@@ -687,10 +692,9 @@ bool SetEnabled(const QString &id, bool enabled) {
 			gDisabled.insert(id);
 		}
 		SaveState();
-		if (enabled) {
-			LoadPlugin(info);
-		} else {
+		if (!enabled) {
 			UnloadPlugin(id);
+			info.loaded = false;
 		}
 		return true;
 	}
@@ -792,6 +796,53 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 				st::boxLabel),
 			padding + QMargins(0, 0, 0, 8));
 
+		const auto store = layout->add(
+			object_ptr<Ui::SettingsButton>(
+				layout,
+				tr::lng_extremegram_plugins_store(),
+				st::settingsButtonNoIcon),
+			padding);
+		store->setClickedCallback([] {
+			File::OpenUrl(u"https://exterastore.app/"_q);
+		});
+		layout->add(
+			object_ptr<Ui::FlatLabel>(
+				layout,
+				tr::lng_extremegram_plugins_compatibility(tr::now),
+				st::boxDividerLabel),
+			padding + QMargins(0, 0, 0, st::boxMediumSkip));
+
+		if (PythonAvailable()) {
+			const auto install = layout->add(
+				object_ptr<Ui::SettingsButton>(
+					layout,
+					tr::lng_extremegram_plugin_import(),
+					st::settingsButtonNoIcon),
+				padding);
+			install->setClickedCallback([=] {
+				FileDialog::GetOpenPath(
+					box.get(),
+					tr::lng_extremegram_plugin_import(tr::now),
+					u"exteraGram (*.plugin)"_q,
+					crl::guard(box, [=](FileDialog::OpenResult &&result) {
+						if (result.paths.isEmpty()) {
+							return;
+						}
+						const auto file = QFileInfo(result.paths.front());
+						const auto destination = QDir(Directory()).filePath(file.fileName());
+						if (!file.isFile()
+							|| file.isSymLink()
+							|| file.suffix() != u"plugin"_q
+							|| file.completeBaseName().isEmpty()
+							|| !QFile::copy(file.absoluteFilePath(), destination)) {
+							controller->showToast(tr::lng_extremegram_plugin_import_failed(tr::now));
+							return;
+						}
+						controller->showToast(tr::lng_extremegram_plugin_import_done(tr::now));
+					}));
+			});
+		}
+
 		if (gPlugins.empty()) {
 			const auto empty = layout->add(
 				object_ptr<Ui::FlatLabel>(
@@ -808,22 +859,24 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 		for (const auto &info : gPlugins) {
 			const auto id = info.id;
 			const auto name = info.name.isEmpty() ? info.id : info.name;
-			const auto title = info.python
-				? u"%1  [py]"_q.arg(name)
-				: name;
 			const auto row = layout->add(
 				object_ptr<Ui::Checkbox>(
 					layout,
-					title,
+					name,
 					info.enabled,
 					st::defaultBoxCheckbox),
 				optionPadding);
 			row->checkedValue(
 			) | rpl::on_next([=](bool value) {
-				SetEnabled(id, value);
+				if (!SetEnabled(id, value)) {
+					row->setChecked(!value, Ui::Checkbox::NotifyAboutChange::DontNotify);
+					controller->showToast(tr::lng_extremegram_plugin_failed(tr::now));
+				}
 			}, row->lifetime());
 
-			auto meta = QStringList();
+			auto meta = QStringList{
+				info.python ? u"Python"_q : QFileInfo(info.path).suffix().toUpper()
+			};
 			if (!info.version.isEmpty()) {
 				meta.push_back(tr::lng_extremegram_plugins_version(
 					tr::now,

@@ -2208,21 +2208,22 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		}
 
 		if (_editAnimation.animating()) {
-			const auto progress = _editAnimation.value(0.);
-			const auto fade = 1. - progress;
-			const auto path = BubbleWashPath(
-				simple.geometry,
-				simple.rounding);
-			auto wash = stm->msgReplyBarColor->c;
-			wash.setAlphaF(wash.alphaF() * 0.45 * fade);
-			p.setPen(Qt::NoPen);
-			p.setBrush(wash);
-			p.drawPath(path);
-			auto outline = stm->msgReplyBarColor->c;
-			outline.setAlphaF(outline.alphaF() * 0.85 * fade);
-			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(outline, st::lineWidth * 2.));
-			p.drawPath(path);
+			const auto progress = _editAnimation.value(1.);
+			const auto &rect = simple.geometry;
+			const auto span = rect.width() * 0.42;
+			const auto offset = (rect.width() + 2. * span) * progress - span;
+			const auto x = context.outbg
+				? rect.x() + rect.width() - offset
+				: rect.x() + offset;
+			auto light = stm->msgReplyBarColor->c;
+			auto clear = light;
+			clear.setAlpha(0);
+			light.setAlphaF(light.alphaF() * 0.18);
+			auto sweep = QLinearGradient(x - span, 0., x + span, 0.);
+			sweep.setColorAt(0., clear);
+			sweep.setColorAt(0.5, light);
+			sweep.setColorAt(1., clear);
+			p.fillPath(BubbleWashPath(rect, simple.rounding), QBrush(sweep));
 		}
 
 		auto inner = g;
@@ -3353,12 +3354,6 @@ void Message::paintText(
 	const auto stm = context.messageStyle();
 	p.setPen(stm->historyTextFg);
 	p.setFont(st::msgFont);
-	const auto editFade = _editContentFade.animating()
-		? _editContentFade.value(1.)
-		: 1.;
-	const auto editOpacity = ScopedPainterOpacity(
-		p,
-		p.opacity() * editFade);
 	if (const auto botTop = Get<FakeBotAboutTop>()) {
 		botTop->text.drawLeftElided(
 			p,
@@ -5792,12 +5787,6 @@ void Message::drawInfo(
 		return;
 	}
 	p.setFont(st::msgDateFont);
-	const auto editFade = _editContentFade.animating()
-		? _editContentFade.value(1.)
-		: 1.;
-	const auto editOpacity = ScopedPainterOpacity(
-		p,
-		p.opacity() * editFade);
 
 	const auto st = context.st;
 	const auto sti = context.imageStyle();
@@ -5973,10 +5962,7 @@ void Message::animateEdit() {
 	}
 	_editAnimation.start([=](float64) {
 		repaint();
-	}, 0., 1., crl::time(1000), anim::easeOutCubic);
-	_editContentFade.start([=](float64) {
-		repaint();
-	}, 0., 1., crl::time(200), anim::easeOutCubic);
+	}, 0., 1., crl::time(250), anim::linear);
 }
 
 void Message::refreshDataIdHook() {

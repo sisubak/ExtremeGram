@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #else // Q_OS_WIN
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -110,8 +111,20 @@ void OpenHandleValue(int &handle, const QString &path) {
 		return;
 	}
 	const auto local = QFile::encodeName(path);
-	handle = ::open(local.constData(), O_RDONLY | O_CLOEXEC);
+	handle = ::open(
+		local.constData(),
+		O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 	if (handle >= 0) {
+		struct stat status = {};
+		if (::fstat(handle, &status) != 0
+			|| !S_ISREG(status.st_mode)
+			|| status.st_uid != ::geteuid()) {
+			CloseHandleValue(handle);
+			return;
+		}
+		if (status.st_mode & 0077) {
+			::fchmod(handle, status.st_mode & 0600);
+		}
 		::flock(handle, LOCK_EX | LOCK_NB);
 	}
 }

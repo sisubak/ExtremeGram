@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/reaction_fly_animation.h"
 
 #include "base/random.h"
+#include "core/enhanced_settings.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_message_reactions.h"
@@ -18,12 +19,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_chat.h"
 
-#include <QtGui/QRadialGradient>
-
 namespace Ui {
 namespace {
 
-constexpr auto kFlyDuration = crl::time(380);
+constexpr auto kFlyDuration = crl::time(250);
 constexpr auto kMiniCopies = 10;
 constexpr auto kMiniCopiesDurationMax = crl::time(1400);
 constexpr auto kMiniCopiesDurationMin = crl::time(700);
@@ -31,7 +30,7 @@ constexpr auto kMiniCopiesScaleInDuration = crl::time(200);
 constexpr auto kMiniCopiesScaleOutDuration = crl::time(200);
 constexpr auto kMiniCopiesMaxScaleMin = 0.6;
 constexpr auto kMiniCopiesMaxScaleMax = 1.05;
-constexpr auto kBurstDuration = crl::time(900);
+constexpr auto kBurstDuration = crl::time(250);
 
 } // namespace
 
@@ -132,7 +131,10 @@ ReactionFlyAnimation::ReactionFlyAnimation(
 		});
 		return true;
 	};
-	generateMiniCopies(size + size / 2, args.miniCopyMultiplier);
+	if (!anim::Disabled() && EnhancedSettings::Get(
+			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
+		generateMiniCopies(size + size / 2, args.miniCopyMultiplier);
+	}
 	const auto centerSize = int(base::SafeRound(
 		size * std::max(_centerSizeMultiplier, 1.)));
 	if (args.effectOnly) {
@@ -141,7 +143,7 @@ ReactionFlyAnimation::ReactionFlyAnimation(
 		return;
 	}
 	resolve(_effect, aroundAnimation, size * 2);
-	if (!args.flyIcon.isNull()) {
+	if (!args.flyIcon.isNull() && !anim::Disabled()) {
 		_flyIcon = std::move(args.flyIcon);
 		_fly.start(
 			flyCallback(),
@@ -166,6 +168,9 @@ QRect ReactionFlyAnimation::paintGetArea(
 		const QColor &colored,
 		QRect clip,
 		crl::time now) const {
+	if (!_valid) {
+		return QRect();
+	}
 	const auto scale = [&] {
 		if (!_scaleOutDuration
 			|| (!_effect && !_noEffectScaleStarted)) {
@@ -185,17 +190,21 @@ QRect ReactionFlyAnimation::paintGetArea(
 		}
 		return (1. * progress + _scaleOutTarget * (1. - progress));
 	}();
+	const auto restore = gsl::finally([&] {
+		if (scale < 1.) {
+			p.restore();
+		}
+	});
 	auto hq = std::optional<PainterHighQualityEnabler>();
 	if (scale < 1.) {
+		p.save();
 		hq.emplace(p);
 		const auto shift = QRectF(target).center();
 		p.translate(shift);
 		p.scale(scale, scale);
 		p.translate(-shift);
 	}
-	if (!_valid) {
-		return QRect();
-	} else if (_flyIcon.isNull()) {
+	if (_flyIcon.isNull()) {
 		const auto wide = QRect(
 			target.topLeft() - QPoint(target.width(), target.height()) / 2,
 			target.size() * 2);
@@ -207,7 +216,7 @@ QRect ReactionFlyAnimation::paintGetArea(
 		if (clip.isEmpty() || area.intersects(clip)) {
 			if (!_burstClip.isEmpty()) {
 				p.save();
-				p.setClipPath(_burstClip);
+				p.setClipPath(_burstClip, Qt::IntersectClip);
 			}
 			paintBurst(p, target, colored);
 			if (!_burstClip.isEmpty()) {
@@ -242,15 +251,16 @@ QRect ReactionFlyAnimation::paintGetArea(
 		anim::interpolate(from.height(), target.height(), progress));
 	const auto wide = rect.marginsAdded(margins);
 	if (clip.isEmpty() || wide.intersects(clip)) {
+		const auto opacity = p.opacity();
 		if (progress < 1.) {
-			p.setOpacity(1. - progress);
+			p.setOpacity(opacity * (1. - progress));
 			p.drawImage(rect, _flyIcon);
 		}
 		if (progress > 0.) {
-			p.setOpacity(progress);
+			p.setOpacity(opacity * progress);
 			paintCenterFrame(p, wide, colored, now);
 		}
-		p.setOpacity(1.);
+		p.setOpacity(opacity);
 	}
 	return wide;
 }
@@ -262,27 +272,24 @@ void ReactionFlyAnimation::paintBurst(
 	if (!_burst.animating() || !colored.isValid()) {
 		return;
 	}
-	const auto progress = _burst.value(0.);
-	const auto fade = (1. - progress) * std::min(1., progress * 6.);
+	const auto progress = _burst.value(1.);
+	const auto fade = 1. - progress;
 	const auto center = QRectF(target).center();
-	const auto base = target.width() * 0.5;
-	const auto radius = base * (0.6 + 1.1 * progress);
-	auto hq = PainterHighQualityEnabler(p);
-	auto glow = QRadialGradient(center, radius);
-	auto inner = colored;
-	inner.setAlphaF(0.30 * fade);
-	auto outer = colored;
-	outer.setAlphaF(0.);
-	glow.setColorAt(0., inner);
-	glow.setColorAt(1., outer);
-	p.setPen(Qt::NoPen);
-	p.setBrush(glow);
-	p.drawEllipse(center, radius, radius);
-	auto ring = colored;
-	ring.setAlphaF(0.35 * fade);
-	p.setPen(QPen(ring, 1.5));
-	p.setBrush(Qt::NoBrush);
-	p.drawEllipse(center, radius, radius);
+	const auto radius = std::min(target.width(), target.height()) * 0.5;
+	const auto reach = radius * (1. + 0.8 * (1. - fade * fade));
+	auto ink = colored;
+	ink.setAlphaF(ink.alphaF() * 0.8 * fade);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(QPen(ink, radius * 0.14, Qt::SolidLine, Qt::RoundCap));
+	p.translate(center);
+	p.rotate(15.);
+	for (auto i = 0; i != 8; ++i) {
+		const auto length = radius * fade * ((i % 2) ? 0.25 : 0.45);
+		p.drawLine(QPointF(reach - length, 0.), QPointF(reach, 0.));
+		p.rotate(45.);
+	}
+	p.restore();
 }
 
 void ReactionFlyAnimation::paintCenterFrame(
@@ -293,9 +300,12 @@ void ReactionFlyAnimation::paintCenterFrame(
 	if (_effectOnly) {
 		return;
 	}
+	const auto phase = _burst.value(1.);
+	const auto scale = _centerSizeMultiplier
+		* (1. + 0.7 * phase * (1. - phase) * (1. - phase));
 	const auto size = QSize(
-		int(base::SafeRound(target.width() * _centerSizeMultiplier)),
-		int(base::SafeRound(target.height() * _centerSizeMultiplier)));
+		int(base::SafeRound(target.width() * scale)),
+		int(base::SafeRound(target.height() * scale)));
 	if (_center) {
 		const auto rect = QRect(
 			target.x() + (target.width() - size.width()) / 2,
@@ -458,13 +468,16 @@ void ReactionFlyAnimation::startAnimations() {
 	if (!_miniCopies.empty()) {
 		_minis.start(callback(), 0., 1., kMiniCopiesDurationMax);
 	}
-	if (!_effectOnly) {
+	if (!_effectOnly
+		&& !anim::Disabled()
+		&& EnhancedSettings::Get(
+			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 		_burst.start(
 			callback(),
 			0.,
 			1.,
 			kBurstDuration,
-			anim::easeOutCubic);
+			anim::linear);
 	}
 }
 
@@ -490,6 +503,7 @@ bool ReactionFlyAnimation::finished() const {
 			&& (!_center || !_center->animating())
 			&& (!_effect || !_effect->animating())
 			&& !_noEffectScaleAnimation.animating()
+			&& !_burst.animating()
 			&& !_minis.animating());
 }
 

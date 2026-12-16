@@ -580,7 +580,6 @@ private:
 	BottomInfo _bottomInfo;
 	mutable QPoint _lastMediaPosition;
 	Ui::Animations::Simple _editAnimation;
-	Ui::Animations::Simple _editContentFade;
 
 };
 

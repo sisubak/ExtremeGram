@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "plugins/plugin_python.h"
+#include "lang/lang_keys.h"
 
 #include "plugins/plugin_manager.h"
 #include "plugins/plugin_pyshims.h"
@@ -24,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include <QtCore/QDir>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
@@ -142,7 +144,7 @@ struct PythonPlugin {
 struct PythonRuntime {
 	QString directory;
 	std::map<QString, std::unique_ptr<PythonPlugin>> plugins;
-	QSet<QString> disabled;
+	QJsonObject approvedHashes;
 	QSet<Main::Session*> sessions;
 	rpl::lifetime lifetime;
 	int generation = 0;
@@ -692,25 +694,15 @@ bool InitializeInterpreter() {
 }
 
 void LoadState() {
-	gRuntime->disabled.clear();
 	const auto object = ReadJsonObject(
 		gRuntime->directory + u"/python_state.json"_q);
-	for (const auto &value : object.value(u"disabled"_q).toArray()) {
-		const auto id = value.toString();
-		if (!id.isEmpty()) {
-			gRuntime->disabled.insert(id);
-		}
-	}
+	gRuntime->approvedHashes = object.value(u"approved"_q).toObject();
 }
 
 void SaveState() {
-	auto disabled = QJsonArray();
-	for (const auto &id : gRuntime->disabled) {
-		disabled.append(id);
-	}
 	auto object = QJsonObject();
-	object.insert(u"version"_q, 1);
-	object.insert(u"disabled"_q, disabled);
+	object.insert(u"version"_q, 2);
+	object.insert(u"approved"_q, gRuntime->approvedHashes);
 	WriteJsonObject(gRuntime->directory + u"/python_state.json"_q, object);
 }
 
@@ -747,11 +739,27 @@ void ReadMetadata(PythonPlugin &plugin) {
 	Py_DECREF(metadata);
 }
 
-bool LoadPluginModule(PythonPlugin &plugin) {
+bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 	if (plugin.loaded) {
 		return true;
 	}
 	plugin.error.clear();
+	auto file = QFile(plugin.path);
+	if (!file.open(QIODevice::ReadOnly)) {
+		plugin.error = file.errorString();
+		return false;
+	}
+	const auto source = file.readAll();
+	if (source.isEmpty() || file.error() != QFileDevice::NoError) {
+		plugin.error = u"Plugin file is empty or unreadable"_q;
+		return false;
+	}
+	const auto digest = QString::fromLatin1(
+		QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex());
+	if (!approve && gRuntime->approvedHashes.value(plugin.id).toString() != digest) {
+		plugin.error = tr::lng_extremegram_plugin_changed(tr::now);
+		return false;
+	}
 	const auto directory = QFileInfo(plugin.path).absolutePath();
 	AddSysPath(directory);
 
@@ -775,15 +783,6 @@ bool LoadPluginModule(PythonPlugin &plugin) {
 	gCurrentPlugin = &plugin;
 
 	auto failed = false;
-	auto file = QFile(plugin.path);
-	auto source = QByteArray();
-	if (file.open(QIODevice::ReadOnly)) {
-		source = file.readAll();
-	}
-	if (source.isEmpty()) {
-		failed = true;
-		plugin.error = u"Plugin file is empty or unreadable"_q;
-	}
 	PyObject *code = nullptr;
 	if (!failed) {
 		code = Py_CompileString(
@@ -856,6 +855,7 @@ bool LoadPluginModule(PythonPlugin &plugin) {
 	plugin.instance = instance;
 	plugin.module = module;
 	plugin.loaded = true;
+	gRuntime->approvedHashes.insert(plugin.id, digest);
 	return true;
 }
 
@@ -915,10 +915,8 @@ void Scan() {
 		if (gRuntime->plugins.find(plugin->id) != gRuntime->plugins.end()) {
 			continue;
 		}
-		plugin->enabled = !gRuntime->disabled.contains(plugin->id);
-		if (plugin->enabled) {
-			LoadPluginModule(*plugin);
-		}
+		plugin->enabled = gRuntime->approvedHashes.contains(plugin->id)
+			&& LoadPluginModule(*plugin);
 		const auto id = plugin->id;
 		gRuntime->plugins[id] = std::move(plugin);
 	}
@@ -1130,9 +1128,8 @@ bool PythonLoadPlugin(
 		plugin->path = path;
 	}
 	plugin->enabled = true;
-	gRuntime->disabled.remove(id);
-	SaveState();
 	const auto result = LoadPluginModule(*plugin);
+	plugin->enabled = result;
 	if (!result && error) {
 		*error = plugin->error;
 	}
@@ -1181,23 +1178,22 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 	if (!gRuntime) {
 		return false;
 	}
-	if (enabled) {
-		gRuntime->disabled.remove(id);
-	} else {
-		gRuntime->disabled.insert(id);
-	}
-	SaveState();
 	const auto i = gRuntime->plugins.find(id);
 	if (i == gRuntime->plugins.end()) {
 		return false;
 	}
-	i->second->enabled = enabled;
 	const auto lock = GilLock();
+	i->second->enabled = enabled;
 	if (enabled) {
-		LoadPluginModule(*i->second);
+		if (!LoadPluginModule(*i->second, true)) {
+			i->second->enabled = false;
+			return false;
+		}
 	} else {
 		UnloadPluginModule(*i->second);
+		gRuntime->approvedHashes.remove(id);
 	}
+	SaveState();
 	return true;
 #else
 	Q_UNUSED(id);

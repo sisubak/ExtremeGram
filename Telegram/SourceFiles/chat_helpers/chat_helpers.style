@@ -1329,13 +1329,15 @@ historyQuoteStyle: QuoteStyle(defaultQuoteStyle) {
 }
 historyTextStyle: TextStyle(defaultTextStyle) {
 	blockquote: QuoteStyle(historyQuoteStyle) {
-		padding: margins(10px, 2px, 20px, 2px);
+		padding: margins(12px, 5px, 24px, 5px);
+		radius: 8px;
+		verticalSkip: 6px;
 		icon: icon{{ "chat/mini_quote", windowFg }};
-		iconPosition: point(4px, 4px);
+		iconPosition: point(6px, 6px);
 		expand: icon{{ "intro_country_dropdown", windowFg }};
-		expandPosition: point(6px, 4px);
+		expandPosition: point(7px, 6px);
 		collapse: icon{{ "intro_country_dropdown-flip_vertical", windowFg }};
-		collapsePosition: point(6px, 4px);
+		collapsePosition: point(7px, 6px);
 	}
 	pre: QuoteStyle(historyQuoteStyle) {
 		header: 20px;

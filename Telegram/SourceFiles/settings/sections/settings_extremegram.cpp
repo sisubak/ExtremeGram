@@ -41,6 +41,7 @@ Ui::SettingsButton *BuildExtremeGramToggle(
 		SectionBuilder &builder,
 		Window::SessionController *controller,
 		QString id,
+		const style::icon *icon,
 		rpl::producer<QString> title,
 		EnhancedSettings::Key<bool> key,
 		QStringList keywords,
@@ -48,7 +49,7 @@ Ui::SettingsButton *BuildExtremeGramToggle(
 	const auto button = builder.addButton({
 		.id = std::move(id),
 		.title = std::move(title),
-		.st = &st::settingsButtonNoIcon,
+		.icon = { icon },
 		.toggled = EnhancedSettings::Watch(key),
 		.keywords = std::move(keywords),
 		.shown = std::move(shown),
@@ -90,7 +91,7 @@ void BuildOnlineSpamInterval(
 	const auto button = builder.addButton({
 		.id = u"extremegram/online-spam-interval"_q,
 		.title = tr::lng_extremegram_online_spam_interval(),
-		.st = &st::settingsButtonNoIcon,
+		.icon = { &st::menuIconSchedule },
 		.label = std::move(label),
 		.keywords = { u"online"_q, u"ms"_q, u"interval"_q },
 	});
@@ -161,157 +162,19 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		.title = tr::lng_settings_interface(),
 		.keywords = { u"animation"_q, u"interface"_q, u"online"_q },
 	});
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/smooth-animations"_q,
-		tr::lng_settings_smooth_interface_animations(),
-		EnhancedSettings::Option::SmoothInterfaceAnimations,
-		{ u"animation"_q, u"smooth"_q });
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/smooth-motion-blur"_q,
-		tr::lng_extremegram_smooth_motion_blur(),
-		EnhancedSettings::Option::SmoothMotionBlur,
-		{ u"animation"_q, u"blur"_q, u"motion"_q });
-	const auto onlineSpam = BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/online-spam"_q,
-		tr::lng_settings_online_spam(),
-		EnhancedSettings::Option::OnlineSpam,
-		{ u"online"_q, u"status"_q });
-	if (onlineSpam && controller) {
-		onlineSpam->toggledValue(
-		) | rpl::filter([](bool value) {
-			return value;
-		}) | rpl::on_next([=](bool) {
-			const auto key = EnhancedSettings::Option::OnlineSpamInterval;
-			if (EnhancedSettings::Get(key) < 4000) {
-				EnhancedSettings::ApplyOption(
-					not_null<Window::SessionController*>(controller),
-					key,
-					4000);
-			}
-		}, onlineSpam->lifetime());
-	}
-	BuildOnlineSpamInterval(builder, controller);
-	builder.addDividerText(
-		rpl::single(tr::lng_extremegram_online_spam_about(tr::now)));
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/auto-stamp-avatar"_q,
-		tr::lng_extremegram_auto_stamp_avatar(),
-		EnhancedSettings::Option::AutoStampAvatar,
-		{ u"avatar"_q, u"stamp"_q, u"badge"_q });
-
-	if (Platform::ScreenshotProtectionSupported()) {
-		builder.addSkip();
-		builder.addSubsectionTitle({
-			.id = u"extremegram/privacy"_q,
-			.title = tr::lng_extremegram_privacy(),
-			.keywords = { u"анти-шпион"_q, u"obs"_q, u"discord"_q, u"скриншот"_q },
-		});
-		BuildExtremeGramToggle(
-			builder,
-			controller,
-			u"extremegram/anti-spy"_q,
-			tr::lng_extremegram_anti_spy(),
-			EnhancedSettings::Option::AntiSpy,
-			{ u"анти-шпион"_q, u"obs"_q, u"discord"_q });
-		builder.addButton({
-			.id = u"extremegram/anti-spy-apps"_q,
-			.title = tr::lng_extremegram_anti_spy_apps(),
-			.st = &st::settingsButtonNoIcon,
-			.onClick = [=] {
-				Custom::AntiSpy::ShowSettingsBox(
-					not_null<Window::SessionController*>(controller));
-			},
-			.keywords = { u"obs"_q, u"discord"_q, u"sharex"_q, u"bandicam"_q },
-		});
-		builder.addDividerText(tr::lng_extremegram_anti_spy_about());
-	}
-
-	builder.addSkip();
-	builder.addSubsectionTitle({
-		.id = u"extremegram/bot"_q,
-		.title = tr::lng_settings_behavior(),
-		.keywords = { u"bot"_q, u"mute"_q, u"stats"_q },
-	});
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/bot-mode"_q,
-		tr::lng_extremegram_bot_mode(),
-		EnhancedSettings::Option::BotMode,
-		{ u"bot"_q, u"mute"_q, u"stats"_q });
-	builder.addDividerText(tr::lng_extremegram_bot_mode_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/mute-dialog"_q,
-		tr::lng_extremegram_mute_dialog(),
-		EnhancedSettings::Option::ExtremeMuteDialog,
-		{ u"mute"_q, u"restrict"_q, u"reason"_q, u"duration"_q });
-	builder.addDividerText(tr::lng_extremegram_mute_dialog_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/markdown-paste"_q,
-		tr::lng_extremegram_markdown_paste(),
-		EnhancedSettings::Option::MarkdownPaste,
-		{ u"markdown"_q, u"paste"_q, u"formatting"_q });
-	builder.addDividerText(tr::lng_extremegram_markdown_paste_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/mention-as-name"_q,
-		tr::lng_extremegram_mention_as_name(),
-		EnhancedSettings::Option::MentionAsName,
-		{ u"mention"_q, u"username"_q, u"name"_q });
-	builder.addDividerText(tr::lng_extremegram_mention_as_name_about());
-	builder.addButton({
-		.id = u"extremegram/nickname-gradient"_q,
-		.title = tr::lng_extremegram_nickname_gradient(),
-		.st = &st::settingsButtonNoIcon,
-		.onClick = [=] {
-			Custom::ShowNicknameGradientBox(
-				not_null<Window::SessionController*>(controller));
-		},
-		.keywords = { u"gradient"_q, u"ник"_q, u"цвет"_q },
-	});
-	builder.addDividerText(tr::lng_extremegram_nickname_gradient_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/anti-online-spam"_q,
-		tr::lng_extremegram_anti_online_spam(),
-		EnhancedSettings::Option::AntiOnlineSpam,
-		{ u"online"_q, u"spam"_q, u"ayu"_q });
-	builder.addDividerText(tr::lng_extremegram_anti_online_spam_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/anti-slowmode"_q,
-		tr::lng_extremegram_anti_slowmode(),
-		EnhancedSettings::Option::AntiSlowmode,
-		{ u"slowmode"_q, u"timer"_q, u"ayu"_q });
-	builder.addDividerText(tr::lng_extremegram_anti_slowmode_about());
-	BuildExtremeGramToggle(
-		builder,
-		controller,
-		u"extremegram/autistic-anti-ayu"_q,
-		tr::lng_extremegram_autistic_anti_ayu(),
-		EnhancedSettings::Option::AutisticAntiAyu,
-		{ u"ayu"_q, u"extremegram"_q, u"taunt"_q });
-	builder.addDividerText(tr::lng_extremegram_autistic_anti_ayu_about());
-
 	builder.addButton({
 		.id = u"extremegram/redesign"_q,
 		.title = tr::lng_extremegram_redesign(),
-		.st = &st::settingsButtonNoIcon,
+		.icon = { &st::menuIconPalette },
+		.label = EnhancedSettings::Watch(
+			EnhancedSettings::Option::RedesignMode
+		) | rpl::map([](int mode) {
+			return (mode == 2)
+				? tr::lng_extremegram_redesign_ultra(tr::now)
+				: (mode == 1)
+				? tr::lng_extremegram_redesign_modern(tr::now)
+				: tr::lng_extremegram_redesign_classic(tr::now);
+		}),
 		.onClick = [=] {
 			if (!controller) {
 				return;
@@ -352,11 +215,188 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		.keywords = { u"redesign"_q, u"design"_q, u"theme"_q, u"colors"_q },
 	});
 	builder.addDividerText(tr::lng_extremegram_redesign_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/smooth-animations"_q,
+		&st::menuIconDockBounce,
+		tr::lng_settings_smooth_interface_animations(),
+		EnhancedSettings::Option::SmoothInterfaceAnimations,
+		{ u"animation"_q, u"smooth"_q });
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/smooth-motion-blur"_q,
+		&st::menuIconSpoiler,
+		tr::lng_extremegram_smooth_motion_blur(),
+		EnhancedSettings::Option::SmoothMotionBlur,
+		{ u"animation"_q, u"blur"_q, u"motion"_q });
+	const auto onlineSpam = BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/online-spam"_q,
+		&st::menuIconWhenOnline,
+		tr::lng_settings_online_spam(),
+		EnhancedSettings::Option::OnlineSpam,
+		{ u"online"_q, u"status"_q });
+	if (onlineSpam && controller) {
+		onlineSpam->toggledValue(
+		) | rpl::filter([](bool value) {
+			return value;
+		}) | rpl::on_next([=](bool) {
+			const auto key = EnhancedSettings::Option::OnlineSpamInterval;
+			if (EnhancedSettings::Get(key) < 4000) {
+				EnhancedSettings::ApplyOption(
+					not_null<Window::SessionController*>(controller),
+					key,
+					4000);
+			}
+		}, onlineSpam->lifetime());
+	}
+	BuildOnlineSpamInterval(builder, controller);
+	builder.addDividerText(
+		rpl::single(tr::lng_extremegram_online_spam_about(tr::now)));
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/auto-stamp-avatar"_q,
+		&st::menuIconPhoto,
+		tr::lng_extremegram_auto_stamp_avatar(),
+		EnhancedSettings::Option::AutoStampAvatar,
+		{ u"avatar"_q, u"stamp"_q, u"badge"_q });
+
+#ifdef Q_OS_LINUX
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"extremegram/privacy"_q,
+		.title = tr::lng_extremegram_privacy(),
+		.keywords = { u"privacy"_q, u"анти-шпион"_q },
+	});
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/anti-spy"_q,
+		&st::menuIconLock,
+		tr::lng_extremegram_privacy_cover(),
+		EnhancedSettings::Option::AntiSpy,
+		{ u"privacy"_q, u"анти-шпион"_q });
+	builder.addDividerText(tr::lng_extremegram_privacy_cover_about());
+#else
+	if (Platform::ScreenshotProtectionSupported()) {
+		builder.addSkip();
+		builder.addSubsectionTitle({
+			.id = u"extremegram/privacy"_q,
+			.title = tr::lng_extremegram_privacy(),
+			.keywords = { u"анти-шпион"_q, u"obs"_q, u"discord"_q, u"скриншот"_q },
+		});
+		BuildExtremeGramToggle(
+			builder,
+			controller,
+			u"extremegram/anti-spy"_q,
+			&st::menuIconLock,
+			tr::lng_extremegram_anti_spy(),
+			EnhancedSettings::Option::AntiSpy,
+			{ u"анти-шпион"_q, u"obs"_q, u"discord"_q });
+		builder.addButton({
+			.id = u"extremegram/anti-spy-apps"_q,
+			.title = tr::lng_extremegram_anti_spy_apps(),
+			.icon = { &st::menuIconDevices },
+			.onClick = [=] {
+				Custom::AntiSpy::ShowSettingsBox(
+					not_null<Window::SessionController*>(controller));
+			},
+			.keywords = { u"obs"_q, u"discord"_q, u"sharex"_q, u"bandicam"_q },
+		});
+		builder.addDividerText(tr::lng_extremegram_anti_spy_about());
+	}
+#endif
+
+	builder.addSkip();
+	builder.addSubsectionTitle({
+		.id = u"extremegram/bot"_q,
+		.title = tr::lng_settings_behavior(),
+		.keywords = { u"bot"_q, u"mute"_q, u"stats"_q },
+	});
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/bot-mode"_q,
+		&st::menuIconBot,
+		tr::lng_extremegram_bot_mode(),
+		EnhancedSettings::Option::BotMode,
+		{ u"bot"_q, u"mute"_q, u"stats"_q });
+	builder.addDividerText(tr::lng_extremegram_bot_mode_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/mute-dialog"_q,
+		&st::menuIconMute,
+		tr::lng_extremegram_mute_dialog(),
+		EnhancedSettings::Option::ExtremeMuteDialog,
+		{ u"mute"_q, u"restrict"_q, u"reason"_q, u"duration"_q });
+	builder.addDividerText(tr::lng_extremegram_mute_dialog_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/markdown-paste"_q,
+		&st::menuIconCopy,
+		tr::lng_extremegram_markdown_paste(),
+		EnhancedSettings::Option::MarkdownPaste,
+		{ u"markdown"_q, u"paste"_q, u"formatting"_q });
+	builder.addDividerText(tr::lng_extremegram_markdown_paste_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/mention-as-name"_q,
+		&st::menuIconUsername,
+		tr::lng_extremegram_mention_as_name(),
+		EnhancedSettings::Option::MentionAsName,
+		{ u"mention"_q, u"username"_q, u"name"_q });
+	builder.addDividerText(tr::lng_extremegram_mention_as_name_about());
+	builder.addButton({
+		.id = u"extremegram/nickname-gradient"_q,
+		.title = tr::lng_extremegram_nickname_gradient(),
+		.icon = { &st::menuIconChangeColors },
+		.onClick = [=] {
+			Custom::ShowNicknameGradientBox(
+				not_null<Window::SessionController*>(controller));
+		},
+		.keywords = { u"gradient"_q, u"ник"_q, u"цвет"_q },
+	});
+	builder.addDividerText(tr::lng_extremegram_nickname_gradient_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/anti-online-spam"_q,
+		&st::menuIconAntispam,
+		tr::lng_extremegram_anti_online_spam(),
+		EnhancedSettings::Option::AntiOnlineSpam,
+		{ u"online"_q, u"spam"_q, u"ayu"_q });
+	builder.addDividerText(tr::lng_extremegram_anti_online_spam_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/anti-slowmode"_q,
+		&st::menuIconTimer,
+		tr::lng_extremegram_anti_slowmode(),
+		EnhancedSettings::Option::AntiSlowmode,
+		{ u"slowmode"_q, u"timer"_q, u"ayu"_q });
+	builder.addDividerText(tr::lng_extremegram_anti_slowmode_about());
+	BuildExtremeGramToggle(
+		builder,
+		controller,
+		u"extremegram/autistic-anti-ayu"_q,
+		&st::menuIconStealth,
+		tr::lng_extremegram_autistic_anti_ayu(),
+		EnhancedSettings::Option::AutisticAntiAyu,
+		{ u"ayu"_q, u"extremegram"_q, u"taunt"_q });
+	builder.addDividerText(tr::lng_extremegram_autistic_anti_ayu_about());
+
 
 	builder.addButton({
 		.id = u"extremegram/reveal-hidden-chats"_q,
 		.title = tr::lng_extremegram_reveal_chats(),
-		.st = &st::settingsButtonNoIcon,
+		.icon = { &st::menuIconChats },
 		.onClick = [=] {
 			const auto count = EnhancedSettings::HiddenChatsCount(
 				controller->session());
@@ -379,6 +419,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		builder,
 		controller,
 		u"extremegram/anti-ad"_q,
+		&st::menuIconBlock,
 		tr::lng_extremegram_anti_ad(),
 		EnhancedSettings::Option::AntiAd,
 		{ u"реклама"_q, u"ad"_q, u"анти"_q, u"канал"_q });
@@ -387,6 +428,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 			builder,
 			controller,
 			u"extremegram/anti-ad-without"_q,
+			&st::menuIconPermissions,
 			tr::lng_extremegram_anti_ad_without(),
 			EnhancedSettings::Option::AntiAdWithout,
 			{ u"реклама"_q, u"ad"_q, u"без"_q });
@@ -396,7 +438,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 	builder.addButton({
 		.id = u"extremegram/plugins-manager"_q,
 		.title = tr::lng_extremegram_plugins(),
-		.st = &st::settingsButtonNoIcon,
+		.icon = { &st::menuIconSettings },
 		.onClick = [=] {
 			if (controller) {
 				Plugins::ShowManager(

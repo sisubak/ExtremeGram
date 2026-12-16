@@ -73,7 +73,7 @@ historyEditCoverRadial: InfiniteRadialAnimation(defaultInfiniteRadialAnimation) 
 	thickness: 2px;
 	size: size(16px, 16px);
 }
-historyReplyPadding: margins(11px, 2px, 6px, 2px);
+historyReplyPadding: margins(12px, 4px, 8px, 4px);
 historyReplyUser: IconEmoji {
 	icon: icon {{ "chat/reply_type_user", windowFg }};
 	padding: margins(0px, 4px, 4px, 0px);
@@ -105,7 +105,9 @@ msgDateDelta: point(2px, 5px);
 msgDateImgDelta: 4px;
 msgDateImgPadding: point(8px, 2px);
 
-messageQuoteStyle: historyQuoteStyle;
+messageQuoteStyle: QuoteStyle(historyQuoteStyle) {
+	radius: 8px;
+}
 messageTextStyle: historyTextStyle;
 historyPagePreview: QuoteStyle(messageQuoteStyle) {
 	padding: margins(10px, 5px, 7px, 7px);

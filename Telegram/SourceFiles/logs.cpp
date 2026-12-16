@@ -14,6 +14,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mtproto/facade.h"
 #include "platform/platform_specific.h"
 
+#ifdef Q_OS_LINUX
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 constexpr auto kLogPartMinutes = 15;
@@ -420,7 +426,29 @@ void start() {
 	QDir::setCurrent(cWorkingDir());
 #endif // !Q_OS_WINRT
 
-	QDir().mkpath(cWorkingDir() + u"tdata"_q);
+	const auto storagePath = cWorkingDir() + u"tdata"_q;
+#ifdef Q_OS_LINUX
+	const auto encoded = QFile::encodeName(storagePath);
+	::mkdir(encoded.constData(), 0700);
+	const auto directory = ::open(
+		encoded.constData(),
+		O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (directory >= 0) {
+		struct stat status = {};
+		if (::fstat(directory, &status) == 0
+			&& status.st_uid == ::geteuid()
+			&& (status.st_mode & 0077)) {
+			if (::fchmod(directory, status.st_mode & 0700) != 0) {
+				LOG(("Could not restrict tdata permissions."));
+			}
+		}
+		::close(directory);
+	} else {
+		LOG(("Could not verify tdata permissions."));
+	}
+#else
+	QDir().mkpath(storagePath);
+#endif
 
 	launcher.workingFolderReady();
 	const auto crashCatchingWarning = CrashReports::StartCatching();
