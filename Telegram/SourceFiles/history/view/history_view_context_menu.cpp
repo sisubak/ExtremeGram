@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
+#include <QtCore/QMap>
 
 #include "api/api_attached_stickers.h"
 #include "api/api_common.h"
@@ -2510,6 +2511,40 @@ void FillContextMenuItems(
 		if (!link && (view->hasVisibleText() || mediaHasTextForCopy)) {
 			if (!list->hasCopyRestriction(view->data())) {
 				const auto asGroup = (request.pointState != PointState::GroupPart);
+				if (!item->originalText().text.isEmpty()) {
+					for (const auto markdown : { false, true }) {
+						result->addAction(markdown ? u"Копировать Markdown"_q : u"Копировать без оформления"_q, [=] {
+							const auto current = owner->message(itemId);
+							if (!current || list->showCopyRestriction(current)) return;
+							const auto &source = current->originalText();
+							auto text = source.text;
+							if (markdown) {
+								auto marks = QMap<int, QString>();
+								for (const auto &entity : source.entities) {
+									auto token = QString();
+									auto suffix = QString();
+									switch (entity.type()) {
+									case EntityType::Bold: token = u"**"_q; break;
+									case EntityType::Italic: token = u"_"_q; break;
+									case EntityType::StrikeOut: token = u"~~"_q; break;
+									case EntityType::Spoiler: token = u"||"_q; break;
+									case EntityType::Code: token = u"`"_q; break;
+									case EntityType::Pre: token = u"```\n"_q; suffix = u"\n```"_q; break;
+									case EntityType::CustomUrl: token = u"["_q; suffix = u"]("_q + entity.data() + u")"_q; break;
+									default: continue;
+									}
+									marks[entity.offset()] += token;
+									marks[entity.offset() + entity.length()].prepend(suffix.isEmpty() ? token : suffix);
+								}
+								for (auto i = marks.cend(); i != marks.cbegin();) {
+									--i;
+									text.insert(i.key(), i.value());
+								}
+							}
+							QGuiApplication::clipboard()->setText(text);
+						}, &st::menuIconCopy);
+					}
+				}
 				result->addAction(tr::lng_context_copy_text(tr::now), [=] {
 					if (const auto item = owner->message(itemId)) {
 						if (!list->showCopyRestriction(item)) {
@@ -2528,6 +2563,20 @@ void FillContextMenuItems(
 				}, &st::menuIconCopy);
 			}
 
+			const auto spoilerSource = item->originalText();
+			for (const auto &entity : spoilerSource.entities) {
+				if (entity.type() == EntityType::Spoiler) {
+					result->addAction(u"Снова скрыть спойлеры"_q, [=] {
+						if (const auto current = owner->message(itemId)) {
+							if (const auto element = current->mainView()) {
+								element->hideSpoilers();
+								element->repaint();
+							}
+						}
+					});
+					break;
+				}
+			}
 			const auto translate = mediaHasTextForCopy
 				? (HistoryView::TransribedText(item)
 					.append('\n')

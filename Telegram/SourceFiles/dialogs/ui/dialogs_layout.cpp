@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/client_badge_detector.h"
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
+#include "components/chat_tools.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
 #include "data/data_drafts.h"
@@ -538,6 +539,20 @@ void PaintRow(
 			p.setPen(QPen(border, 1.));
 			p.setBrush(Qt::NoBrush);
 			p.drawRoundedRect(card, radius, radius);
+		}
+	}
+	if (history && !swipeTranslation) {
+		const auto index = Core::App().settings().readPref<int>(
+			Custom::by_utf8xbot_74015(entry->session().userId().bare, history->peer->id.value) + "/color");
+		if (index > 0 && index <= 4) {
+			static const auto colors = std::array<QColor, 4>{
+				QColor(240, 98, 96), QColor(37, 181, 139), QColor(67, 144, 255), QColor(151, 105, 235) };
+			const auto bar = QRectF(geometry.left() + 2, geometry.center().y() - 10, 4, 20);
+			p.save();
+			p.setPen(Qt::NoPen);
+			p.setBrush(colors[index - 1]);
+			p.drawRoundedRect(bar, 2., 2.);
+			p.restore();
 		}
 	}
 	if (!(flags & Flag::TopicJumpRipple)) {

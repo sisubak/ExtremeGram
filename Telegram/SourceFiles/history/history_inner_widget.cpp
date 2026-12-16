@@ -519,7 +519,16 @@ HistoryInner::HistoryInner(
 		if (item->history() == _history || item->history() == _migrated) {
 			Custom::Animations::NotifyMessageAdded(
 				item,
-				crl::guard(this, [=] { update(); }));
+				crl::guard(this, [this, id = item->fullId()] {
+					if (const auto current = session().data().message(id)) {
+						if (const auto view = viewByItem(current)) {
+							if (const auto top = itemTop(view); top >= 0) {
+								const auto range = view->verticalRepaintRange();
+								update(0, top + range.top - 24, width(), range.height + 48);
+							}
+						}
+					}
+				}));
 		}
 	}, lifetime());
 	Custom::ClientBadgeFor(

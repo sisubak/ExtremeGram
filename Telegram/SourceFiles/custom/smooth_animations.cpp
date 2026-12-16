@@ -20,7 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Custom::Animations {
 namespace {
 
-constexpr auto kAppearDurationMs = crl::time(220);
+using AppearKey = std::pair<const void*, FullMsgId>;
+constexpr auto kAppearDurationMs = crl::time(180);
 constexpr auto kMaxAppearStates = 256;
 
 struct MessageAppearState {
@@ -30,7 +31,7 @@ struct MessageAppearState {
 
 class AppearRegistry final {
 public:
-	void registerNewItem(FullMsgId itemId, Fn<void()> repaintCallback) {
+	void registerNewItem(AppearKey itemId, Fn<void()> repaintCallback) {
 		if (anim::Disabled() || !EnhancedSettings::Get(
 				EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 			return;
@@ -61,8 +62,8 @@ public:
 	}
 
 	[[nodiscard]] std::optional<PaintTransform> currentTransform(
-			FullMsgId itemId) {
-		if (!EnhancedSettings::Get(
+			AppearKey itemId) {
+		if (anim::Disabled() || !EnhancedSettings::Get(
 				EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 			_states.clear();
 			return std::nullopt;
@@ -84,7 +85,7 @@ private:
 		if (_states.size() < kMaxAppearStates) {
 			return;
 		}
-		auto finished = std::vector<FullMsgId>();
+		auto finished = std::vector<AppearKey>();
 		for (const auto &[id, state] : _states) {
 			if (state.finished) {
 				finished.push_back(id);
@@ -95,7 +96,7 @@ private:
 		}
 	}
 
-	base::flat_map<FullMsgId, MessageAppearState> _states;
+	base::flat_map<AppearKey, MessageAppearState> _states;
 };
 
 AppearRegistry &GlobalAppearRegistry() {
@@ -106,7 +107,7 @@ AppearRegistry &GlobalAppearRegistry() {
 } // namespace
 
 void NotifyMessageAdded(not_null<HistoryItem*> item, Fn<void()> repaint) {
-	GlobalAppearRegistry().registerNewItem(item->fullId(), std::move(repaint));
+	GlobalAppearRegistry().registerNewItem({ &item->history()->owner(), item->fullId() }, std::move(repaint));
 }
 
 void ApplyElementPaintTransform(
@@ -116,7 +117,7 @@ void ApplyElementPaintTransform(
 		Fn<void()> paintBody) {
 	const auto item = view->data();
 	const auto transform = GlobalAppearRegistry().currentTransform(
-		item->fullId());
+		{ &item->history()->owner(), item->fullId() });
 	if (!transform) {
 		paintBody();
 		return;
@@ -139,26 +140,6 @@ void ApplyElementPaintTransform(
 	p.scale(transform->scale, transform->scale);
 	p.translate(-center);
 
-	const auto blur = (std::abs(transform->translateY) > 2.0)
-		&& EnhancedSettings::Get(
-			EnhancedSettings::Option::SmoothMotionBlur);
-	if (blur) {
-		constexpr auto kTrailSamples = 1;
-		const auto baseOpacity = p.opacity();
-		const auto smear = std::clamp(
-			transform->translateY * 0.55,
-			-14.0,
-			14.0);
-		for (auto i = 0; i != kTrailSamples; ++i) {
-			const auto k = (i + 1) / float64(kTrailSamples);
-			p.setOpacity(baseOpacity * (0.15 * k));
-			p.save();
-			p.translate(0.0, smear * k);
-			paintBody();
-			p.restore();
-		}
-		p.setOpacity(baseOpacity);
-	}
 	paintBody();
 	p.restore();
 }

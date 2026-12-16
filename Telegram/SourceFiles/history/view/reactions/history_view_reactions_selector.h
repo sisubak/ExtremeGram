@@ -89,6 +89,7 @@ public:
 		bool child = false,
 		QWidget *mediaPreviewParent = nullptr);
 	~Selector();
+	void by_utf8xbot_83216(QString chat);
 
 	[[nodiscard]] bool useTransparency() const;
 
@@ -191,6 +192,10 @@ private:
 	QStringList _favorites;
 	QString _favoritesKey;
 	int _favoriteDrag = -1;
+	int _favoriteTarget = -1;
+	QPoint _favoriteStart;
+	QPoint _favoritePosition;
+	Ui::Animations::Simple _favoriteShift;
 	void by_utf8xbot_41082();
 	const std::vector<DocumentId> _recent;
 	const ChatHelpers::EmojiListMode _listMode;

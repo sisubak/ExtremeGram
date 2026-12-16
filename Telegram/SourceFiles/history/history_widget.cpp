@@ -348,6 +348,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <algorithm>
 
 #include <QtWidgets/QApplication>
+#include "components/chat_tools.h"
 
 namespace {
 
@@ -513,6 +514,17 @@ HistoryWidget::HistoryWidget(
 	}))
 , _topShadow(this) {
 	setAcceptDrops(true);
+	const auto quick = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K), this);
+	quick->setContext(Qt::WidgetWithChildrenShortcut);
+	QObject::connect(quick, &QShortcut::activated, this, [=] {
+		if (!_peer) return;
+		const auto id = _peer->id.value;
+		Custom::by_utf8xbot_87214(this, session().userId().bare, id, [=](QString text) {
+			if (_peer && _peer->id.value == id && canWriteMessage()) {
+				_field->textCursor().insertText(text);
+			}
+		});
+	});
 	setVisualTabOrder(true);
 
 	// The controls inside these are created in an order of their own - the

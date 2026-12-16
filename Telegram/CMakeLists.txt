@@ -766,6 +766,7 @@ PRIVATE
     custom/eternal_tags.h
     custom/mention_pins.cpp
     custom/mention_pins.h
+    components/chat_tools.h
     custom/redesign.cpp
     custom/redesign.h
     custom/self_defense.cpp

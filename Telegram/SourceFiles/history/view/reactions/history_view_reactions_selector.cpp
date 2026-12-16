@@ -298,6 +298,21 @@ Selector::Selector(
 
 Selector::~Selector() = default;
 
+void Selector::by_utf8xbot_83216(QString chat) {
+	if (_favoritesKey.isEmpty()) {
+		return;
+	}
+	auto prefs = QSettings(cWorkingDir() + u"tdata/reactions.ini"_q, QSettings::IniFormat);
+	const auto key = _favoritesKey + u"/chat/"_q + chat;
+	if (prefs.contains(key)) {
+		_favoritesKey = key;
+		_favorites = prefs.value(key).toStringList();
+		by_utf8xbot_41082();
+		const auto width = 2 * _skipx + _columns * _size;
+		countWidth(width, width);
+	}
+}
+
 bool Selector::useTransparency() const {
 	return _useTransparency;
 }
@@ -701,9 +716,30 @@ void Selector::paintCollapsed(QPainter &p) {
 	} else {
 		p.fillRect(_outer.marginsRemoved(marginsForShadow()), _st.bg);
 	}
+	const auto origin = _inner.topLeft() + QPoint(_skipx, _skipy - skipYBubbleUpShift());
+	const auto visible = std::min(_strip->count(), _columns
+		- ((_reactions.customAllowed || recentCount() > _columns) ? 1 : 0));
+	if (_favoriteTarget >= 0 && _favoriteDrag >= 0 && _favoriteDrag < visible) {
+		const auto offset = anim::interpolate(0, _size, _favoriteShift.value(1.));
+		for (auto i = 0; i < _strip->count(); ++i) {
+			if (i == _favoriteDrag) continue;
+			const auto dx = (i > _favoriteDrag && i <= _favoriteTarget) ? -offset
+				: (i < _favoriteDrag && i >= _favoriteTarget) ? offset : 0;
+			_strip->paintOne(p, i, origin + QPoint(i * _size + dx, 0), 1.);
+		}
+		p.save();
+		p.setPen(Qt::NoPen);
+		p.setBrush(st::windowActiveTextFg);
+		p.drawRoundedRect(QRect(origin + QPoint(_favoriteTarget * _size, _size - 3),
+			QSize(_size, 3)), 1., 1.);
+		p.restore();
+		_strip->paintOne(p, _favoriteDrag,
+			QPoint(_favoritePosition.x() - _size / 2, origin.y() - _size / 6), 1.08);
+		return;
+	}
 	_strip->paint(
 		p,
-		_inner.topLeft() + QPoint(_skipx, _skipy - skipYBubbleUpShift()),
+		origin,
 		{ _size, 0 },
 		_inner,
 		1.,
@@ -713,7 +749,7 @@ void Selector::paintCollapsed(QPainter &p) {
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowActiveTextFg);
 		const auto y = _inner.top() + _skipy - skipYBubbleUpShift() + _size;
-		for (auto i = 0; i < std::min(_strip->count(), recentCount()); ++i) {
+		for (auto i = 0; i < visible; ++i) {
 			if (_favorites.contains(Data::ReactionEntityData(_reactions.recent[i].id))) {
 				const auto x = _inner.left() + _skipx + i * _size + _size / 2;
 				p.drawEllipse(QPoint(x, y), 2 * st::lineWidth, 2 * st::lineWidth);
@@ -932,6 +968,21 @@ void Selector::mouseMoveEvent(QMouseEvent *e) {
 	if (!_strip) {
 		return;
 	}
+	if (_favoriteDrag >= 0 && (e->buttons() & Qt::RightButton)) {
+		_favoritePosition = e->pos();
+		if ((_favoritePosition - _favoriteStart).manhattanLength() >= 5 || _favoriteTarget >= 0) {
+			const auto index = lookupSelectedIndex(e->pos());
+			const auto limit = _columns - ((_reactions.customAllowed || recentCount() > _columns) ? 1 : 0);
+			const auto target = (index >= 0 && index < limit && index < recentCount()
+				&& !_reactions.recent[index].id.paid()) ? index : -1;
+			if (target != _favoriteTarget) {
+				_favoriteTarget = target;
+				_favoriteShift.start([=] { update(); }, 0., 1., 120, anim::easeOutCubic);
+			}
+			update();
+		}
+		return;
+	}
 	setSelected(lookupSelectedIndex(e->pos()));
 }
 
@@ -993,6 +1044,8 @@ void Selector::mousePressEvent(QMouseEvent *e) {
 		&& !_reactions.recent[_pressed].id.paid()
 		&& (_pressed < _columns - 1 || (!_reactions.customAllowed && recentCount() == _columns))) {
 		_favoriteDrag = _pressed;
+		_favoriteStart = e->pos();
+		_favoriteTarget = -1;
 		setCursor(Qt::ClosedHandCursor);
 	}
 }
@@ -1000,10 +1053,13 @@ void Selector::mousePressEvent(QMouseEvent *e) {
 void Selector::mouseReleaseEvent(QMouseEvent *e) {
 	if (e->button() == Qt::RightButton && _favoriteDrag >= 0) {
 		const auto from = std::exchange(_favoriteDrag, -1);
+		const auto dragged = (_favoriteStart - e->pos()).manhattanLength() >= 5 || _favoriteTarget >= 0;
+		_favoriteTarget = -1;
+		update();
 		_pressed = -1;
 		unsetCursor();
 		const auto to = _strip ? lookupSelectedIndex(e->pos()) : -1;
-		if (to < 0 || to >= recentCount() || _reactions.recent[to].id.paid()
+		if ((dragged && from == to) || to < 0 || to >= recentCount() || _reactions.recent[to].id.paid()
 			|| (to == _columns - 1 && (_reactions.customAllowed || recentCount() > _columns))) {
 			return;
 		}
@@ -1478,6 +1534,7 @@ AttachSelectorResult AttachSelectorToMenu(
 	}
 	const auto selector = *result;
 	const auto itemId = item->fullId();
+	selector->by_utf8xbot_83216(QString::number(itemId.peer.value));
 
 	selector->chosen() | rpl::on_next([=](ChosenReaction reaction) {
 		menu->hideMenu();
