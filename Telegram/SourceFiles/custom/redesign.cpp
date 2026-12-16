@@ -28,15 +28,13 @@ namespace {
 
 using Window::Theme::EmbeddedType;
 
-constexpr auto kSwitchDurationMs = 320;
 constexpr auto kBaseAccentsPref = "extremegram/redesign-base-accents";
 
-// The GitHub Actions build is the only compile check, so this module reuses
-// only APIs that are already proven by existing callers: the embedded theme
-// accent machinery (settings_chat.cpp "apply()") and the Animations::Simple
-// idiom (bot_mode_manager.cpp).
-
 [[nodiscard]] std::optional<QColor> ModeAccent(int mode) {
+	if (mode != 0) {
+		const auto custom = QColor(QString::fromUtf8(Core::App().settings().readPref<QByteArray>("extremegram/accent")));
+		if (custom.isValid()) return custom;
+	}
 	switch (mode) {
 	case 1:
 		return QColor(139, 92, 246);
@@ -54,7 +52,7 @@ constexpr auto kBaseAccentsPref = "extremegram/redesign-base-accents";
 
 } // namespace
 
-DesignTokens DesignTokensForCurrentMode() {
+static DesignTokens by_utf8xbot_74018() {
 	const auto mode = EnhancedSettings::Get(
 		EnhancedSettings::Option::RedesignMode);
 	auto tokens = DesignTokens{};
@@ -90,50 +88,24 @@ DesignTokens DesignTokensForCurrentMode() {
 	}
 }
 
-namespace {
+static std::optional<DesignTokens> cachedTokens;
 
-void AnimateWindowSwitch(
-		not_null<::MainWindow*> target,
-		Fn<void()> apply) {
-	const auto from = target->grab().toImage();
-	apply();
-	const auto to = target->grab().toImage();
-	if (from.isNull() || to.isNull() || from.size() != to.size()) {
-		target->update();
-		return;
-	}
-	const auto overlay = Ui::CreateChild<Ui::RpWidget>(target);
-	overlay->setGeometry(target->rect());
-	overlay->setAttribute(Qt::WA_TransparentForMouseEvents);
-	overlay->show();
-	overlay->raise();
-
-	struct Frame {
-		QImage oldShot;
-		QImage newShot;
-		Ui::Animations::Simple anim;
-	};
-	const auto frame = overlay->lifetime().make_state<Frame>(
-		Frame{ .oldShot = from, .newShot = to });
-	frame->anim.start([=] {
-		overlay->update();
-		if (!frame->anim.animating()) {
-			overlay->deleteLater();
+DesignTokens DesignTokensForCurrentMode() {
+	if (!cachedTokens) {
+		auto tokens = by_utf8xbot_74018();
+		auto &settings = Core::App().settings();
+		if (tokens.chatListCards) {
+			tokens.radiusId = std::clamp(settings.readPref<int>("extremegram/radius", tokens.radiusId), 0, 28);
+			tokens.denseChatList = settings.readPref<bool>("extremegram/dense", tokens.denseChatList);
+			tokens.spacing = std::clamp(settings.readPref<int>("extremegram/spacing", tokens.cardProfile ? 3 : 0), 0, 12);
 		}
-	}, 0.0, 1.0, kSwitchDurationMs, Animations::CubicSmoothOut);
-	overlay->paintRequest(
-	) | rpl::on_next([=] {
-		auto p = QPainter(overlay);
-		p.drawImage(overlay->rect(), frame->newShot);
-		p.setOpacity(1.0 - frame->anim.value(1.0));
-		p.drawImage(overlay->rect(), frame->oldShot);
-		p.setOpacity(1.0);
-	}, overlay->lifetime());
+		cachedTokens = tokens;
+	}
+	return *cachedTokens;
 }
 
-} // namespace
-
 void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {
+	cachedTokens.reset();
 	const auto accent = ModeAccent(EnhancedSettings::Get(
 		EnhancedSettings::Option::RedesignMode));
 	auto &settings = Core::App().settings();
@@ -153,29 +125,8 @@ void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {
 		}) {
 			colors.set(type, *accent);
 		}
-	} else {
-		if (backup.left(3) == QByteArray("EG1")) {
-			if (!colors.setFromSerialized(backup.mid(3))) {
-				for (const auto type : {
-					EmbeddedType::DayBlue,
-					EmbeddedType::Default,
-					EmbeddedType::Night,
-					EmbeddedType::NightGreen,
-				}) {
-					colors.clear(type);
-				}
-			}
-			settings.clearPref(kBaseAccentsPref);
-		} else {
-			for (const auto type : {
-				EmbeddedType::DayBlue,
-				EmbeddedType::Default,
-				EmbeddedType::Night,
-				EmbeddedType::NightGreen,
-			}) {
-				colors.clear(type);
-			}
-		}
+	} else if (backup.startsWith("EG1") && colors.setFromSerialized(backup.mid(3))) {
+		settings.clearPref(kBaseAccentsPref);
 	}
 	Local::writeSettings();
 	if (Window::Theme::Background()->editingTheme()) {
@@ -195,14 +146,8 @@ void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {
 			Window::Theme::ApplyDefaultWithPath(path);
 			Window::Theme::KeepApplied();
 		};
-		const auto target = controller->widget();
-		if (EnhancedSettings::Get(
-				EnhancedSettings::Option::SmoothInterfaceAnimations)) {
-			AnimateWindowSwitch(target, applySwitch);
-		} else {
-			applySwitch();
-			target->update();
-		}
+		applySwitch();
+		controller->widget()->update();
 		break;
 	}
 	TokensStream().fire({});

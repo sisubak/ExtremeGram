@@ -10,7 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 #include "rpl/rpl.h"
 
-class QColor;
+#include <QtGui/QColor>
 
 namespace Window {
 class SessionController;
@@ -24,6 +24,7 @@ void ApplyRedesignDesign(not_null<Window::SessionController*> controller);
 
 struct DesignTokens {
 	int radiusId = 10;
+	int spacing = 0;
 	float64 cardAlpha = 0.94;
 	int accentWashAlpha = 0;
 	float64 botCardAccentMix = 0.;

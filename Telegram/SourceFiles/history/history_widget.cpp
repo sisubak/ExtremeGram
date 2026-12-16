@@ -349,6 +349,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtWidgets/QApplication>
 #include "components/chat_tools.h"
+#include "custom/redesign.h"
 
 namespace {
 
@@ -3989,6 +3990,14 @@ void HistoryWidget::showHistory(
 			}
 			refreshJoinChannelText();
 		}
+
+		Custom::TokensChanged() | rpl::on_next([=] {
+			if (!_history) return;
+			_history->forceFullResize();
+			if (_migrated) _migrated->forceFullResize();
+			updateHistoryGeometry();
+			update();
+		}, _list->lifetime());
 
 		controller()->adaptive().changes(
 		) | rpl::on_next([=] {
@@ -12978,6 +12987,17 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			|| _suggestOptions) {
 			if (!isSearching()) {
 				drawField(p, clip);
+				const auto tokens = Custom::DesignTokensForCurrentMode();
+				if (tokens.chatListCards && _field->isVisible()) {
+					p.save();
+					auto accent = tokens.accent;
+					accent.setAlpha(_field->hasFocus() ? 175 : 75);
+					p.setPen(QPen(accent, 1.));
+					p.setBrush(Qt::NoBrush);
+					const auto radius = style::ConvertScale(tokens.radiusId);
+					p.drawRoundedRect(_field->geometry().adjusted(-3, -2, 3, 2), radius, radius);
+					p.restore();
+				}
 			}
 		}
 	} else {

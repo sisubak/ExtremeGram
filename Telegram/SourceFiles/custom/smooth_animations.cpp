@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/smooth_animations.h"
 
 #include "core/enhanced_settings.h"
+#include "core/application.h"
+#include "core/core_settings.h"
 #include "history/history_item.h"
 #include "history/history.h"
 #include "data/data_peer.h"
@@ -77,7 +79,12 @@ public:
 			_states.erase(it);
 			return std::nullopt;
 		}
-		return ComputeMessageAppear(val);
+		auto transform = ComputeMessageAppear(val);
+		if (Core::App().settings().readPref<bool>("extremegram/reduced")) {
+			transform.translateY = 0.;
+			transform.scale = 1.;
+		}
+		return transform;
 	}
 
 private:

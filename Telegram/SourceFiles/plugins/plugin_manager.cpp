@@ -856,6 +856,10 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 			empty->setBreakEverywhere(true);
 			empty->setSelectable(true);
 		}
+		auto filter = layout->add(object_ptr<Ui::Checkbox>(
+			layout, u"Только выключенные"_q, false, st::defaultBoxCheckbox), optionPadding);
+		auto errors = layout->add(object_ptr<Ui::Checkbox>(
+			layout, u"Только с ошибками"_q, false, st::defaultBoxCheckbox), optionPadding);
 		for (const auto &info : gPlugins) {
 			const auto id = info.id;
 			const auto name = info.name.isEmpty() ? info.id : info.name;
@@ -906,6 +910,14 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 						st::boxDividerLabel),
 					optionPadding + QMargins(0, 0, 0, 8));
 				label->setBreakEverywhere(true);
+				label->setSelectable(true);
+				const auto failed = !info.error.isEmpty();
+				rpl::combine(filter->checkedValue(), errors->checkedValue(), row->checkedValue()
+				) | rpl::on_next([=](bool disabled, bool broken, bool enabled) {
+					const auto visible = (!disabled || !enabled) && (!broken || failed);
+					row->setVisible(visible);
+					label->setVisible(visible);
+				}, row->lifetime());
 			}
 		}
 

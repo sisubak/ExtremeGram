@@ -132,7 +132,8 @@ ReactionFlyAnimation::ReactionFlyAnimation(
 		return true;
 	};
 	if (!anim::Disabled() && EnhancedSettings::Get(
-			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
+			EnhancedSettings::Option::SmoothInterfaceAnimations)
+		&& EnhancedSettings::Get(EnhancedSettings::Option::SmoothMotionBlur)) {
 		generateMiniCopies(size + size / 2, args.miniCopyMultiplier);
 	}
 	const auto centerSize = int(base::SafeRound(

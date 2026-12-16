@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_message.h"
+#include "custom/redesign.h"
 
 #include "api/api_suggest_post.h"
 #include "api/api_transcribes.h"
@@ -1915,7 +1916,7 @@ int Message::marginTop() const {
 		if (isAttachedToPrevious()) {
 			result += st::msgMarginTopAttached;
 		} else {
-			result += st::msgMargin.top();
+			result += st::msgMargin.top() + style::ConvertScale(Custom::DesignTokensForCurrentMode().spacing);
 		}
 	}
 	result += displayedDateHeight();

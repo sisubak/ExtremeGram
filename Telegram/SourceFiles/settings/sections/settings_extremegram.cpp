@@ -32,6 +32,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <algorithm>
 #include <limits>
+#include "custom/redesign.h"
+#include "components/chat_tools.h"
+#include "mainwindow.h"
+#include <QtCore/QTimer>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtGui/QClipboard>
+#include <QtWidgets/QApplication>
+#include <QtWidgets/QColorDialog>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QMessageBox>
 
 namespace Settings {
 namespace {
@@ -154,6 +166,214 @@ void BuildOnlineSpamInterval(
 	}, EnhancedSettings::Watch(EnhancedSettings::Option::OnlineSpam));
 }
 
+void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
+	auto box = new QDialog(controller->widget());
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setWindowTitle(u"ExtremeGram · Оформление"_q);
+	auto layout = new QVBoxLayout(box);
+	auto preview = new QLabel(box);
+	preview->setMinimumWidth(360);
+	preview->setTextFormat(Qt::RichText);
+	layout->addWidget(preview);
+	auto form = new QFormLayout();
+	layout->addLayout(form);
+	auto mode = new QComboBox(box);
+	mode->addItems({ tr::lng_extremegram_redesign_classic(tr::now),
+		tr::lng_extremegram_redesign_modern(tr::now), tr::lng_extremegram_redesign_ultra(tr::now) });
+	form->addRow(u"Стиль"_q, mode);
+	auto radius = new QSpinBox(box);
+	radius->setRange(0, 28);
+	form->addRow(u"Скругление"_q, radius);
+	auto gap = new QSpinBox(box);
+	gap->setRange(0, 12);
+	form->addRow(u"Интервал сообщений"_q, gap);
+	auto dense = new QCheckBox(u"Компактный список чатов"_q, box);
+	form->addRow(dense);
+	auto accent = new QPushButton(box);
+	form->addRow(u"Акцент"_q, accent);
+	auto motion = new QComboBox(box);
+	motion->addItems({ u"Выключены"_q, u"Экономные"_q, u"Сбалансированные"_q, u"Выразительные"_q });
+	form->addRow(u"Анимации"_q, motion);
+	const auto tokens = Custom::DesignTokensForCurrentMode();
+	mode->setCurrentIndex(EnhancedSettings::Get(EnhancedSettings::Option::RedesignMode));
+	radius->setValue(tokens.radiusId);
+	gap->setValue(tokens.spacing);
+	dense->setChecked(tokens.denseChatList);
+	accent->setText(tokens.accent.isValid() ? tokens.accent.name() : u"#419fde"_q);
+	motion->setCurrentIndex(!EnhancedSettings::Get(EnhancedSettings::Option::SmoothInterfaceAnimations)
+		? 0 : Core::App().settings().readPref<bool>("extremegram/reduced") ? 1
+		: EnhancedSettings::Get(EnhancedSettings::Option::SmoothMotionBlur) ? 3 : 2);
+	const auto refresh = [=] {
+		const auto custom = mode->currentIndex() != 0;
+		accent->setEnabled(custom);
+		radius->setEnabled(custom);
+		dense->setEnabled(custom);
+		gap->setEnabled(custom);
+		const auto color = accent->text();
+		const auto ink = QColor(color).lightness() > 145 ? u"#141414"_q : u"#ffffff"_q;
+		preview->setText(u"<table width='100%' cellspacing='%1' cellpadding='%2'>"
+			"<tr><td bgcolor='%3'><font color='%4'><b>ExtremeGram · %5</b></font></td></tr>"
+			"<tr><td><font color='%3'>┃ Анна · Цитата</font><br>Встретимся в семь?</td></tr>"
+			"<tr><td align='right'>Да, до встречи! &nbsp; 2 реакции</td></tr>"
+			"<tr><td><font color='%3'>▶ ▂▅▆▃▇▂▄▆▂▃▅▁ &nbsp; 0:08</font></td></tr></table>"_q
+			.arg(2 + gap->value()).arg(dense->isChecked() ? 4 : 9).arg(color, ink, mode->currentText()));
+		preview->setStyleSheet(u"QLabel {border: 1px solid %1; border-radius: %2px; padding: 6px;}"_q
+			.arg(color).arg(radius->value()));
+	};
+	QObject::connect(mode, &QComboBox::currentIndexChanged, box, [=](int value) {
+		radius->setValue(value == 1 ? 18 : value == 2 ? 9 : 10);
+		gap->setValue(value == 1 ? 3 : 0);
+		dense->setChecked(value == 2);
+		accent->setText(value == 1 ? u"#8b5cf6"_q : value == 2 ? u"#ff5e57"_q : u"#419fde"_q);
+		refresh();
+	});
+	QObject::connect(radius, &QSpinBox::valueChanged, box, refresh);
+	QObject::connect(gap, &QSpinBox::valueChanged, box, refresh);
+	QObject::connect(dense, &QCheckBox::toggled, box, refresh);
+	QObject::connect(accent, &QPushButton::clicked, box, [=] {
+		auto picker = new QColorDialog(QColor(accent->text()), box);
+		picker->setAttribute(Qt::WA_DeleteOnClose);
+		QObject::connect(picker, &QColorDialog::colorSelected, box, [=](QColor color) {
+			accent->setText(color.name());
+			refresh();
+		});
+		picker->open();
+	});
+	refresh();
+	auto profiles = new QComboBox(box);
+	profiles->addItems({ u"Профиль 1"_q, u"Профиль 2"_q, u"Профиль 3"_q });
+	form->addRow(u"Локальный профиль"_q, profiles);
+	auto actions = new QHBoxLayout();
+	layout->addLayout(actions);
+	const auto key = [=] { return "extremegram/profile/" + std::to_string(profiles->currentIndex()); };
+	const auto snapshot = [=] {
+		return QJsonDocument(QJsonObject{
+			{ u"mode"_q, mode->currentIndex() }, { u"radius"_q, radius->value() },
+			{ u"gap"_q, gap->value() }, { u"dense"_q, dense->isChecked() },
+			{ u"accent"_q, accent->text() }, { u"motion"_q, motion->currentIndex() }
+		}).toJson(QJsonDocument::Compact);
+	};
+	for (auto i = 0; i != 4; ++i) {
+		auto button = new QPushButton(QStringList{ u"Записать"_q, u"Загрузить"_q, u"Экспорт"_q, u"Сброс"_q }[i], box);
+		actions->addWidget(button);
+		QObject::connect(button, &QPushButton::clicked, box, [=] {
+			if (!i) {
+				Core::App().settings().writePref<QByteArray>(key(), snapshot());
+				Local::writeSettings();
+			} else if (i == 1) {
+				const auto profile = QJsonDocument::fromJson(Core::App().settings().readPref<QByteArray>(key())).object();
+				if (profile.isEmpty()) {
+					QMessageBox::information(box, u"ExtremeGram"_q, u"Этот профиль пока пуст."_q);
+					return;
+				}
+				mode->setCurrentIndex(profile.value(u"mode"_q).toInt());
+				radius->setValue(profile.value(u"radius"_q).toInt());
+				gap->setValue(profile.value(u"gap"_q).toInt());
+				dense->setChecked(profile.value(u"dense"_q).toBool());
+				accent->setText(QColor(profile.value(u"accent"_q).toString()).name());
+				motion->setCurrentIndex(profile.value(u"motion"_q).toInt());
+				refresh();
+			} else if (i == 2) {
+				QApplication::clipboard()->setText(QString::fromUtf8(snapshot()));
+				button->setText(u"Скопировано"_q);
+			} else {
+				mode->setCurrentIndex(0);
+				motion->setCurrentIndex(2);
+			}
+		});
+	}
+	auto buttons = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Cancel, box);
+	layout->addWidget(buttons);
+	QObject::connect(buttons, &QDialogButtonBox::rejected, box, &QDialog::reject);
+	const auto weak = base::make_weak(controller);
+	QObject::connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, box, [=] {
+		const auto live = weak.get();
+		if (!live) return;
+		auto &settings = Core::App().settings();
+		settings.writePref<int>("extremegram/radius", radius->value());
+		settings.writePref<int>("extremegram/spacing", gap->value());
+		settings.writePref<bool>("extremegram/dense", dense->isChecked());
+		settings.writePref<QByteArray>("extremegram/accent", accent->text().toUtf8());
+		settings.writePref<bool>("extremegram/reduced", motion->currentIndex() == 1);
+		EnhancedSettings::ApplyOption(live, EnhancedSettings::Option::SmoothInterfaceAnimations, motion->currentIndex() != 0);
+		EnhancedSettings::ApplyOption(live, EnhancedSettings::Option::SmoothMotionBlur, motion->currentIndex() == 3);
+		const auto value = mode->currentIndex();
+		box->accept();
+		if (value == EnhancedSettings::Get(EnhancedSettings::Option::RedesignMode)) {
+			Custom::ApplyRedesignDesign(live);
+		} else {
+			EnhancedSettings::ApplyOption(live, EnhancedSettings::Option::RedesignMode, value);
+		}
+	});
+	box->open();
+}
+
+void by_utf8xbot_98416(not_null<Window::SessionController*> controller) {
+	using namespace EnhancedSettings;
+	auto box = new QDialog(controller->widget());
+	box->setAttribute(Qt::WA_DeleteOnClose);
+	box->setWindowTitle(u"ExtremeGram · Центр настроек"_q);
+	box->resize(480, 520);
+	auto layout = new QVBoxLayout(box);
+	auto search = new QLineEdit(box);
+	search->setPlaceholderText(u"Название или ключ настройки"_q);
+	layout->addWidget(search);
+	auto category = new QComboBox(box);
+	category->addItems({ u"Все переключатели"_q, u"Закреплённые"_q, u"Недавно изменённые"_q });
+	layout->addWidget(category);
+	auto list = new QListWidget(box);
+	layout->addWidget(list);
+	auto pin = new QPushButton(u"Закрепить / открепить"_q, box);
+	layout->addWidget(pin);
+	const auto weak = base::make_weak(controller);
+	const auto prefs = std::make_shared<QSettings>(
+		cWorkingDir() + u"tdata/extremegram/interface.ini"_q, QSettings::IniFormat);
+	const auto refresh = [=] {
+		list->clear();
+		const auto filter = category->currentIndex();
+		const auto keys = prefs->value(filter == 2 ? u"recent"_q : u"pins"_q).toStringList();
+		for (const auto &desc : Descriptors()) {
+			if (!desc.title || !std::holds_alternative<bool>(desc.defaultValue)) continue;
+			const auto key = StorageKey(desc.id);
+			const auto title = OptionTitle(desc.id);
+			if (filter && !keys.contains(key)) continue;
+			if (!(title + u" "_q + key).contains(search->text().trimmed(), Qt::CaseInsensitive)) continue;
+			const auto text = title + (std::get<bool>(GetValue(desc.id)) ? u"   ·   Вкл"_q : u"   ·   Выкл"_q)
+				+ (desc.restartRequired ? u"   ·   Перезапуск"_q : QString());
+			auto row = new QListWidgetItem(text);
+			row->setData(Qt::UserRole, int(desc.id));
+			list->insertItem(filter ? std::min(int(keys.indexOf(key)), list->count()) : list->count(), row);
+		}
+	};
+	QObject::connect(search, &QLineEdit::textChanged, box, refresh);
+	QObject::connect(category, &QComboBox::currentIndexChanged, box, refresh);
+	QObject::connect(pin, &QPushButton::clicked, box, [=] {
+		if (!list->currentItem()) return;
+		const auto key = StorageKey(OptionId(list->currentItem()->data(Qt::UserRole).toInt()));
+		auto pins = prefs->value(u"pins"_q).toStringList();
+		if (!pins.removeAll(key)) pins.prepend(key);
+		prefs->setValue(u"pins"_q, pins);
+		category->setCurrentIndex(1);
+		refresh();
+	});
+	QObject::connect(list, &QListWidget::itemActivated, box, [=](QListWidgetItem *row) {
+		const auto live = weak.get();
+		if (!live) return;
+		const auto id = OptionId(row->data(Qt::UserRole).toInt());
+		const auto value = !std::get<bool>(GetValue(id));
+		if (ApplyOption(live, id, StoredValue(value))) {
+			auto recent = prefs->value(u"recent"_q).toStringList();
+			recent.removeAll(StorageKey(id));
+			recent.prepend(StorageKey(id));
+			while (recent.size() > 15) recent.removeLast();
+			prefs->setValue(u"recent"_q, recent);
+		}
+		QTimer::singleShot(0, box, refresh);
+	});
+	refresh();
+	box->open();
+}
+
 void BuildExtremeGramSection(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 
@@ -163,6 +383,14 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		.title = tr::lng_settings_interface(),
 		.keywords = { u"animation"_q, u"interface"_q, u"online"_q },
 	});
+	builder.addButton({
+		.id = u"extremegram/center"_q,
+		.title = rpl::single(u"Центр настроек · Поиск и избранное"_q),
+		.icon = { &st::menuIconSettings },
+		.onClick = [=] { if (controller) by_utf8xbot_98416(controller); },
+		.keywords = { u"поиск"_q, u"избранное"_q, u"недавние"_q },
+	});
+	builder.addDividerText(rpl::single(u"Ctrl+Shift+K в чате открывает шаблоны, заметки, метки и настройки реакций."_q));
 	builder.addButton({
 		.id = u"extremegram/redesign"_q,
 		.title = tr::lng_extremegram_redesign(),
@@ -180,40 +408,9 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 			if (!controller) {
 				return;
 			}
-			controller->uiShow()->show(Box([=](not_null<Ui::GenericBox*> box) {
-				box->setTitle(tr::lng_extremegram_redesign());
-				const auto group = std::make_shared<Ui::RadioenumGroup<int>>(
-					EnhancedSettings::Get(EnhancedSettings::Option::RedesignMode));
-				const auto addMode = [&](int value, tr::phrase<> label) {
-					box->verticalLayout()->add(
-						object_ptr<Ui::Radioenum<int>>(
-							box->verticalLayout(),
-							group,
-							value,
-							label(tr::now),
-							st::settingsSendType),
-						st::settingsSendTypePadding);
-				};
-				addMode(
-					0,
-					tr::lng_extremegram_redesign_classic);
-				addMode(
-					1,
-					tr::lng_extremegram_redesign_modern);
-				addMode(
-					2,
-					tr::lng_extremegram_redesign_ultra);
-				group->setChangedCallback([=](int value) {
-					EnhancedSettings::ApplyOption(
-						not_null<Window::SessionController*>(controller),
-						EnhancedSettings::Option::RedesignMode,
-						value);
-					crl::on_main(box, [=] { box->closeBox(); });
-				});
-				box->addButton(tr::lng_box_ok(), [=] { box->closeBox(); });
-			}));
+			by_utf8xbot_64032(controller);
 		},
-		.keywords = { u"redesign"_q, u"design"_q, u"theme"_q, u"colors"_q },
+		.keywords = { u"redesign"_q, u"design"_q, u"theme"_q, u"colors"_q, u"цвет"_q, u"темы"_q, u"вид"_q, u"профили"_q, u"анимации"_q },
 	});
 	builder.addDividerText(tr::lng_extremegram_redesign_about());
 	BuildExtremeGramToggle(
@@ -231,7 +428,8 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		&st::menuIconSpoiler,
 		tr::lng_extremegram_smooth_motion_blur(),
 		EnhancedSettings::Option::SmoothMotionBlur,
-		{ u"animation"_q, u"blur"_q, u"motion"_q });
+		{ u"animation"_q, u"blur"_q, u"motion"_q },
+		EnhancedSettings::Watch(EnhancedSettings::Option::SmoothInterfaceAnimations));
 	BuildExtremeGramToggle(
 		builder,
 		controller,
