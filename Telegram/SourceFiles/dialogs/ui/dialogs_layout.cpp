@@ -1034,12 +1034,14 @@ void PaintRow(
 					- st::dialogsMuteIconSkip);
 		}
 		auto clientBadgeWidth = 0;
+		const auto badgeFirst = Core::App().settings().readPref<bool>("extremegram/badge-first");
 		if (!context.search) {
 			auto &detector = Custom::ClientBadgeFor(
 				&from->owner().session());
 			if (detector.hasCustomClientBadge(from)) {
 				clientBadgeWidth = detector.badgeWidth(from);
 				rectForName.setWidth(rectForName.width() - clientBadgeWidth);
+				if (badgeFirst) rectForName.translate(clientBadgeWidth, 0);
 			}
 		}
 		auto badgeWidth = 0;
@@ -1070,7 +1072,8 @@ void PaintRow(
 			.elisionLines = 1,
 		});
 		if (clientBadgeWidth) {
-			const auto badgeLeft = rectForName.left() + nameW + badgeWidth;
+			const auto badgeLeft = badgeFirst ? rectForName.left() - clientBadgeWidth
+				: rectForName.left() + nameW + badgeWidth;
 			const auto badgePainted = Custom::ClientBadgeFor(
 				&from->owner().session()
 			).drawBadgeGetWidth(
@@ -1104,7 +1107,7 @@ void PaintRow(
 			const auto muteLeft = rectForName.left()
 				+ nameW
 				+ badgeWidth
-				+ clientBadgeWidth
+				+ (badgeFirst ? 0 : clientBadgeWidth)
 				+ st::dialogsMuteIconSkip;
 			const auto muteTop = rectForName.top()
 				+ (st::semiboldFont->height - muteIcon.height()) / 2;

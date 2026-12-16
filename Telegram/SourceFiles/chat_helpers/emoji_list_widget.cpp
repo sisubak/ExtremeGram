@@ -2904,6 +2904,16 @@ FileChosen EmojiListWidget::lookupChosen(
 void EmojiListWidget::mousePressEvent(QMouseEvent *e) {
 	_lastMousePos = e->globalPos();
 	updateSelected();
+	if (favoriteMenu && e->button() == Qt::RightButton) {
+		const auto over = std::get_if<OverEmoji>(&_selected);
+		const auto custom = over ? lookupCustomEmoji(over) : ResolvedCustom();
+		if (custom && custom.document) {
+			_favoriteMenu = base::make_unique_q<Ui::PopupMenu>(this, st::defaultPopupMenu);
+			favoriteMenu(_favoriteMenu.get(), custom.document->id);
+			if (!_favoriteMenu->empty()) _favoriteMenu->popup(e->globalPos());
+		}
+		return;
+	}
 	if (checkPickerHide() || e->button() != Qt::LeftButton) {
 		return;
 	}

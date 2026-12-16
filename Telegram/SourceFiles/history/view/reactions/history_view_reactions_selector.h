@@ -190,6 +190,7 @@ private:
 	const std::shared_ptr<ChatHelpers::Show> _show;
 	Data::PossibleItemReactions _reactions;
 	QStringList _favorites;
+	QStringList _initialOrder;
 	QString _favoritesKey;
 	int _favoriteDrag = -1;
 	int _favoriteTarget = -1;

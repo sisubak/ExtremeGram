@@ -5,7 +5,6 @@
 #include "storage/localstorage.h"
 #include "settings.h"
 #include <QtCore/QSettings>
-#include <QtGui/QShortcut>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>

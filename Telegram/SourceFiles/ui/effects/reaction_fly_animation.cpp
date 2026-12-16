@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/random.h"
 #include "core/enhanced_settings.h"
+#include "custom/smooth_animations.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
 #include "data/data_message_reactions.h"
@@ -131,7 +132,7 @@ ReactionFlyAnimation::ReactionFlyAnimation(
 		});
 		return true;
 	};
-	if (!anim::Disabled() && EnhancedSettings::Get(
+	if (!Custom::Animations::by_utf8xbot_58742() && EnhancedSettings::Get(
 			EnhancedSettings::Option::SmoothInterfaceAnimations)
 		&& EnhancedSettings::Get(EnhancedSettings::Option::SmoothMotionBlur)) {
 		generateMiniCopies(size + size / 2, args.miniCopyMultiplier);
@@ -144,7 +145,7 @@ ReactionFlyAnimation::ReactionFlyAnimation(
 		return;
 	}
 	resolve(_effect, aroundAnimation, size * 2);
-	if (!args.flyIcon.isNull() && !anim::Disabled()) {
+	if (!args.flyIcon.isNull() && !Custom::Animations::by_utf8xbot_58742()) {
 		_flyIcon = std::move(args.flyIcon);
 		_fly.start(
 			flyCallback(),
@@ -470,7 +471,7 @@ void ReactionFlyAnimation::startAnimations() {
 		_minis.start(callback(), 0., 1., kMiniCopiesDurationMax);
 	}
 	if (!_effectOnly
-		&& !anim::Disabled()
+		&& !Custom::Animations::by_utf8xbot_58742()
 		&& EnhancedSettings::Get(
 			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 		_burst.start(

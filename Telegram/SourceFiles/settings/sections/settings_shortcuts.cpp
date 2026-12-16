@@ -123,6 +123,7 @@ struct Labeled {
 		{ C::ComposeAiApplyInPlace, tr::lng_shortcuts_ai_compose_apply() },
 		{ C::ShowRichEditor, tr::lng_shortcuts_rich_editor() },
 		{ C::ToggleWebPagePreview, tr::lng_shortcuts_toggle_link_preview() },
+		{ C::ChatTools, rpl::single(u"ExtremeGram · Быстрые действия"_q) },
 		{ C::EditLinkPreview, tr::lng_shortcuts_edit_link_preview() },
 		{ C::StashMessage, tr::lng_shortcuts_stash_message() },
 		separator,

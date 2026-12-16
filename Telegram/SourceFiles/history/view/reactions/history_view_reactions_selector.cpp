@@ -280,6 +280,9 @@ Selector::Selector(
 	setMouseTracking(true);
 	if (!_reactions.tags && !_reactions.recent.empty()
 		&& _listMode != ChatHelpers::EmojiListMode::MessageEffects) {
+		for (const auto &reaction : _reactions.recent) {
+			_initialOrder.append(Data::ReactionEntityData(reaction.id));
+		}
 		_favoritesKey = u"favorites/%1"_q.arg(_show->session().userId().bare);
 		auto prefs = QSettings(cWorkingDir() + u"tdata/reactions.ini"_q, QSettings::IniFormat);
 		_favorites = prefs.value(_favoritesKey).toStringList();
@@ -319,8 +322,9 @@ bool Selector::useTransparency() const {
 
 void Selector::by_utf8xbot_41082() {
 	const auto rank = [&](const Data::Reaction &item) {
-		const auto index = _favorites.indexOf(Data::ReactionEntityData(item.id));
-		return (index < 0) ? int(_favorites.size()) : int(index);
+		const auto key = Data::ReactionEntityData(item.id);
+		const auto index = _favorites.indexOf(key);
+		return (index < 0) ? _favorites.size() + _initialOrder.indexOf(key) : index;
 	};
 	auto &list = _reactions.recent;
 	const auto first = list.begin() + ((!list.empty() && list.front().id.paid()) ? 1 : 0);
@@ -1290,6 +1294,73 @@ void Selector::createList() {
 			.mediaPreviewMargins = marginsForShadow(),
 			.mediaPreviewPanelStyle = (_mediaPreviewParent == nullptr),
 		}));
+	if (!_favoritesKey.isEmpty()) {
+		const auto pinnedOnly = lifetime().make_state<bool>(false);
+		const auto refresh = [=] {
+			auto ids = recentList;
+			if (_reactions.customAllowed) {
+				for (const auto &key : _favorites) {
+					const auto custom = Data::ReactionFromEntityData(key).custom();
+					if (custom && std::find(ids.begin(), ids.end(), custom) == ids.end()) {
+						ids.push_back(custom);
+					}
+				}
+			}
+			const auto rank = [&](DocumentId id) {
+				const auto key = Data::ReactionEntityData(_unifiedFactoryOwner->lookupReactionId(id));
+				const auto position = _favorites.indexOf(key);
+				return position < 0 ? _favorites.size() : position;
+			};
+			auto pins = base::flat_set<DocumentId>();
+			for (const auto id : ids) {
+				if (rank(id) < _favorites.size()) pins.emplace(id);
+			}
+			if (pins.empty()) *pinnedOnly = false;
+			if (*pinnedOnly) {
+				ids.erase(std::remove_if(ids.begin(), ids.end(), [&](DocumentId id) {
+					return !pins.contains(id);
+				}), ids.end());
+			}
+			const auto first = ids.begin() + ((!ids.empty()
+				&& _unifiedFactoryOwner->lookupReactionId(ids.front()).paid()) ? 1 : 0);
+			std::stable_sort(first, ids.end(), [&](DocumentId left, DocumentId right) {
+				return rank(left) < rank(right);
+			});
+			_list->setMarkedCustomIds(std::move(pins));
+			_list->provideRecent(DocumentListToRecent(ids));
+			_list->update();
+		};
+		_list->setMarkedCustomPainter([](QPainter &p, QRect rect, DocumentId) {
+			p.save();
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::windowActiveTextFg);
+			p.drawEllipse(QPoint(rect.center().x(), rect.bottom() - 3), 2, 2);
+			p.restore();
+		});
+		_list->favoriteMenu = [=](not_null<Ui::PopupMenu*> menu, DocumentId document) {
+			const auto id = _unifiedFactoryOwner->lookupReactionId(document);
+			if (id.paid() || id.empty()) return;
+			const auto key = Data::ReactionEntityData(id);
+			const auto pinned = _favorites.contains(key);
+			const auto apply = [=](bool remove) {
+				_favorites.removeAll(key);
+				if (!remove) _favorites.prepend(key);
+				auto prefs = QSettings(cWorkingDir() + u"tdata/reactions.ini"_q, QSettings::IniFormat);
+				prefs.setValue(_favoritesKey, _favorites);
+				refresh();
+			};
+			menu->addAction(pinned ? u"Убрать из избранного"_q : u"Закрепить реакцию"_q,
+				crl::guard(this, [=] { apply(pinned); }));
+			if (pinned) {
+				menu->addAction(u"В начало"_q, crl::guard(this, [=] { apply(false); }));
+			}
+			if (!_favorites.isEmpty()) {
+				menu->addAction(*pinnedOnly ? u"Все недавние"_q : u"Избранные реакции"_q,
+					crl::guard(this, [=] { *pinnedOnly = !*pinnedOnly; refresh(); }));
+			}
+		};
+		if (!_favorites.empty()) refresh();
+	}
 	if (!_reactions.stickers.empty()) {
 		auto descriptors = ranges::views::all(
 			_reactions.stickers

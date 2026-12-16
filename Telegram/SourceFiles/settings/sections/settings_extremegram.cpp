@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "plugins/plugin_manager.h"
 #include "settings/settings_builder.h"
 #include "settings/sections/settings_main.h"
+#include "settings/sections/settings_autistic.h"
+#include "settings/sections/settings_enhanced.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
@@ -189,6 +191,9 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 	form->addRow(u"Интервал сообщений"_q, gap);
 	auto dense = new QCheckBox(u"Компактный список чатов"_q, box);
 	form->addRow(dense);
+	auto badge = new QCheckBox(u"Значок перед именем в списке чатов"_q, box);
+	badge->setChecked(Core::App().settings().readPref<bool>("extremegram/badge-first"));
+	form->addRow(badge);
 	auto accent = new QPushButton(box);
 	form->addRow(u"Акцент"_q, accent);
 	auto motion = new QComboBox(box);
@@ -249,7 +254,7 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 	const auto snapshot = [=] {
 		return QJsonDocument(QJsonObject{
 			{ u"mode"_q, mode->currentIndex() }, { u"radius"_q, radius->value() },
-			{ u"gap"_q, gap->value() }, { u"dense"_q, dense->isChecked() },
+			{ u"badgeFirst"_q, badge->isChecked() }, { u"gap"_q, gap->value() }, { u"dense"_q, dense->isChecked() },
 			{ u"accent"_q, accent->text() }, { u"motion"_q, motion->currentIndex() }
 		}).toJson(QJsonDocument::Compact);
 	};
@@ -269,6 +274,7 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 				mode->setCurrentIndex(profile.value(u"mode"_q).toInt());
 				radius->setValue(profile.value(u"radius"_q).toInt());
 				gap->setValue(profile.value(u"gap"_q).toInt());
+				badge->setChecked(profile.value(u"badgeFirst"_q).toBool());
 				dense->setChecked(profile.value(u"dense"_q).toBool());
 				accent->setText(QColor(profile.value(u"accent"_q).toString()).name());
 				motion->setCurrentIndex(profile.value(u"motion"_q).toInt());
@@ -277,7 +283,11 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 				QApplication::clipboard()->setText(QString::fromUtf8(snapshot()));
 				button->setText(u"Скопировано"_q);
 			} else {
+				if (QMessageBox::question(box, u"Сброс оформления"_q,
+					u"Вернуть классический стиль, исходный акцент, обычный список чатов, значок после имени и сбалансированные анимации?"_q)
+					!= QMessageBox::Yes) return;
 				mode->setCurrentIndex(0);
+				badge->setChecked(false);
 				motion->setCurrentIndex(2);
 			}
 		});
@@ -290,6 +300,7 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 		const auto live = weak.get();
 		if (!live) return;
 		auto &settings = Core::App().settings();
+		settings.writePref<bool>("extremegram/badge-first", badge->isChecked());
 		settings.writePref<int>("extremegram/radius", radius->value());
 		settings.writePref<int>("extremegram/spacing", gap->value());
 		settings.writePref<bool>("extremegram/dense", dense->isChecked());
@@ -334,10 +345,22 @@ void by_utf8xbot_98416(not_null<Window::SessionController*> controller) {
 		const auto keys = prefs->value(filter == 2 ? u"recent"_q : u"pins"_q).toStringList();
 		for (const auto &desc : Descriptors()) {
 			if (!desc.title || !std::holds_alternative<bool>(desc.defaultValue)) continue;
+			if (desc.id == Option::SmoothMotionBlur.id && !Get(Option::SmoothInterfaceAnimations)) continue;
+			if (desc.id == Option::AntiAdWithout.id && !Get(Option::AntiAd)) continue;
+#ifndef Q_OS_LINUX
+			if (desc.id == Option::AntiSpy.id && !Platform::ScreenshotProtectionSupported()) continue;
+#endif
 			const auto key = StorageKey(desc.id);
-			const auto title = OptionTitle(desc.id);
+			auto title = OptionTitle(desc.id);
+#ifdef Q_OS_LINUX
+			if (desc.id == Option::AntiSpy.id) title = tr::lng_extremegram_privacy_cover(tr::now);
+#endif
 			if (filter && !keys.contains(key)) continue;
-			if (!(title + u" "_q + key).contains(search->text().trimmed(), Qt::CaseInsensitive)) continue;
+			auto terms = title + u" "_q + key;
+			if (desc.id == Option::AntiSpy.id) terms += u" защита экран слежка приватность"_q;
+			if (desc.id == Option::MarkdownPaste.id) terms += u" вставка форматирование статья"_q;
+			if (desc.id == Option::SmoothInterfaceAnimations.id) terms += u" движение плавность эффекты"_q;
+			if (!terms.contains(search->text().trimmed(), Qt::CaseInsensitive)) continue;
 			const auto text = title + (std::get<bool>(GetValue(desc.id)) ? u"   ·   Вкл"_q : u"   ·   Выкл"_q)
 				+ (desc.restartRequired ? u"   ·   Перезапуск"_q : QString());
 			auto row = new QListWidgetItem(text);
@@ -361,13 +384,7 @@ void by_utf8xbot_98416(not_null<Window::SessionController*> controller) {
 		if (!live) return;
 		const auto id = OptionId(row->data(Qt::UserRole).toInt());
 		const auto value = !std::get<bool>(GetValue(id));
-		if (ApplyOption(live, id, StoredValue(value))) {
-			auto recent = prefs->value(u"recent"_q).toStringList();
-			recent.removeAll(StorageKey(id));
-			recent.prepend(StorageKey(id));
-			while (recent.size() > 15) recent.removeLast();
-			prefs->setValue(u"recent"_q, recent);
-		}
+		ApplyOption(live, id, StoredValue(value));
 		QTimer::singleShot(0, box, refresh);
 	});
 	refresh();
@@ -389,6 +406,18 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		.icon = { &st::menuIconSettings },
 		.onClick = [=] { if (controller) by_utf8xbot_98416(controller); },
 		.keywords = { u"поиск"_q, u"избранное"_q, u"недавние"_q },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(u"Yurigram"_q),
+		.targetSection = EnhancedId(),
+		.icon = { &st::menuIconManage },
+		.keywords = { u"расширенные"_q, u"yurigram"_q },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(u"AutismGram"_q),
+		.targetSection = AutisticId(),
+		.icon = { &st::menuIconManage },
+		.keywords = { u"autismgram"_q, u"режим"_q },
 	});
 	builder.addDividerText(rpl::single(u"Ctrl+Shift+K в чате открывает шаблоны, заметки, метки и настройки реакций."_q));
 	builder.addButton({

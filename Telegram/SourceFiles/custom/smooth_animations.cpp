@@ -80,7 +80,7 @@ public:
 			return std::nullopt;
 		}
 		auto transform = ComputeMessageAppear(val);
-		if (Core::App().settings().readPref<bool>("extremegram/reduced")) {
+		if (by_utf8xbot_58742()) {
 			transform.translateY = 0.;
 			transform.scale = 1.;
 		}
@@ -112,6 +112,12 @@ AppearRegistry &GlobalAppearRegistry() {
 }
 
 } // namespace
+
+bool by_utf8xbot_58742() {
+	return anim::Disabled() || (EnhancedSettings::Get(
+		EnhancedSettings::Option::SmoothInterfaceAnimations)
+		&& Core::App().settings().readPref<bool>("extremegram/reduced"));
+}
 
 void NotifyMessageAdded(not_null<HistoryItem*> item, Fn<void()> repaint) {
 	GlobalAppearRegistry().registerNewItem({ &item->history()->owner(), item->fullId() }, std::move(repaint));

@@ -63,6 +63,7 @@ struct PaintTransform {
 	};
 }
 
+[[nodiscard]] bool by_utf8xbot_58742();
 void NotifyMessageAdded(not_null<HistoryItem*> item, Fn<void()> repaint);
 void ApplyElementPaintTransform(
 	QPainter &p,

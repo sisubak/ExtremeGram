@@ -155,6 +155,7 @@ public:
 	void provideRecent(const std::vector<EmojiStatusId> &customRecentList);
 
 	void setMarkedCustomIds(base::flat_set<DocumentId> ids);
+	Fn<void(not_null<Ui::PopupMenu*>, DocumentId)> favoriteMenu;
 	void setMarkedCustomPainter(
 		Fn<void(QPainter&, QRect, DocumentId)> painter);
 
@@ -542,6 +543,7 @@ private:
 	Ui::RoundRect _overBg;
 	Ui::RoundRect _markedBg;
 	base::flat_set<DocumentId> _markedCustomIds;
+	base::unique_qptr<Ui::PopupMenu> _favoriteMenu;
 	Fn<void(QPainter&, QRect, DocumentId)> _markedCustomPainter;
 	QImage _searchExpandCache;
 

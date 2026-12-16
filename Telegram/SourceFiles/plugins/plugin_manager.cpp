@@ -911,12 +911,38 @@ void ShowManager(not_null<Window::SessionController*> controller) {
 					optionPadding + QMargins(0, 0, 0, 8));
 				label->setBreakEverywhere(true);
 				label->setSelectable(true);
+				const auto more = layout->add(object_ptr<Ui::SettingsButton>(
+					layout, rpl::single(u"Подробности и настройки"_q), st::settingsButtonNoIcon), optionPadding);
+				more->setClickedCallback([=] {
+					const auto current = std::find_if(gPlugins.begin(), gPlugins.end(),
+						[&](const PluginInfo &plugin) { return plugin.id == id; });
+					if (current == gPlugins.end()) return;
+					const auto plugin = *current;
+					controller->uiShow()->show(Box([=](not_null<Ui::GenericBox*> detailsBox) {
+						detailsBox->setTitle(rpl::single(name));
+						auto lines = QStringList{ meta.join(u" · "_q),
+							plugin.loaded ? u"Загружен"_q : plugin.enabled ? u"Не загружен"_q : u"Выключен"_q,
+							plugin.description, plugin.error, plugin.path,
+							u"Интерфейс плагинов предоставляет доступ к событиям сообщений, активному чату, отправке текста и локальным настройкам. Индивидуальный список разрешений отсутствует."_q };
+						lines.removeAll(QString());
+						auto text = detailsBox->verticalLayout()->add(object_ptr<Ui::FlatLabel>(
+							detailsBox->verticalLayout(), lines.join(u"\n\n"_q), st::boxLabel), padding);
+						text->setBreakEverywhere(true);
+						text->setSelectable(true);
+						detailsBox->addButton(rpl::single(u"Настройки"_q), [=] {
+							const auto path = SettingsPath(id);
+							File::Launch(QFileInfo::exists(path) ? path : SettingsDirectory());
+						});
+						detailsBox->addButton(tr::lng_close(), [=] { detailsBox->closeBox(); });
+					}));
+				});
 				const auto failed = !info.error.isEmpty();
 				rpl::combine(filter->checkedValue(), errors->checkedValue(), row->checkedValue()
 				) | rpl::on_next([=](bool disabled, bool broken, bool enabled) {
 					const auto visible = (!disabled || !enabled) && (!broken || failed);
 					row->setVisible(visible);
 					label->setVisible(visible);
+					more->setVisible(visible);
 				}, row->lifetime());
 			}
 		}

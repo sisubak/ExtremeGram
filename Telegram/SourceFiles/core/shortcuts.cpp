@@ -139,6 +139,7 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"fast_copy"_q                     , Command::FastCopy },
 	{ u"edit_previous_message"_q         , Command::EditPreviousMessage },
 	{ u"edit_next_message"_q             , Command::EditNextMessage },
+	{ u"extremegram_chat_tools"_q         , Command::ChatTools },
 	{ u"edit_link_preview"_q             , Command::EditLinkPreview },
 	{ u"choose_bot_use"_q                , Command::ChooseBotUse },
 	{ u"autistic_panel"_q                , Command::AutisticPanel },
@@ -563,7 +564,8 @@ void Manager::fillDefaults() {
 	set(u"alt+c"_q                   , Command::FastCopy);
 	set(u"alt+shift+up"_q            , Command::EditPreviousMessage);
 	set(u"alt+shift+down"_q          , Command::EditNextMessage);
-	set(u"ctrl+shift+k"_q            , Command::EditLinkPreview);
+	set(u"ctrl+shift+k"_q            , Command::ChatTools);
+	set(u"ctrl+alt+k"_q              , Command::EditLinkPreview);
 	set(u"ctrl+shift+b"_q            , Command::ChooseBotUse);
 	set(u"ctrl+shift+a"_q            , Command::AutisticPanel);
 	set(u"ctrl+shift+h"_q            , Command::AutisticHideForeignCycle);

@@ -349,6 +349,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtWidgets/QApplication>
 #include "components/chat_tools.h"
+#include "custom/smooth_animations.h"
 #include "custom/redesign.h"
 
 namespace {
@@ -515,17 +516,6 @@ HistoryWidget::HistoryWidget(
 	}))
 , _topShadow(this) {
 	setAcceptDrops(true);
-	const auto quick = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K), this);
-	quick->setContext(Qt::WidgetWithChildrenShortcut);
-	QObject::connect(quick, &QShortcut::activated, this, [=] {
-		if (!_peer) return;
-		const auto id = _peer->id.value;
-		Custom::by_utf8xbot_87214(this, session().userId().bare, id, [=](QString text) {
-			if (_peer && _peer->id.value == id && canWriteMessage()) {
-				_field->textCursor().insertText(text);
-			}
-		});
-	});
 	setVisualTabOrder(true);
 
 	// The controls inside these are created in an order of their own - the
@@ -3094,6 +3084,16 @@ void HistoryWidget::setupShortcuts() {
 			&& window()->isActiveWindow();
 	}) | rpl::on_next([=](not_null<Shortcuts::Request*> request) {
 		using Command = Shortcuts::Command;
+		request->check(Command::ChatTools, 1) && request->handle([=] {
+			if (!_peer) return false;
+			const auto id = _peer->id.value;
+			Custom::by_utf8xbot_87214(this, session().userId().bare, id, [=](QString text) {
+				if (_peer && _peer->id.value == id && canWriteMessage() && _field->isVisible()) {
+					_field->textCursor().insertText(text);
+				}
+			});
+			return true;
+		});
 		if (QApplication::focusWidget() == _field->rawTextEdit().get()
 			&& !_field->isHidden()) {
 			canEditLinkPreview()
@@ -7155,6 +7155,7 @@ void HistoryWidget::showAnimated(
 
 	hideChildWidgets();
 	const auto liveScroll = _scroll
+		&& !Custom::Animations::by_utf8xbot_58742()
 		&& (direction == Window::SlideDirection::FromRight)
 		&& EnhancedSettings::Get(
 			EnhancedSettings::Option::SmoothInterfaceAnimations);

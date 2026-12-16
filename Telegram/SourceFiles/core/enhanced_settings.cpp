@@ -26,6 +26,7 @@ https://github.com/TDesktop-x64/tdesktop/blob/dev/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings.h"
+#include <QtCore/QSettings>
 #include "storage/storage_account.h"
 #include "ui/toast/toast.h"
 #include "window/notifications_manager.h"
@@ -1161,6 +1162,14 @@ bool ApplyOption(
 		return false;
 	}
 	const auto &descriptor = DescriptorFor(id);
+	if (descriptor.title && std::holds_alternative<bool>(descriptor.defaultValue)) {
+		auto prefs = QSettings(cWorkingDir() + u"tdata/extremegram/interface.ini"_q, QSettings::IniFormat);
+		auto recent = prefs.value(u"recent"_q).toStringList();
+		recent.removeAll(StorageKey(id));
+		recent.prepend(StorageKey(id));
+		while (recent.size() > 15) recent.removeLast();
+		prefs.setValue(u"recent"_q, recent);
+	}
 	const auto effects = descriptor.effects;
 	if (effects & OptionEffect::RefreshForceShowWebPagePreview) {
 		if (Get(Option::ForceShowWebPagePreview)) {

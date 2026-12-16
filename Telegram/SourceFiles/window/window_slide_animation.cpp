@@ -25,6 +25,14 @@ void SlideAnimation::paintContents(QPainter &p) const {
 
 	const auto slideLeft = (_direction == SlideDirection::FromLeft);
 	const auto progress = _animation.value(slideLeft ? 0. : 1.);
+	if (Custom::Animations::by_utf8xbot_58742()) {
+		p.save();
+		p.drawPixmap(0, 0, _cacheUnder);
+		p.setOpacity(p.opacity() * progress);
+		p.drawPixmap(0, 0, _cacheOver);
+		p.restore();
+		return;
+	}
 	if (_withFade) {
 		const auto dt = slideLeft
 			? (1. - progress)
@@ -248,12 +256,14 @@ void SlideAnimation::start() {
 			? anim::easeInQuint
 			: anim::transition(Custom::Animations::CubicSmoothOut))
 		: transition();
-	const auto duration = fromBottom
+	const auto duration = Custom::Animations::by_utf8xbot_58742()
+		? 100
+		: fromBottom
 		? (st::slideDuration * 2)
 		: _duration
 		? _duration
 		: smooth
-		? (st::slideDuration * 3 / 2)
+		? 180
 		: st::slideDuration;
 	_animation.start(
 		[this] { animationCallback(); },

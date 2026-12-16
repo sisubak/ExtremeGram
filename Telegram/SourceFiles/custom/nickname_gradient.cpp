@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "styles/style_layers.h"
+#include "styles/style_basic.h"
 #include "styles/style_settings.h"
 #include "styles/style_widgets.h"
 #include "ui/effects/animations.h"
@@ -735,7 +736,7 @@ void ShowNicknameGradientBox(
 				st::boxMediumSkip,
 				st::boxPadding.right(),
 				0));
-		preview->setFixedHeight(st::boxPadding.top() * 2);
+		preview->setFixedHeight(3 * st::semiboldFont->height + 22);
 		preview->paintRequest(
 		) | rpl::on_next([=] {
 			const auto count = int(colors->size());
@@ -747,7 +748,7 @@ void ShowNicknameGradientBox(
 			const auto width = preview->width();
 			const auto ms = int(
 				kSpeedPeriods[std::clamp(*speed, 0, 2)] * 1000.0);
-			const auto phase = std::fmod(
+			const auto phase = anim::Disabled() ? 0. : std::fmod(
 				(crl::now() % ms) / float64(ms),
 				1.0);
 			const auto offset = phase * width * 2.0;
@@ -762,13 +763,23 @@ void ShowNicknameGradientBox(
 			}
 			gradient.setColorAt(1.0, (*colors)[0]);
 			p.setBrush(gradient);
-			p.drawRoundedRect(preview->rect(), 6, 6);
+			p.drawRoundedRect(QRect(0, 0, width, 10), 5, 5);
+			p.setFont(st::semiboldFont);
+			const auto left = QRect(0, 16, width / 2, preview->height() - 16);
+			const auto right = left.translated(left.width(), 0);
+			p.fillRect(left, QColor(248, 249, 253));
+			p.fillRect(right, QColor(26, 30, 40));
+			p.setPen(QPen(QBrush(gradient), 1.));
+			const auto name = p.fontMetrics().elidedText(user->name(), Qt::ElideRight,
+				std::max(0, left.width() - 16));
+			p.drawText(left, Qt::AlignCenter, name);
+			p.drawText(right, Qt::AlignCenter, name);
 		}, preview->lifetime());
 
 		const auto previewTimer = std::make_shared<base::Timer>([=] {
 			preview->update();
 		});
-		previewTimer->callEach(16);
+		if (!anim::Disabled()) previewTimer->callEach(33);
 		preview->lifetime().add([previewTimer] {
 			previewTimer->cancel();
 		});

@@ -104,6 +104,7 @@ enum class Command {
 	ChooseBotUse,
 	AutisticPanel,
 	AutisticHideForeignCycle,
+	ChatTools,
 };
 
 [[maybe_unused]] constexpr auto kShowFolder = {
