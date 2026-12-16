@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QFile>
 #include <cstring>
+#include <cmath>
 #include <vector>
 
 namespace Media {
@@ -421,14 +422,14 @@ namespace Media {
 	return result;
 }
 
-[[nodiscard]] AudioEditResult ConvertFileToVoice(const QString &filepath) {
+[[nodiscard]] AudioEditResult ConvertFileToVoice(
+		const QString &filepath,
+		const QByteArray &bytes,
+		const by_utf8xbot_84123 &changes) {
 	using namespace FFmpeg;
 
-	if (filepath.isEmpty()) {
-		return {};
-	}
 	QFile file(filepath);
-	if (!file.open(QIODevice::ReadOnly) || file.size() <= 0) {
+	if (bytes.isEmpty() && (!file.open(QIODevice::ReadOnly) || file.size() <= 0)) {
 		return {};
 	}
 
@@ -473,7 +474,12 @@ namespace Media {
 	};
 
 	auto readWrap = FileReadWrap{ .file = &file };
-	auto input = MakeFormatPointer(
+	auto memory = ReadBytesWrap{
+		.size = bytes.size(),
+		.data = reinterpret_cast<const uchar*>(bytes.constData()),
+	};
+	auto input = !bytes.isEmpty() ? MakeFormatPointer(
+		&memory, &ReadBytesWrap::Read, nullptr, &ReadBytesWrap::Seek) : MakeFormatPointer(
 		&readWrap,
 		&FileReadWrap::Read,
 		nullptr,
@@ -651,6 +657,30 @@ namespace Media {
 		return true;
 	};
 
+	auto index = size_t(0);
+	auto sourceSample = int64_t(0);
+	auto outputSample = int64_t(0);
+	auto total = int64_t(0);
+	for (const auto &[start, end] : changes.ranges) {
+		if (start < 0 || end <= start) return {};
+		total += (end - start) * 48;
+	}
+	const auto gain = std::pow(10., std::clamp(changes.gain, -24, 12) / 20.);
+	const auto append = [&](int count) {
+		if (changes.ranges.empty()) {
+			pcmQueue.insert(pcmQueue.end(), swrBuf.begin(), swrBuf.begin() + count);
+			return;
+		}
+		for (auto i = 0; i < count; ++i, ++sourceSample) {
+			while (index < changes.ranges.size() && sourceSample >= changes.ranges[index].second * 48) ++index;
+			if (index == changes.ranges.size() || sourceSample < changes.ranges[index].first * 48) continue;
+			auto multiplier = gain;
+			if (changes.fadeIn) multiplier *= std::min(1., outputSample / (changes.fadeIn * 48.));
+			if (changes.fadeOut) multiplier *= std::min(1., (total - outputSample - 1) / (changes.fadeOut * 48.));
+			pcmQueue.push_back(float(std::clamp(swrBuf[i] * multiplier, -1., 1.)));
+			++outputSample;
+		}
+	};
 	const auto pushDecodedFrame = [&](not_null<AVFrame*> frame) -> bool {
 		if (frame->nb_samples <= 0) {
 			return true;
@@ -705,10 +735,7 @@ namespace Media {
 			return false;
 		}
 		if (converted > 0) {
-			pcmQueue.insert(
-				pcmQueue.end(),
-				swrBuf.begin(),
-				swrBuf.begin() + converted);
+			append(converted);
 		}
 		return encodeAvailable(false);
 	};
@@ -766,10 +793,7 @@ namespace Media {
 			if (flushed <= 0) {
 				break;
 			}
-			pcmQueue.insert(
-				pcmQueue.end(),
-				swrBuf.begin(),
-				swrBuf.begin() + flushed);
+			append(flushed);
 		}
 	}
 

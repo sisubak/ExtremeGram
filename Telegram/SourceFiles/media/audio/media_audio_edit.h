@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "media/audio/media_audio.h"
+#include <vector>
 
 namespace Media {
 
@@ -28,6 +29,16 @@ struct AudioEditResult {
 	const QByteArray &first,
 	const QByteArray &second);
 
-[[nodiscard]] AudioEditResult ConvertFileToVoice(const QString &filepath);
+struct by_utf8xbot_84123 {
+	std::vector<std::pair<crl::time, crl::time>> ranges;
+	int gain = 0;
+	int fadeIn = 0;
+	int fadeOut = 0;
+};
+
+[[nodiscard]] AudioEditResult ConvertFileToVoice(
+	const QString &filepath,
+	const QByteArray &bytes = {},
+	const by_utf8xbot_84123 &changes = {});
 
 } // namespace Media
