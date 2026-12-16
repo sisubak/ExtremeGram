@@ -221,6 +221,9 @@ void InlineList::layoutButtons() {
 	for (const auto &reaction : sorted) {
 		const auto &id = reaction->id;
 		const auto i = ranges::find(_buttons, id, &Button::id);
+		if (i == end(_buttons) && buttons.size() < 4 && !anim::Disabled()) {
+			_owner->preloadAnimationsFor(id);
+		}
 		buttons.push_back((i != end(_buttons))
 			? std::move(*i)
 			: prepareButtonWithId(id));

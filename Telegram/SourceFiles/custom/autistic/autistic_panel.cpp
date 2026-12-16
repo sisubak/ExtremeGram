@@ -27,7 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Autistic {
 namespace {
 
-constexpr auto kPanelWidth = 300;
+constexpr auto kPanelWidth = 348;
 constexpr auto kMargin = 12;
 constexpr auto kHeaderTextTop = 8;
 constexpr auto kHeaderTextBottom = 8;
@@ -68,7 +68,9 @@ Panel::Panel(not_null<Window::SessionController*> controller)
 	const auto rowHeight = st::settingsButtonNoIcon.height;
 	const auto rowCount = 10;
 	const auto shadow = st::boxRoundShadow.extend;
-	const auto panelWidth = style::ConvertScale(kPanelWidth);
+	const auto panelWidth = std::min(style::ConvertScale(kPanelWidth),
+		std::max(1, parentWidget()->width() - shadow.left() - shadow.right()
+			- 2 * style::ConvertScale(kMargin)));
 	const auto headerHeight = st::semiboldFont->height
 		+ style::ConvertScale(kHeaderTextTop)
 		+ style::ConvertScale(kHeaderTextBottom);
@@ -92,6 +94,9 @@ Panel::Panel(not_null<Window::SessionController*> controller)
 			body,
 			std::move(title),
 			st::settingsButtonNoIcon);
+		EnhancedSettings::Watch(Option::AutisticTelegram) | rpl::on_next([=](bool enabled) {
+			button->setEnabled(enabled);
+		}, button->lifetime());
 		button->toggleOn(EnhancedSettings::Watch(key));
 		button->toggledValue(
 		) | rpl::filter([=](bool value) {
@@ -176,12 +181,13 @@ void Panel::updatePosition() {
 		return;
 	}
 	move(
-		parent->width() - width() - style::ConvertScale(kMargin),
-		style::ConvertScale(60));
+		std::max(0, parent->width() - width() - style::ConvertScale(kMargin)),
+		std::clamp(style::ConvertScale(60), 0, std::max(0, parent->height() - height())));
 }
 
 void Panel::paintEvent(QPaintEvent *) {
 	auto p = QPainter(this);
+	p.setRenderHint(QPainter::Antialiasing);
 	const auto card = cardGeometry();
 	const auto radius = style::ConvertScale(kCardRadius);
 

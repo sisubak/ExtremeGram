@@ -509,10 +509,10 @@ void BuildEnhancedSection(SectionBuilder &builder) {
 	builder.addSkip();
 
 	builder.addSectionButton({
-		.title = tr::lng_settings_enhanced(),
+		.title = rpl::single(u"Yurigram"_q),
 		.targetSection = EnhancedId(),
 		.icon = { &st::menuIconManage },
-		.keywords = { u"enhanced"_q },
+		.keywords = { u"enhanced"_q, u"yurigram"_q, u"расширенные"_q },
 	});
 	builder.addSectionButton({
 		.title = TitleWithSettings(u"ExtremeGram"_q),

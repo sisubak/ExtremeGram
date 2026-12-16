@@ -67,6 +67,7 @@ std::optional<RichPasteDecision> MimeDataRichPasteOffer(
 }
 
 bool TryApplyInlineFormattedPaste(
+		Fn<void()> openArticle,
 		not_null<Main::Session*> session,
 		not_null<Ui::InputField*> field,
 		not_null<const QMimeData*> data,
@@ -89,6 +90,14 @@ bool TryApplyInlineFormattedPaste(
 	}
 	if (!imported || imported->blocks.empty()) {
 		return false;
+	}
+	if (openArticle && session->premium()
+		&& Iv::Editor::CanAuthorRichMessages(session)
+		&& field->getTextWithTags().text.isEmpty()
+		&& (Iv::Editor::MimeDataHasRichStructure(session, data, limits)
+			|| Custom::LooksLikeMarkdown(plainText))) {
+		openArticle();
+		return true;
 	}
 	for (auto &block : imported->blocks) {
 		if (block.kind == Iv::RichPage::BlockKind::Heading

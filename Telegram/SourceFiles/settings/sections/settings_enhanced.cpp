@@ -665,6 +665,9 @@ struct DecodeEnhancedSettingsResult {
 				descriptor.restartRequired
 					? st::settingsEnhancedAttentionTitle
 					: st::settingsExperimentalTitle)
+			: descriptor.restartRequired
+			? AddButtonWithIcon(content, (*title)(), st::settingsAttentionButtonWithIcon,
+				{ &st::menuIconPowerUsage })
 			: AddButtonWithIcon(content, (*title)(), buttonStyle);
 		registerHighlight(id, button);
 		return button;
@@ -1061,7 +1064,7 @@ struct DecodeEnhancedSettingsResult {
 	}
 
 	rpl::producer<QString> Enhanced::title() {
-		return tr::lng_settings_enhanced();
+		return rpl::single(u"Yurigram"_q);
 	}
 
 	void Enhanced::fillTopBarMenu(
@@ -1122,8 +1125,8 @@ struct DecodeEnhancedSettingsResult {
 	void Enhanced::setupContent() {
 		const auto page = Ui::CreateChild<Ui::VerticalLayout>(this);
 
-		setupMessages(AddEnhancedGroup(page, tr::lng_settings_messages()));
 		setupInterface(AddEnhancedGroup(page, tr::lng_settings_interface()));
+		setupMessages(AddEnhancedGroup(page, tr::lng_settings_messages()));
 		setupBehavior(AddEnhancedGroup(page, tr::lng_settings_behavior()));
 		setupTranslation(AddEnhancedGroup(page, tr::lng_settings_translation()));
 		setupVoiceChat(page);

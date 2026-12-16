@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/enhanced_settings.h"
 #include "history/history_item.h"
+#include "history/history.h"
+#include "data/data_peer.h"
 #include "history/view/history_view_element.h"
 
 #include <algorithm>
@@ -18,7 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Custom::Animations {
 namespace {
 
-constexpr auto kAppearDurationMs = crl::time(420);
+constexpr auto kAppearDurationMs = crl::time(220);
 constexpr auto kMaxAppearStates = 256;
 
 struct MessageAppearState {
@@ -29,7 +31,7 @@ struct MessageAppearState {
 class AppearRegistry final {
 public:
 	void registerNewItem(FullMsgId itemId, Fn<void()> repaintCallback) {
-		if (!EnhancedSettings::Get(
+		if (anim::Disabled() || !EnhancedSettings::Get(
 				EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 			return;
 		}
@@ -128,7 +130,11 @@ void ApplyElementPaintTransform(
 				? clipRect.width() * 0.85
 				: clipRect.width() * 0.15),
 		clipRect.center().y());
-	p.translate(0.0, transform->translateY);
+	const auto groupSend = item->out()
+		&& (item->history()->peer->isChat() || item->history()->peer->isMegagroup());
+	const auto shift = groupSend ? transform->translateY * 0.6 : 0.;
+	p.translate(view->hasOutLayout() ? shift : -shift,
+		transform->translateY * (groupSend ? 1.4 : 1.));
 	p.translate(center);
 	p.scale(transform->scale, transform->scale);
 	p.translate(-center);
@@ -137,7 +143,7 @@ void ApplyElementPaintTransform(
 		&& EnhancedSettings::Get(
 			EnhancedSettings::Option::SmoothMotionBlur);
 	if (blur) {
-		constexpr auto kTrailSamples = 3;
+		constexpr auto kTrailSamples = 1;
 		const auto baseOpacity = p.opacity();
 		const auto smear = std::clamp(
 			transform->translateY * 0.55,
@@ -145,10 +151,11 @@ void ApplyElementPaintTransform(
 			14.0);
 		for (auto i = 0; i != kTrailSamples; ++i) {
 			const auto k = (i + 1) / float64(kTrailSamples);
-			p.setOpacity(baseOpacity * (1.0 - 0.62 * k));
+			p.setOpacity(baseOpacity * (0.15 * k));
+			p.save();
 			p.translate(0.0, smear * k);
 			paintBody();
-			p.translate(0.0, -smear * k);
+			p.restore();
 		}
 		p.setOpacity(baseOpacity);
 	}

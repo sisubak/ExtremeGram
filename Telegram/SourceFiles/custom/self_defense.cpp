@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "custom/self_defense.h"
+#include "logs.h"
 
 #include "settings.h"
 #include "storage/storage_device_binding.h"
@@ -118,12 +119,13 @@ void OpenHandleValue(int &handle, const QString &path) {
 		struct stat status = {};
 		if (::fstat(handle, &status) != 0
 			|| !S_ISREG(status.st_mode)
+			|| status.st_nlink != 1
 			|| status.st_uid != ::geteuid()) {
 			CloseHandleValue(handle);
 			return;
 		}
-		if (status.st_mode & 0077) {
-			::fchmod(handle, status.st_mode & 0600);
+		if ((status.st_mode & 0077) && ::fchmod(handle, status.st_mode & 0600) != 0) {
+			LOG(("Could not restrict permissions for local key file."));
 		}
 		::flock(handle, LOCK_EX | LOCK_NB);
 	}

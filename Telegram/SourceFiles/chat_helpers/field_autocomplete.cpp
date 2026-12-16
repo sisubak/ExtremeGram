@@ -733,7 +733,8 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 				}
 			} else if (_channel->lastParticipantsRequestNeeded()) {
 				participants.requestLast(_channel);
-			} else {
+			}
+			if (_channel->canViewMembers() && !info->lastParticipants.empty()) {
 				mrows.reserve(mrows.size() + info->lastParticipants.size());
 				for (const auto &user : info->lastParticipants) {
 					if (skipUser(user)
@@ -763,6 +764,9 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 						return indexOf(a.user) < indexOf(b.user);
 					});
 			}
+		}
+		for (auto i = 0; i < std::min(16, int(mrows.size())); ++i) {
+			mrows[i].user->loadUserpic();
 		}
 	} else if (_type == Type::Hashtags) {
 		const auto listAllSuggestions = _filter.isEmpty();
@@ -1421,7 +1425,8 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 
 	if (dragged) {
 		p.fillRect(0, rowTop, width(), st::mentionHeight, st::mentionBgOver);
-		p.fillRect(0, rowTop, width(), st::lineWidth, st::shadowFg);
+		p.fillRect(0, rowTop, st::lineWidth * 3, st::mentionHeight, st::windowActiveTextFg);
+		p.fillRect(0, rowTop, width(), st::lineWidth, st::windowActiveTextFg);
 		p.fillRect(
 			0,
 			rowTop + st::mentionHeight - st::lineWidth,
@@ -1530,7 +1535,13 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 
 	const auto nameFontHeight = st::msgNameStyle.font->height;
 	const auto nameTop = rowTop + (st::mentionHeight - nameFontHeight) / 2;
-	p.setPen((selected || dragged) ? st::mentionNameFgOver : st::mentionNameFg);
+	auto &gradient = Custom::NicknameGradientFor(&user->session());
+	const auto config = gradient.configFor(user);
+	if (config && nameWidth > 0) {
+		p.setPen(gradient.penFor(*config, std::max(1, std::min(nameWidth, row.name.maxWidth()))));
+	} else {
+		p.setPen((selected || dragged) ? st::mentionNameFgOver : st::mentionNameFg);
+	}
 	row.name.drawElided(p, mentionLeft, nameTop, nameWidth);
 
 	auto cursorX = mentionLeft + std::min(nameWidth, row.name.maxWidth());
@@ -1549,8 +1560,7 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 			user,
 			surfaceBg,
 			badgeTint,
-			Custom::NicknameGradientFor(
-				&user->session()).configFor(user));
+			config);
 	}
 
 	if (!first.isEmpty() || !second.isEmpty()) {
@@ -1796,7 +1806,7 @@ void FieldAutocomplete::Inner::resizeEvent(QResizeEvent *e) {
 }
 
 void FieldAutocomplete::Inner::mouseMoveEvent(QMouseEvent *e) {
-	if (_pinDragCandidate && (e->buttons() & Qt::LeftButton)) {
+	if (_pinDragCandidate && (e->buttons() & (Qt::LeftButton | Qt::RightButton))) {
 		const auto pinnedCount = pinnedMentionRowsCount();
 		if (!_pinDragActive
 			&& pinnedCount > 1
@@ -2034,7 +2044,17 @@ bool FieldAutocomplete::Inner::isRemovableMentionRow(int index) const {
 
 void FieldAutocomplete::Inner::mousePressEvent(QMouseEvent *e) {
 	selectByMouse(e->globalPos());
-	if (e->button() == Qt::LeftButton) {
+	if (e->button() == Qt::RightButton
+		&& !_mrows->empty()
+		&& _sel >= 0
+		&& _sel < pinnedMentionRowsCount()) {
+		_down = _sel;
+		_pinDragCandidate = true;
+		_pinDragActive = false;
+		_pinDragStartPos = e->pos();
+		_pinDragGrabOffsetY = e->pos().y() - (_sel * st::mentionHeight);
+		_pinDragCurrentTop = _sel * st::mentionHeight;
+	} else if (e->button() == Qt::LeftButton) {
 		if (_overDelete
 			&& (_mrows->empty()
 				? (_sel >= 0 && _sel < _hrows->size())
@@ -2151,6 +2171,11 @@ void FieldAutocomplete::Inner::mouseReleaseEvent(QMouseEvent *e) {
 			return;
 		}
 		selectByMouse(e->globalPos());
+		if (e->button() == Qt::RightButton) {
+			auto menu = QContextMenuEvent(QContextMenuEvent::Other, e->pos(), e->globalPos());
+			contextMenuEvent(&menu);
+			return;
+		}
 		if (_sel >= 0 && _sel == pressed && _srows->empty()) {
 			chooseSelected(FieldAutocomplete::ChooseMethod::ByClick);
 		}
@@ -2180,6 +2205,11 @@ void FieldAutocomplete::Inner::mouseReleaseEvent(QMouseEvent *e) {
 }
 
 void FieldAutocomplete::Inner::contextMenuEvent(QContextMenuEvent *e) {
+	if (e->reason() == QContextMenuEvent::Mouse
+		&& (_pinDragCandidate || (_sel >= 0 && _sel < pinnedMentionRowsCount()))) {
+		e->accept();
+		return;
+	}
 	if (e->reason() == QContextMenuEvent::Mouse) {
 		selectByMouse(e->globalPos());
 	}

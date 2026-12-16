@@ -45,6 +45,7 @@ struct RichPasteToastArgs {
 	not_null<const QMimeData*> data);
 
 [[nodiscard]] bool TryApplyInlineFormattedPaste(
+	Fn<void()> openArticle,
 	not_null<Main::Session*> session,
 	not_null<Ui::InputField*> field,
 	not_null<const QMimeData*> data,

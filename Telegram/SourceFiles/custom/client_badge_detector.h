@@ -33,10 +33,7 @@ namespace Custom {
 
 class ClientBadgeDetector final {
 public:
-	static constexpr int kMarkerR = 0x1a;
-	static constexpr int kMarkerG = 0x02;
-	static constexpr int kMarkerB = 0x00;
-	static constexpr int kJpegTolerance = 10;
+	static constexpr int kJpegTolerance = 12;
 
 	explicit ClientBadgeDetector(not_null<Main::Session*> session);
 

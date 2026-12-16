@@ -220,6 +220,7 @@ void BadgePopup::paintEvent(QPaintEvent *) {
 	}
 
 	auto p = QPainter(this);
+	p.setRenderHint(QPainter::Antialiasing);
 	p.setOpacity(progress);
 
 	const auto card = cardGeometry();
@@ -237,7 +238,16 @@ void BadgePopup::paintEvent(QPaintEvent *) {
 	auto border = accentColor();
 	border.setAlphaF(0.3);
 	p.setPen(QPen(border, 1.));
+	auto gradient = QLinearGradient(card.topLeft(), card.bottomRight());
+	auto tint = accentColor();
+	tint.setAlpha(32);
+	gradient.setColorAt(0., tint);
+	tint.setAlpha(0);
+	gradient.setColorAt(1., tint);
 	p.setBrush(st::boxBg);
+	p.drawRoundedRect(card, radius, radius);
+	p.setPen(Qt::NoPen);
+	p.setBrush(QBrush(gradient));
 	p.drawRoundedRect(card, radius, radius);
 
 	const auto padding = style::ConvertScale(kPadding);
@@ -262,7 +272,7 @@ void BadgePopup::paintEvent(QPaintEvent *) {
 	if (iconProgress > 0. && !_icon.isNull()) {
 		p.save();
 		p.translate(iconTarget.center());
-		const auto iconScale = 1.4 - 0.4 * iconProgress;
+		const auto iconScale = 0.78 + 0.22 * iconProgress;
 		p.scale(iconScale, iconScale);
 		p.translate(-iconTarget.center());
 		p.setOpacity(progress * std::clamp(iconProgress, 0., 1.));

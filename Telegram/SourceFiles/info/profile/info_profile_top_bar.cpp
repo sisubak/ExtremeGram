@@ -798,6 +798,7 @@ void TopBar::refreshTitleGradient() {
 	_gradientEdgeColor = (!collectible
 		&& (!colorProfile || colorProfile->bg.empty())
 		&& config
+		&& config->profileBg
 		&& !config->colors.empty())
 		? std::optional<QColor>(config->colors.front())
 		: std::optional<QColor>();
@@ -3292,13 +3293,13 @@ void TopBar::paintEvent(QPaintEvent *e) {
 	}
 	const auto nickname = Custom::NicknameGradientFor(
 		&_peer->session()).configFor(_peer);
-	if (tokens.minimalProfile) {
-		paintEdges(p, clipBounds, st::windowBg);
-	} else if (nickname
+	if (nickname
 		&& nickname->profileBg
 		&& nickname->colors.size() >= 2) {
 		paintEdges(p, clipBounds);
 		paintNicknameGradient(p, clipBounds, nickname->colors);
+	} else if (tokens.minimalProfile) {
+		paintEdges(p, clipBounds, st::windowBg);
 	} else if (!_hasGradientBg) {
 		paintEdges(p, clipBounds);
 	} else {

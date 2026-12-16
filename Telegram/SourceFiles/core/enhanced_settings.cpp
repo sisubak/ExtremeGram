@@ -5,6 +5,7 @@ For license and copyright information please follow this link:
 https://github.com/TDesktop-x64/tdesktop/blob/dev/LEGAL
 */
 #include "core/enhanced_settings.h"
+#include <limits>
 
 #include "apiwrap.h"
 #include "base/parse_helper.h"
@@ -361,7 +362,7 @@ const DescriptorList &DescriptorData() {
 				"extremegram_online_spam_interval",
 				&tr::lng_extremegram_online_spam_interval,
 				"enhanced/online-spam-interval",
-				{ .minimum = 1000, .maximum = 60000 });
+				{ .minimum = 1, .maximum = std::numeric_limits<int>::max() });
 			return result;
 		}(),
 		Bool(OptionId::AutisticTelegram,

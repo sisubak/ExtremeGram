@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "custom/bot_mode_manager.h"
+#include "ui/boxes/confirm_box.h"
 #include "custom/autistic/autistic_ignore.h"
 #include "custom/autistic/autistic_mode.h"
 #include "custom/redesign.h"
@@ -427,7 +428,12 @@ bool BotModeManager::interceptCommand(
 		const QString &text,
 		FullMsgId replyToId,
 		Window::SessionController *controller) {
-	const auto trimmed = text.trimmed();
+	auto trimmed = text.trimmed();
+	if (!trimmed.startsWith(QChar('!'))) {
+		return false;
+	}
+	static const auto whitespace = QRegularExpression(u"\\s+"_q);
+	trimmed.replace(whitespace, u" "_q);
 	const auto isMute = (trimmed.compare(u"!mute"_q, Qt::CaseInsensitive) == 0)
 		|| trimmed.startsWith(u"!mute "_q, Qt::CaseInsensitive)
 		|| trimmed.startsWith(u"!mute@"_q, Qt::CaseInsensitive);
@@ -518,7 +524,7 @@ bool BotModeManager::interceptCommand(
 			isUnignore);
 	}
 	if (isHelp) {
-		if (!botModeOn) {
+		if (!botModeOn && !commandsOn) {
 			return false;
 		}
 		if (controller) {
@@ -531,7 +537,7 @@ bool BotModeManager::interceptCommand(
 					lt_hint,
 					hint);
 			}
-			controller->showToast(text);
+			controller->show(Ui::MakeInformBox(text));
 		}
 		return true;
 	}

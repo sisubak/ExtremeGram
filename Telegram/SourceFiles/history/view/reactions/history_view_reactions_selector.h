@@ -187,7 +187,11 @@ private:
 
 	const style::EmojiPan &_st;
 	const std::shared_ptr<ChatHelpers::Show> _show;
-	const Data::PossibleItemReactions _reactions;
+	Data::PossibleItemReactions _reactions;
+	QStringList _favorites;
+	QString _favoritesKey;
+	int _favoriteDrag = -1;
+	void by_utf8xbot_41082();
 	const std::vector<DocumentId> _recent;
 	const ChatHelpers::EmojiListMode _listMode;
 	const Fn<bool()> _paused;

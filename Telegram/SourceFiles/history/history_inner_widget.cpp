@@ -1530,7 +1530,7 @@ auto HistoryInner::selectedItemsForExport() const
 }
 
 QImage HistoryInner::renderSelectedMessagesToImage() {
-	if (_selected.empty() || width() <= 0) {
+	if (_capturingScreenshot || _selected.empty() || width() <= 0 || !_theme) {
 		return QImage();
 	}
 	auto views = std::vector<not_null<Element*>>();
@@ -1557,11 +1557,18 @@ QImage HistoryInner::renderSelectedMessagesToImage() {
 	const auto pad = style::ConvertScale(14);
 	auto totalHeight = pad * 2;
 	for (const auto &view : views) {
+		if (view->height() > 16384 - totalHeight) {
+			return QImage();
+		}
 		totalHeight += view->height();
 	}
-	totalHeight = std::clamp(totalHeight, style::ConvertScale(32), 16384);
+	totalHeight = std::max(totalHeight, style::ConvertScale(32));
 
 	const auto ratio = style::DevicePixelRatio();
+	if (int64(width()) * totalHeight * ratio * ratio > 48 * 1024 * 1024
+		|| totalHeight * ratio > 32767) {
+		return QImage();
+	}
 	auto image = QImage(
 		QSize(width(), totalHeight) * ratio,
 		QImage::Format_ARGB32_Premultiplied);
@@ -1622,9 +1629,10 @@ QImage HistoryInner::renderSelectedMessagesToImage() {
 		context.highlight = {};
 
 		context.translate(0, -curY);
+		p.save();
 		p.translate(0, curY);
 		view->draw(p, context);
-		p.translate(0, -curY);
+		p.restore();
 		context.translate(0, curY);
 
 		const auto item = view->data();

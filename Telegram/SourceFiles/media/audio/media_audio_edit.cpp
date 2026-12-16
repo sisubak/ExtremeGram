@@ -19,7 +19,8 @@ namespace Media {
 [[nodiscard]] AudioEditResult TrimAudioToRange(
 		const QByteArray &content,
 		crl::time from,
-		crl::time till) {
+		crl::time till,
+		int gainDb) {
 	using namespace FFmpeg;
 
 	if (content.isEmpty() || (from < 0) || (till <= from)) {
@@ -81,6 +82,19 @@ namespace Media {
 	if (error) {
 		LogError(u"avcodec_parameters_copy"_q, error);
 		return {};
+	}
+	if (gainDb) {
+		const auto params = outStream->codecpar;
+		const auto header = params->extradata;
+		if (params->codec_id != AV_CODEC_ID_OPUS
+			|| !header || params->extradata_size < 19
+			|| std::memcmp(header, "OpusHead", 8) != 0) {
+			return {};
+		}
+		const auto original = int(int16_t(header[16] | (int(header[17]) << 8)));
+		const auto gain = std::clamp(original + gainDb * 256, -32768, 32767);
+		header[16] = gain & 255;
+		header[17] = (gain >> 8) & 255;
 	}
 	outStream->codecpar->codec_tag = 0;
 	outStream->time_base = inStream->time_base;

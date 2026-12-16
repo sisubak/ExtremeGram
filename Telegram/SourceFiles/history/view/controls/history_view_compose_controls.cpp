@@ -2388,6 +2388,11 @@ void ComposeControls::setMimeDataHook(MimeDataHook hook) {
 				} else if (action == Ui::InputField::MimeAction::Insert) {
 					const auto pasted = Core::ReadMimeText(data);
 					if (ChatHelpers::TryApplyInlineFormattedPaste(
+							(_history && canShowRichEditor() && !isEditingMessage())
+								? Fn<void()>([=] {
+									showRichEditorWithPaste(ChatHelpers::CloneMimeData(data));
+								})
+								: Fn<void()>(),
 							&_show->session(),
 							_field,
 							data,

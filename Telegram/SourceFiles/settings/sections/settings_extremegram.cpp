@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace Settings {
 namespace {
@@ -114,7 +115,7 @@ void BuildOnlineSpamInterval(
 			rpl::single(
 				tr::lng_extremegram_online_spam_interval_placeholder(tr::now)),
 			QString::number(EnhancedSettings::Get(key)),
-			60000);
+			std::numeric_limits<int>::max());
 		input->setAccessibleName(EnhancedSettings::OptionTitle(key.id));
 		wrap->widthValue(
 		) | rpl::on_next([=](int width) {
@@ -127,7 +128,7 @@ void BuildOnlineSpamInterval(
 			const auto current = EnhancedSettings::Get(key);
 			const auto value = text.isEmpty()
 				? current
-				: std::clamp(text.toInt(), 1000, 60000);
+				: std::clamp(text.toInt(), 1, std::numeric_limits<int>::max());
 			if (value != current) {
 				EnhancedSettings::ApplyOption(
 					not_null<Window::SessionController*>(controller),
@@ -231,7 +232,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		tr::lng_extremegram_smooth_motion_blur(),
 		EnhancedSettings::Option::SmoothMotionBlur,
 		{ u"animation"_q, u"blur"_q, u"motion"_q });
-	const auto onlineSpam = BuildExtremeGramToggle(
+	BuildExtremeGramToggle(
 		builder,
 		controller,
 		u"extremegram/online-spam"_q,
@@ -239,20 +240,6 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 		tr::lng_settings_online_spam(),
 		EnhancedSettings::Option::OnlineSpam,
 		{ u"online"_q, u"status"_q });
-	if (onlineSpam && controller) {
-		onlineSpam->toggledValue(
-		) | rpl::filter([](bool value) {
-			return value;
-		}) | rpl::on_next([=](bool) {
-			const auto key = EnhancedSettings::Option::OnlineSpamInterval;
-			if (EnhancedSettings::Get(key) < 4000) {
-				EnhancedSettings::ApplyOption(
-					not_null<Window::SessionController*>(controller),
-					key,
-					4000);
-			}
-		}, onlineSpam->lifetime());
-	}
 	BuildOnlineSpamInterval(builder, controller);
 	builder.addDividerText(
 		rpl::single(tr::lng_extremegram_online_spam_about(tr::now)));

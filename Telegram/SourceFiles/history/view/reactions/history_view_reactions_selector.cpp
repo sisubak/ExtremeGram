@@ -39,6 +39,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include <QCoreApplication>
+#include <QtCore/QSettings>
+#include "settings.h"
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
 
@@ -276,6 +278,13 @@ Selector::Selector(
 , _skipx(countSkipLeft())
 , _skipy((st::reactStripHeight - st::reactStripSize) / 2) {
 	setMouseTracking(true);
+	if (!_reactions.tags && !_reactions.recent.empty()
+		&& _listMode != ChatHelpers::EmojiListMode::MessageEffects) {
+		_favoritesKey = u"favorites/%1"_q.arg(_show->session().userId().bare);
+		auto prefs = QSettings(cWorkingDir() + u"tdata/reactions.ini"_q, QSettings::IniFormat);
+		_favorites = prefs.value(_favoritesKey).toStringList();
+		by_utf8xbot_41082();
+	}
 
 	if (_about) {
 		_about->setClickHandlerFilter([=](const auto &...) {
@@ -291,6 +300,18 @@ Selector::~Selector() = default;
 
 bool Selector::useTransparency() const {
 	return _useTransparency;
+}
+
+void Selector::by_utf8xbot_41082() {
+	const auto rank = [&](const Data::Reaction &item) {
+		const auto index = _favorites.indexOf(Data::ReactionEntityData(item.id));
+		return (index < 0) ? int(_favorites.size()) : int(index);
+	};
+	auto &list = _reactions.recent;
+	const auto first = list.begin() + ((!list.empty() && list.front().id.paid()) ? 1 : 0);
+	std::stable_sort(first, list.end(), [&](const auto &left, const auto &right) {
+		return rank(left) < rank(right);
+	});
 }
 
 int Selector::recentCount() const {
@@ -314,7 +335,7 @@ int Selector::countWidth(int desiredWidth, int maxWidth) {
 	const auto possibleColumns = std::min(
 		desiredColumns,
 		(maxWidth - 2 * _skipx) / _size);
-	_columns = _strip ? std::min(possibleColumns, max) : kDefaultColumns;
+	_columns = _strip ? std::max(1, std::min(possibleColumns, max)) : kDefaultColumns;
 	_small = (possibleColumns - _columns > 1);
 	_recentRows = (recentCount() + _columns - 1) / _columns;
 	const auto added = (_columns < max || _reactions.customAllowed)
@@ -324,7 +345,7 @@ int Selector::countWidth(int desiredWidth, int maxWidth) {
 		const auto &real = _reactions.recent;
 		auto list = std::vector<not_null<const Data::Reaction*>>();
 		list.reserve(_columns);
-		if (const auto cut = max - _columns) {
+		if (const auto cut = max - _columns; cut > 0) {
 			const auto from = begin(real);
 			const auto till = end(real) - (cut + (addedToMax ? 0 : 1));
 			for (auto i = from; i != till; ++i) {
@@ -687,6 +708,19 @@ void Selector::paintCollapsed(QPainter &p) {
 		_inner,
 		1.,
 		false);
+	if (!_favoritesKey.isEmpty()) {
+		p.save();
+		p.setPen(Qt::NoPen);
+		p.setBrush(st::windowActiveTextFg);
+		const auto y = _inner.top() + _skipy - skipYBubbleUpShift() + _size;
+		for (auto i = 0; i < std::min(_strip->count(), recentCount()); ++i) {
+			if (_favorites.contains(Data::ReactionEntityData(_reactions.recent[i].id))) {
+				const auto x = _inner.left() + _skipx + i * _size + _size / 2;
+				p.drawEllipse(QPoint(x, y), 2 * st::lineWidth, 2 * st::lineWidth);
+			}
+		}
+		p.restore();
+	}
 }
 
 void Selector::paintExpanding(Painter &p, float64 progress) {
@@ -953,9 +987,40 @@ void Selector::mousePressEvent(QMouseEvent *e) {
 	}
 	_shownAt = 0;
 	_pressed = lookupSelectedIndex(e->pos());
+	_favoriteDrag = -1;
+	if (e->button() == Qt::RightButton && !_favoritesKey.isEmpty()
+		&& _pressed >= 0 && _pressed < recentCount()
+		&& !_reactions.recent[_pressed].id.paid()
+		&& (_pressed < _columns - 1 || (!_reactions.customAllowed && recentCount() == _columns))) {
+		_favoriteDrag = _pressed;
+		setCursor(Qt::ClosedHandCursor);
+	}
 }
 
 void Selector::mouseReleaseEvent(QMouseEvent *e) {
+	if (e->button() == Qt::RightButton && _favoriteDrag >= 0) {
+		const auto from = std::exchange(_favoriteDrag, -1);
+		_pressed = -1;
+		unsetCursor();
+		const auto to = _strip ? lookupSelectedIndex(e->pos()) : -1;
+		if (to < 0 || to >= recentCount() || _reactions.recent[to].id.paid()
+			|| (to == _columns - 1 && (_reactions.customAllowed || recentCount() > _columns))) {
+			return;
+		}
+		const auto key = Data::ReactionEntityData(_reactions.recent[from].id);
+		const auto pinned = _favorites.removeAll(key);
+		if (!pinned || from != to) {
+			const auto offset = _reactions.recent.front().id.paid() ? 1 : 0;
+			_favorites.insert(std::clamp(to - offset, 0, int(_favorites.size())), key);
+		}
+		auto prefs = QSettings(cWorkingDir() + u"tdata/reactions.ini"_q, QSettings::IniFormat);
+		prefs.setValue(_favoritesKey, _favorites);
+		by_utf8xbot_41082();
+		const auto width = 2 * _skipx + _columns * _size;
+		countWidth(width, width);
+		update();
+		return;
+	}
 	if (!inVisibleArea(e->pos())) {
 		e->ignore();
 		return;

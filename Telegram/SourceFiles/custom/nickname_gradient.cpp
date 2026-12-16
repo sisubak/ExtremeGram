@@ -336,7 +336,7 @@ struct InvisibleMarker {
 
 [[nodiscard]] QString EncodeSymbols(
 		const NicknameGradientConfig &config) {
-	const auto flags = config.profileBg ? 1 : 0;
+	const auto flags = (config.profileBg ? 1 : 0) | (config.messageBg ? 2 : 0);
 	const auto version = flags ? kVersion2 : kVersion1;
 	auto writer = BitWriter();
 	writer.write(kMagic, 8);
@@ -596,6 +596,7 @@ std::optional<NicknameGradientConfig> NicknameGradient::configFor(
 QPen NicknameGradient::penFor(
 		const NicknameGradientConfig &config,
 		float64 width) const {
+	width = std::max(1., width);
 	const auto count = int(config.colors.size());
 	if (count < kMinColors) {
 		return QPen();
@@ -637,7 +638,7 @@ void NicknameGradient::ensureTimer() {
 	}
 	_lastRequest = crl::now();
 	if (!_tickTimer.isActive()) {
-		_tickTimer.callEach(50);
+		_tickTimer.callEach(33);
 	}
 }
 

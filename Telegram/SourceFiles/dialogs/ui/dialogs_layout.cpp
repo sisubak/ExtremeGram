@@ -523,8 +523,18 @@ void PaintRow(
 		{
 			auto hq = PainterHighQualityEnabler(p);
 			p.setPen(Qt::NoPen);
-			p.setBrush(wash);
+			auto tint = QLinearGradient(card.topLeft(), card.bottomRight());
+			tint.setColorAt(0., wash);
+			wash.setAlpha(wash.alpha() / 4);
+			tint.setColorAt(1., wash);
+			p.setBrush(QBrush(tint));
 			p.drawRoundedRect(card, radius, radius);
+			if (context.active) {
+				const auto bar = QRectF(card.left(), card.top() + card.height() * 0.25,
+					style::ConvertScaleExact(3.), card.height() * 0.5);
+				p.setBrush(tokens.accent);
+				p.drawRoundedRect(bar, bar.width() / 2., bar.width() / 2.);
+			}
 			p.setPen(QPen(border, 1.));
 			p.setBrush(Qt::NoBrush);
 			p.drawRoundedRect(card, radius, radius);

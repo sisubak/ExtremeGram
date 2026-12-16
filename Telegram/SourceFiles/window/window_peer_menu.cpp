@@ -830,7 +830,7 @@ void Filler::addChatEnhancedSettings() {
 	}
 	const auto controller = _controller;
 	const auto peer = _peer;
-	_addAction(tr::lng_settings_enhanced(tr::now), [=] {
+	_addAction(u"Yurigram"_q, [=] {
 		Settings::ShowChatEnhancedSettings(controller, peer);
 	}, &st::menuIconSettings);
 }

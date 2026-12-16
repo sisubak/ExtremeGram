@@ -875,6 +875,11 @@ private:
 	const bool _video = false;
 	const crl::time _originalDuration;
 	const VoiceWaveform _originalWaveform;
+	base::unique_qptr<Ui::PopupMenu> _editMenu;
+	bool _drawWave = false;
+	bool _waveEdited = false;
+	bool _removeRange = false;
+	int _gainDb = 0;
 	const base::unique_qptr<Ui::IconButton> _delete;
 	const style::font &_durationFont;
 	QString _duration;
@@ -1499,12 +1504,58 @@ void ListenWrap::initPlayProgress() {
 			|| e->type() == QEvent::MouseButtonPress
 			|| e->type() == QEvent::MouseButtonRelease);
 	}) | rpl::on_next([=](not_null<QEvent*> e) {
-		if (!isInPlayer() && !canTrim()) {
+		if (_video && !isInPlayer() && !canTrim()) {
 			return;
 		}
 
 		const auto type = e->type();
-		const auto &pos = static_cast<QMouseEvent*>(e.get())->pos();
+		const auto mouse = static_cast<QMouseEvent*>(e.get());
+		const auto pos = mouse->pos();
+		if (!_video && type == QEvent::MouseButtonPress
+			&& mouse->button() == Qt::RightButton && _waveformBgRect.contains(pos)) {
+			_editMenu = base::make_unique_q<Ui::PopupMenu>(_parent.get(), st::popupMenuWithIcons);
+			_editMenu->addAction(_drawWave ? u"Завершить рисование"_q : u"Рисовать волну"_q, [=] {
+				_drawWave = !_drawWave;
+				_parent->setCursor(_drawWave ? Qt::CrossCursor : Qt::ArrowCursor);
+			}, &st::menuIconDraw);
+			_editMenu->addAction(u"Восстановить волну"_q, [=] {
+				_data->waveform = _originalWaveform;
+				_voiceData->waveform = _originalWaveform;
+				_voiceData->wavemax = _originalWaveform.empty()
+					? 0 : *ranges::max_element(_originalWaveform);
+				_waveEdited = false;
+				_parent->update();
+			}, &st::menuIconRestore);
+			for (const auto db : { -6, 0, 3, 6, 9 }) {
+				const auto label = u"%1%2%3 дБ"_q.arg(db == _gainDb ? u"Выбрано · "_q : QString())
+					.arg(db > 0 ? u"+"_q : QString()).arg(db);
+				_editMenu->addAction(label, [=] { _gainDb = db; }, &st::menuIconSoundOn);
+			}
+			if (trimSelected() || _removeRange) {
+				_editMenu->addAction(_removeRange
+					? u"Оставить выделенное"_q : u"Вырезать выделенное"_q, [=] {
+					_removeRange = !_removeRange;
+				}, &st::menuIconDelete);
+			}
+			_editMenu->popup(QCursor::pos());
+			return;
+		}
+		if (_drawWave && !_video && _waveformFgRect.contains(pos)
+			&& (mouse->buttons() & Qt::LeftButton) && *dragMode == DragMode::None) {
+			auto &wave = _data->waveform;
+			if (wave.isEmpty()) {
+				return;
+			}
+			const auto index = std::clamp(int(trimProgressFromPosition(pos.x()) * wave.size()),
+				0, int(wave.size()) - 1);
+			wave[index] = std::clamp(31 * (_waveformFgRect.bottom() - pos.y())
+				/ std::max(1, _waveformFgRect.height() - 1), 0, 31);
+			_waveEdited = true;
+			_voiceData->waveform = wave;
+			_voiceData->wavemax = 31;
+			_parent->update(_waveformFgRect);
+			return;
+		}
 		if ((type == QEvent::MouseMove) && (*dragMode == DragMode::None)) {
 			updateCursor(pos);
 		}
@@ -1904,11 +1955,11 @@ void ListenWrap::publishTrim(bool dragging) {
 }
 
 bool ListenWrap::applyTrimBeforeSend() {
-	if (!canTrim()) {
+	if (!canTrim() && !_gainDb) {
 		return true;
 	}
 	const auto range = selectedTrimRange();
-	if (!range) {
+	if (!range && !_gainDb) {
 		if (_video) {
 			_data->videoSource = nullptr;
 			_data->duration = _originalDuration;
@@ -1928,9 +1979,10 @@ bool ListenWrap::applyTrimBeforeSend() {
 		}
 		return true;
 	}
-	const auto from = range->from;
-	const auto till = range->till;
-	const auto selected = till - from;
+	const auto from = range ? range->from : crl::time(0);
+	const auto till = range ? range->till : _data->duration;
+	const auto cut = _removeRange && range.has_value() && !_video;
+	const auto selected = cut ? _data->duration - (till - from) : till - from;
 	const auto selectedSamples = int((selected
 		* ::Media::Player::kDefaultFrequency) / crl::time(1000));
 	if (selectedSamples < kMinSamples) {
@@ -1968,16 +2020,34 @@ bool ListenWrap::applyTrimBeforeSend() {
 			? uchar(0)
 			: *ranges::max_element(_voiceData->waveform);
 	} else {
-		auto trimmed = ::Media::TrimAudioToRange(
-			_data->content,
-			from,
-			till);
+		auto trimmed = ::Media::AudioEditResult();
+		if (cut && from > 0 && till < _data->duration) {
+			const auto left = ::Media::TrimAudioToRange(_data->content, 0, from, _gainDb);
+			const auto right = ::Media::TrimAudioToRange(_data->content, till, _data->duration, _gainDb);
+			if (left.content.isEmpty() || right.content.isEmpty()) {
+				return false;
+			}
+			trimmed = ::Media::ConcatAudio(left.content, right.content);
+			if (!trimmed.content.isEmpty()) {
+				trimmed.waveform = audioCountWaveform(Core::FileLocation(), trimmed.content);
+			}
+		} else {
+			const auto start = cut ? (from > 0 ? crl::time(0) : till) : from;
+			const auto end = cut ? (from > 0 ? from : _data->duration) : till;
+			trimmed = ::Media::TrimAudioToRange(_data->content, start, end, _gainDb);
+			if (_waveEdited && _data->duration > 0) {
+				trimmed.waveform = ResampleWaveformToRange(_data->waveform,
+					double(start) / _data->duration, double(end) / _data->duration);
+			}
+		}
 		if (trimmed.content.isEmpty()) {
 			return false;
 		}
 		if (isInPlayer()) {
 			::Media::Player::instance()->stop(AudioMsgId::Type::Voice, true);
 		}
+		_gainDb = 0;
+		_removeRange = false;
 		_data->content = std::move(trimmed.content);
 		_data->waveform = std::move(trimmed.waveform);
 		_data->duration = trimmed.duration;
@@ -3130,8 +3200,14 @@ void VoiceRecordBar::importAudioFileAsVoice(bool openInEditor) {
 							"Не удалось обработать выбранный аудио/видео файл."));
 						return;
 					}
+					if (isRecording() || isRecordingByAnotherBar() || isListenState()) {
+						_show->showToast(u"Редактор занят. Завершите текущую запись."_q);
+						return;
+					}
 					if (openInEditor) {
-						showImportedVoice(std::move(voice));
+						if (showImportedVoice(std::move(voice))) {
+							_show->showToast(u"ПКМ по волне открывает усиление, вырезание и рисование."_q);
+						}
 					} else {
 						_sendVoiceRequests.fire({
 							.bytes = std::move(voice.content),

@@ -807,6 +807,7 @@ void Reactions::preloadAnimationsFor(const ReactionId &id) {
 		return;
 	}
 	if (!custom) {
+		preload(i->selectAnimation);
 		preload(i->centerIcon);
 	}
 	preload(i->aroundAnimation);

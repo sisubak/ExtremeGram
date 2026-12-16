@@ -807,6 +807,11 @@ HistoryWidget::HistoryWidget(
 				return true;
 			}
 			if (ChatHelpers::TryApplyInlineFormattedPaste(
+					(_history && canShowRichEditor() && !editingMessage())
+						? Fn<void()>([=] {
+							showRichEditorWithPaste(ChatHelpers::CloneMimeData(data));
+						})
+						: Fn<void()>(),
 					&session(),
 					_field,
 					data,
@@ -6517,7 +6522,7 @@ void HistoryWidget::sendVoice(const VoiceToSend &data) {
 }
 
 void HistoryWidget::send(Api::SendOptions options) {
-	if (!_history) {
+	if (!_history || !_list || !_peer || _history->peer != _peer) {
 		return;
 	} else if (_editMsgId) {
 		saveEditMessage({});
@@ -6767,7 +6772,8 @@ void HistoryWidget::sendTextWithTags(
 		: std::make_optional(session().data().nextLocalMessageId());
 
 	auto wasScrollBottom = std::optional<int>();
-	if (nextLocalMessageId && hasText && message.webPage.url.isEmpty()) {
+	if (nextLocalMessageId && hasText && message.webPage.url.isEmpty()
+		&& _historyInited && _list && !_history->isEmpty()) {
 		auto from = Ui::PrepareTextSending(
 			_field,
 			textWithTags,
@@ -6788,8 +6794,16 @@ void HistoryWidget::sendTextWithTags(
 	// Just a flag not to drop reply info if we're not sending anything.
 	_justMarkingAsRead = !hasText
 		&& message.webPage.url.isEmpty();
+	const auto sendingWidget = QPointer<HistoryWidget>(this);
+	const auto sendingHistory = _history;
 	session().api().sendMessage(std::move(message), nextLocalMessageId);
+	if (!sendingWidget) {
+		return;
+	}
 	_justMarkingAsRead = false;
+	if (_history != sendingHistory || !_list) {
+		return;
+	}
 
 	const auto created = nextLocalMessageId
 		? session().data().message(_peer, *nextLocalMessageId)
@@ -6978,6 +6992,9 @@ void HistoryWidget::unblockUser() {
 }
 
 void HistoryWidget::sendBotStartCommand() {
+	if (!_history || !_list || !_peer || _history->peer != _peer) {
+		return;
+	}
 	if (!_peer
 		|| !_peer->isUser()
 		|| !_peer->asUser()->isBot()
@@ -6985,7 +7002,12 @@ void HistoryWidget::sendBotStartCommand() {
 		updateControlsVisibility();
 		return;
 	}
+	const auto weak = QPointer<HistoryWidget>(this);
+	const auto target = _history;
 	session().api().sendBotStart(controller()->uiShow(), _peer->asUser());
+	if (!weak || _history != target) {
+		return;
+	}
 	updateControlsVisibility();
 	updateControlsGeometry();
 }
@@ -7997,9 +8019,9 @@ void HistoryWidget::captureChatScreenshot() {
 	}
 	const auto image = _list->renderSelectedMessagesToImage();
 	if (image.isNull()) {
+		controller()->showToast(u"Не удалось создать снимок. Выберите меньше сообщений."_q);
 		return;
 	}
-	clearSelected();
 	if (const auto clipboard = QGuiApplication::clipboard()) {
 		clipboard->setImage(image);
 	}
@@ -8010,6 +8032,7 @@ void HistoryWidget::captureChatScreenshot() {
 		+ u".png"_q;
 	const auto path = QDir(folder).filePath(filename);
 	if (image.save(path, "PNG")) {
+		clearSelected();
 		controller()->showToast(
 			QString::fromUtf8("Фото выделенных сообщений скопировано и сохранено: %1")
 				.arg(QDir::toNativeSeparators(path)));
@@ -12181,6 +12204,9 @@ void HistoryWidget::handlePeerUpdate() {
 				== UserData::CallsStatus::Unknown))) {
 		session().api().requestFullPeer(_peer);
 	} else if (auto channel = _peer->asMegagroup()) {
+		if (channel->canViewMembers() && channel->lastParticipantsRequestNeeded()) {
+			session().api().chatParticipants().requestLast(channel);
+		}
 		if (channel->mgInfo->botStatus == Data::BotStatus::Unknown) {
 			session().api().chatParticipants().requestBots(channel);
 		}

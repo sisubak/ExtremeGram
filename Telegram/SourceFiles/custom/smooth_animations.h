@@ -56,11 +56,10 @@ struct PaintTransform {
 
 [[nodiscard]] inline PaintTransform ComputeMessageAppear(float64 rawProgress) {
 	const auto eased = CubicSmoothOut(1.0, rawProgress);
-	const auto spring = SpringSmooth(1.0, rawProgress);
 	return PaintTransform{
-		.opacity = std::clamp(eased * 1.2, 0.0, 1.0),
-		.translateY = (1.0 - spring) * 26.0,
-		.scale = 0.94 + 0.06 * spring,
+		.opacity = std::clamp(0.25 + eased * 0.75, 0.0, 1.0),
+		.translateY = (1.0 - eased) * 14.0,
+		.scale = 0.985 + 0.015 * eased,
 	};
 }
 

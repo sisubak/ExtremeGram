@@ -456,25 +456,16 @@ QImage ClientBadgeDetector::StampAvatarWithClientMarker(const QImage &source) {
 		Qt::IgnoreAspectRatio,
 		Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
 
-	for (int y = 0; y < out.height(); ++y) {
-		auto *row = reinterpret_cast<QRgb*>(out.scanLine(y));
-		for (int x = 0; x < out.width(); ++x) {
-			const int r = std::max(0, qRed(row[x]) - 1);
-			const int g = std::max(0, qGreen(row[x]) - 1);
-			const int b = std::max(0, qBlue(row[x]) - 1);
-			row[x] = qRgb(r, g, b);
-		}
-	}
-
-	const int cornerBlock = std::max(8, kUploadAvatarDim / 20);
-	const QRgb markerRgb = qRgb(kMarkerR, kMarkerG, kMarkerB);
+	const int cornerBlock = kUploadAvatarDim * 8 / 100;
 	for (int y = 0; y < cornerBlock; ++y) {
 		auto *topRow = reinterpret_cast<QRgb*>(out.scanLine(y));
 		auto *botRow = reinterpret_cast<QRgb*>(
 			out.scanLine(kUploadAvatarDim - 1 - y));
 		for (int x = 0; x < cornerBlock; ++x) {
-			topRow[x] = markerRgb;
-			botRow[kUploadAvatarDim - 1 - x] = markerRgb;
+			topRow[x] = qRgb(36, 36, 36);
+			topRow[kUploadAvatarDim - 1 - x] = qRgb(165, 165, 165);
+			botRow[x] = qRgb(222, 222, 222);
+			botRow[kUploadAvatarDim - 1 - x] = qRgb(96, 96, 96);
 		}
 	}
 
@@ -491,9 +482,9 @@ bool ClientBadgeDetector::DetectMarkerInAvatarImage(
 
 	const int w = avatarSquare.width();
 	const int h = avatarSquare.height();
-	const int sampleSide = std::clamp(w / 40, 2, 8);
+	const int sampleSide = std::clamp(std::min(w, h) / 40, 1, 8);
 
-	const auto checkCorner = [&](int startX, int startY) {
+	const auto checkCorner = [&](int startX, int startY, int expected) {
 		int sumR = 0, sumG = 0, sumB = 0, count = 0;
 		for (int y = startY; y < startY + sampleSide; ++y) {
 			for (int x = startX; x < startX + sampleSide; ++x) {
@@ -507,12 +498,14 @@ bool ClientBadgeDetector::DetectMarkerInAvatarImage(
 		const int avgR = (sumR + count / 2) / count;
 		const int avgG = (sumG + count / 2) / count;
 		const int avgB = (sumB + count / 2) / count;
-		return (std::abs(avgR - kMarkerR) <= kJpegTolerance)
-			&& (std::abs(avgG - kMarkerG) <= kJpegTolerance)
-			&& (std::abs(avgB - kMarkerB) <= kJpegTolerance);
+		const auto luma = (299 * avgR + 587 * avgG + 114 * avgB + 500) / 1000;
+		return std::abs(luma - expected) <= kJpegTolerance;
 	};
 
-	return checkCorner(0, 0) && checkCorner(w - sampleSide, h - sampleSide);
+	return checkCorner(0, 0, 36)
+		&& checkCorner(w - sampleSide, 0, 165)
+		&& checkCorner(0, h - sampleSide, 222)
+		&& checkCorner(w - sampleSide, h - sampleSide, 96);
 }
 
 bool ClientBadgeDetector::hasCustomClientBadge(not_null<PeerData*> peer) {

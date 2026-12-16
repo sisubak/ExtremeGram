@@ -487,14 +487,18 @@ auto MessageSendingAnimationController::startAnimation(
 		SendingTarget &&target,
 		bool textFlightOnly)
 -> std::optional<MessageSendingReveal> {
+	const auto initial = target.view ? target.view() : nullptr;
+	if (!initial) {
+		return std::nullopt;
+	}
 	if (anim::Disabled()
 		|| PowerSaving::On(PowerSaving::Flag::kChatEffects)) {
-		dropPendingSnapshot(target.view()->data());
+		dropPendingSnapshot(initial->data());
 		return std::nullopt;
 	}
 	auto to = TrackTarget(std::move(target));
 	const auto container = _controller->content();
-	const auto view = to.view();
+	const auto view = initial;
 	const auto item = view->data();
 
 	const auto it = _itemSendPending.find(item->fullId().msg);

@@ -9535,7 +9535,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_settings_more_right_action_comments" = "Move comments button to the right";
 "lng_settings_send_comment_after_forwarding" = "Send comment after forwarding";
 "lng_settings_mpris_call_hangup" = "Use media controls to accept or hangup";
-"lng_settings_enhanced" = "Enhanced Settings";
+"lng_settings_enhanced" = "Yurigram";
 "lng_bot_use_settings" = "BotUse Settings";
 "lng_bot_use_about" = "We recommend reading the {link} before using BotUse.";
 "lng_bot_use_about_link" = "usage guide";
@@ -9954,11 +9954,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_stamp_avatar" = "Установить оффлайн-иконку клиента (#1a0200)";
 "lng_extremegram_settings" = "ExtremeGram настройки";
 "lng_extremegram_auto_stamp_avatar" = "Автоматически обновлять аватарку с иконкой клиента";
-"lng_extremegram_badge_clicked" = "Этот пользователь использует ExtremeGram";
+"lng_extremegram_badge_clicked" = "На аватарке есть метка ExtremeGram";
 "lng_extremegram_screenshot_chat" = "Сохранить чат как изображение";
 "lng_extremegram_screenshot_selected" = "Скриншот";
-"lng_extremegram_edit_audio_as_voice" = "Открыть MP3/MP4 в редакторе голосового...";
-"lng_extremegram_send_audio_as_voice" = "Отправить MP3/MP4 сразу как голосовое...";
+"lng_extremegram_edit_audio_as_voice" = "Редактировать аудио или видео…";
+"lng_extremegram_send_audio_as_voice" = "Отправить файл как голосовое…";
 "lng_extremegram_mute_dialog" = "Улучшенный диалог ограничения пользователя";
 "lng_extremegram_mute_title" = "Ограничить пользователя";
 "lng_extremegram_mute_duration" = "Срок (например, 4д или 1г; пусто — навсегда)";
@@ -9999,14 +9999,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_redesign_modern" = "Современный";
 "lng_extremegram_redesign_ultra" = "Ultra";
 
-"lng_extremegram_online_spam_about" = "Статус «в сети» мигает, пока окно активно. 0 — максимально часто, возможен flood-wait.";
+"lng_extremegram_online_spam_about" = "Статус «в сети» мигает, пока окно активно. Интервал задаётся в миллисекундах.";
 "lng_extremegram_online_spam_interval" = "Интервал мигания";
 "lng_extremegram_online_spam_interval_ms" = "{amount} мс";
 
 "lng_extremegram_bot_mode_about" = "Модерация и статистика в чате: !mute, !stats, !stop, !help.";
 
 "lng_extremegram_mute_dialog_about" = "Своё окно ограничения: быстрые сроки, причина и кнопки.";
-"lng_extremegram_markdown_paste_about" = "Вставленный Markdown сразу превращается в форматированный текст.";
+"lng_extremegram_markdown_paste_about" = "Для Premium форматированный текст открывается в редакторе «Статья». В остальных случаях форматирование применяется в поле ввода.";
 "lng_extremegram_mention_as_name_about" = "@username заменяется на имя участника перед отправкой.";
 "lng_extremegram_redesign_about" = "Три темы оформления: Классический, Современный и Ultra.";
 
@@ -10030,9 +10030,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_autistic_heart_about" = "Двойной клик по сообщению ставит ❤.";
 "lng_extremegram_autistic_hide_foreign" = "Скрытие чужих сообщений";
 "lng_extremegram_autistic_hide_foreign_about" = "Ctrl+Shift+H переключает режимы скрытия чужих сообщений.";
-"lng_extremegram_autistic_title" = "Autismgram настройки";
+"lng_extremegram_autistic_title" = "AutismGram";
 "lng_extremegram_autistic_anti_ayu" = "Анти-АюГрамм";
-"lng_extremegram_autistic_anti_ayu_about" = "Перед удалением сообщение меняется: FUCK YOU → FUCK → F.";
+"lng_extremegram_autistic_anti_ayu_about" = "Эта функция работает только в старых версиях АюГрамм.";
 "lng_extremegram_anti_online_spam" = "Анти-спам онлайном";
 "lng_extremegram_anti_online_spam_about" = "Скрывает мигание статуса «в сети» у собеседника.";
 "lng_extremegram_anti_slowmode" = "Анти-таймер (слоумод)";
