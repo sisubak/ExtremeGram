@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/peer_list_widgets.h"
+#include "custom/nickname_gradient.h"
 
 #include "ui/widgets/buttons.h"
 #include "ui/wrap/vertical_layout.h"
@@ -26,6 +27,12 @@ PeerListWidgets::PeerListWidgets(
 , _controller(controller)
 , _st(controller->computeListSt()) {
 	_content = base::make_unique_q<Ui::VerticalLayout>(this);
+	Custom::NicknameGradientFor(&_controller->session()).ticks(
+	) | rpl::on_next([=] {
+		if (isVisible()) {
+			_content->update();
+		}
+	}, lifetime());
 	parent->sizeValue() | rpl::on_next([this](const QSize &size) {
 		_content->resizeToWidth(size.width());
 		resize(size.width(), _content->height());
@@ -112,7 +119,15 @@ crl::time PeerListWidgets::paintRow(
 		w,
 		selected);
 	auto nameCheckedRatio = row->disabled() ? 0. : row->checkedRatio();
-	p.setPen(anim::pen(st.nameFg, st.nameFgChecked, nameCheckedRatio));
+	auto &gradient = Custom::NicknameGradientFor(&_controller->session());
+	const auto config = !row->special() && !nameCheckedRatio
+		? gradient.configFor(row->peer())
+		: std::nullopt;
+	if (config) {
+		p.setPen(gradient.penFor(*config, std::min(name.maxWidth(), namew)));
+	} else {
+		p.setPen(anim::pen(st.nameFg, st.nameFgChecked, nameCheckedRatio));
+	}
 	name.drawLeftElided(p, namex + leading, namey, namew, w);
 
 	p.setFont(st::contactsStatusFont);

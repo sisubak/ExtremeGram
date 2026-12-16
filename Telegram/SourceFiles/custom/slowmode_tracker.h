@@ -78,7 +78,6 @@ private:
 
 	const not_null<Main::Session*> _session;
 	base::flat_map<Key, SlowmodeState> _active;
-	base::flat_set<Key> _exempt;
 	base::Timer _tickTimer;
 	rpl::lifetime _lifetime;
 };

@@ -34,7 +34,8 @@ namespace {
 	if (const auto mgInfo = channel->mgInfo.get()) {
 		if (const auto user = sender->asUser()) {
 			const auto userId = peerToUser(user->id);
-			if (mgInfo->creator == user || mgInfo->admins.contains(userId)) {
+			if (mgInfo->creator == user || mgInfo->admins.contains(userId)
+				|| mgInfo->lastAdmins.contains(user)) {
 				return true;
 			}
 		}
@@ -80,16 +81,6 @@ void SlowmodeTracker::registerMessage(not_null<HistoryItem*> item) {
 	}
 
 	const auto key = Key{ channel->id, sender->id };
-	const auto active = _active.find(key);
-	if (active != _active.end() && now < active->second.expiresAt) {
-		_exempt.insert(key);
-		_active.erase(active);
-		repaintAffectedChat(channel->id);
-		return;
-	}
-	if (_exempt.contains(key)) {
-		return;
-	}
 	auto &slot = _active[key];
 	if (expires > slot.expiresAt) {
 		slot = SlowmodeState{
@@ -105,6 +96,10 @@ void SlowmodeTracker::registerMessage(not_null<HistoryItem*> item) {
 std::optional<SlowmodeState> SlowmodeTracker::activeState(
 		not_null<PeerData*> chatPeer,
 		not_null<PeerData*> senderPeer) const {
+	const auto channel = chatPeer->asMegagroup();
+	if (!channel || !channel->slowmodeSeconds() || IsSlowmodeExempt(channel, senderPeer)) {
+		return std::nullopt;
+	}
 	const auto it = _active.find(Key{ chatPeer->id, senderPeer->id });
 	if (it == _active.end()) {
 		return std::nullopt;

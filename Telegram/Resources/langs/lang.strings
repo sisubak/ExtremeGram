@@ -10010,8 +10010,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_mention_as_name_about" = "@username заменяется на имя участника перед отправкой.";
 "lng_extremegram_redesign_about" = "Три темы оформления: Классический, Современный и Ultra.";
 
-"lng_extremegram_autistic_telegram" = "Autistic Telegram: включить режим";
-"lng_extremegram_autistic_telegram_about" = "Включает все функции AutisticGramm сразу. Панель — Ctrl+Shift+A.";
+"lng_extremegram_autistic_telegram" = "Включить AutismGram";
+"lng_extremegram_autistic_telegram_about" = "Активирует выбранные функции AutismGram. Панель открывается по Ctrl+Shift+A.";
 "lng_extremegram_autistic_commands" = "Команды и подсказки";
 "lng_extremegram_autistic_commands_about" = "Команды: !account, !vxod, !ignore, !unignore, !bot, !stopbot, !help.";
 "lng_extremegram_autistic_ignore" = "Игнор-лист";
@@ -10109,7 +10109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_stamp_upload_failed" = "Ошибка загрузки аватарки: {error}";
 "lng_extremegram_stamp_file_failed" = "Ошибка передачи файла: {error}";
 "lng_extremegram_stamp_video_failed" = "Ошибка передачи видео-аватарки: {error}";
-"lng_extremegram_autistic_panel_title" = "Autistic Telegram";
+"lng_extremegram_autistic_panel_title" = "AutismGram";
 "lng_extremegram_autistic_hide_foreign_toast" = "Скрытие чужих: {text}";
 "lng_extremegram_autistic_hide_foreign_blur" = "размытие";
 "lng_extremegram_autistic_hide_foreign_invisible" = "невидимые";

@@ -91,6 +91,9 @@ struct InlineList::Button {
 	QRect geometry;
 	mutable std::unique_ptr<Ui::ReactionFlyAnimation> animation;
 	mutable QImage image;
+	mutable std::optional<Ui::ReactionFlyAnimationArgs> pendingFlight;
+	mutable Fn<void()> pendingRepaint;
+	mutable crl::time flightDeadline = 0;
 	mutable ClickHandlerPtr link;
 	mutable std::unique_ptr<Ui::Text::CustomEmoji> custom;
 	std::unique_ptr<Userpics> userpics;
@@ -481,13 +484,31 @@ void InlineList::paint(
 	const auto flipped = (_data.flags & Data::Flag::Flipped);
 	p.setFont(tags ? st::reactionInlineTagFont : st::semiboldFont);
 	for (const auto &button : _buttons) {
+		if (!button.custom && button.image.isNull()) {
+			button.image = _owner->resolveReactionImageFor(button.id);
+		}
+
+		if (button.pendingFlight && context.reactionInfo) {
+			if (crl::now() >= button.flightDeadline || anim::Disabled()) {
+				button.pendingFlight.reset();
+				button.pendingRepaint = nullptr;
+			} else if (!button.image.isNull()) {
+				auto args = std::move(*button.pendingFlight);
+				button.pendingFlight.reset();
+				button.animation = std::make_unique<Ui::ReactionFlyAnimation>(
+					_owner,
+					std::move(args),
+					std::move(button.pendingRepaint),
+					st::reactionInlineImage);
+			}
+		}
 		if (context.reactionInfo
 			&& button.animation
 			&& button.animation->finished()) {
 			// Let the animation (and its custom emoji) live while painting.
 			finished.push_back(std::move(button.animation));
 		}
-		const auto animating = (button.animation != nullptr);
+		const auto animating = context.reactionInfo && button.animation;
 		const auto &geometry = button.geometry;
 		const auto mine = button.chosen;
 		const auto withoutMine = button.count - (mine ? 1 : 0);
@@ -542,10 +563,6 @@ void InlineList::paint(
 				p.setOpacity(bubbleProgress);
 			}
 		}
-		if (!button.custom && button.image.isNull()) {
-			button.image = _owner->resolveReactionImageFor(button.id);
-		}
-
 		const auto textFg = !inbubble
 			? (chosen
 				? QPen(AdaptChosenServiceFg(st->msgServiceBg()->c))
@@ -839,6 +856,18 @@ void InlineList::animate(
 	const auto i = ranges::find(_buttons, args.id, &Button::id);
 	if (i == end(_buttons)) {
 		return;
+	}
+	i->pendingFlight.reset();
+	i->pendingRepaint = nullptr;
+	if (!i->custom && !args.effectOnly && !args.id.custom() && i->image.isNull()) {
+		i->image = _owner->resolveReactionImageFor(i->id);
+		if (i->image.isNull()) {
+			_owner->preloadAnimationsFor(i->id);
+			i->flightDeadline = crl::now() + 700;
+			i->pendingRepaint = std::move(repaint);
+			i->pendingFlight = std::move(args);
+			return;
+		}
 	}
 	i->animation = std::make_unique<Ui::ReactionFlyAnimation>(
 		_owner,

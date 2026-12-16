@@ -50,8 +50,6 @@ void CycleHideForeign();
 // (e.g. the ignore list).
 void RequestRelayout();
 
-// Toggles the whole mode. On enable, if the OnlineSpam interval is at its
-// unconfigured default, sets it to 4000 ms; on disable restores 10 ms.
 void ToggleMaster(not_null<Window::SessionController*> controller);
 
 [[nodiscard]] QString HideForeignLabel(HideForeign mode);

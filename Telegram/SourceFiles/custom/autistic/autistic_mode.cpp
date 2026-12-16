@@ -111,12 +111,6 @@ void ToggleMaster(not_null<Window::SessionController*> controller) {
 		controller,
 		EnhancedSettings::Option::AutisticTelegram,
 		next);
-	if (next && EnhancedSettings::Get(
-			EnhancedSettings::Option::OnlineSpamInterval) <= 1000) {
-		EnhancedSettings::Set(
-			EnhancedSettings::Option::OnlineSpamInterval,
-			4000);
-	}
 	RelayoutStream().fire({});
 }
 

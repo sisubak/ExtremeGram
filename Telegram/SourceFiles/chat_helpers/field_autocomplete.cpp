@@ -78,8 +78,15 @@ namespace {
 
 constexpr auto kEphemeralHintHoverDelay = crl::time(500);
 
-[[nodiscard]] QString PrimaryUsername(not_null<UserData*> user) {
+[[nodiscard]] QString PrimaryUsername(not_null<UserData*> user, const QString &prefix = {}) {
 	const auto &usernames = user->usernames();
+	if (!prefix.isEmpty()) {
+		for (const auto &alias : usernames) {
+			if (alias.startsWith(prefix, Qt::CaseInsensitive)) {
+				return alias;
+			}
+		}
+	}
 	return usernames.empty() ? user->username() : usernames.front();
 }
 
@@ -300,6 +307,7 @@ struct FieldAutocomplete::MentionRow {
 	not_null<UserData*> user;
 	Source source = Source::MentionCandidate;
 	Ui::Text::String name;
+	int nameVersion = -1;
 	Ui::PeerUserpicView userpic;
 
 	[[nodiscard]] bool removable() const {
@@ -599,7 +607,7 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 		} else if (_channel && _channel->isMegagroup()) {
 			if (!_channel->canViewMembers()) {
 				maxListSize += _channel->mgInfo->admins.size();
-			} else if (!_channel->lastParticipantsRequestNeeded()) {
+			} else {
 				maxListSize += _channel->mgInfo->lastParticipants.size();
 			}
 		}
@@ -608,7 +616,7 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 		}
 
 		const auto filterNotPassedByUsername = [&](UserData *user) {
-			const auto username = PrimaryUsername(user);
+			const auto username = PrimaryUsername(user, _filter);
 			if (username.startsWith(_filter, Qt::CaseInsensitive)) {
 				const auto exactUsername
 					= (username.size() == _filter.size());
@@ -619,7 +627,7 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 		const auto filterNotPassedByName = [&](UserData *user) {
 			for (const auto &nameWord : user->nameWords()) {
 				if (nameWord.startsWith(_filter, Qt::CaseInsensitive)) {
-					const auto exactUsername = !PrimaryUsername(user).compare(
+					const auto exactUsername = !PrimaryUsername(user, _filter).compare(
 						_filter,
 						Qt::CaseInsensitive);
 					return exactUsername;
@@ -1473,9 +1481,25 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 		+ st::mentionPhotoSize;
 	auto &badgeDetector = Custom::ClientBadgeFor(_session);
 	const auto badgeWidth = badgeDetector.badgeWidth(user);
+	const auto channel = _parent->_channel;
+	const auto restricted = [&] {
+		if (!channel || !channel->mgInfo) {
+			return false;
+		}
+		const auto &list = channel->mgInfo->lastRestricted;
+		const auto found = list.find(user);
+		if (found == list.end()) {
+			return false;
+		}
+		const auto &rights = found->second.rights;
+		return rights.flags && (ChannelData::IsRestrictedForever(rights.until)
+			|| rights.until > base::unixtime::now());
+	}();
+	const auto restrictionWidth = restricted ? style::ConvertScale(18) : 0;
 	const auto mentionWidth = std::max(
 		0,
 		width()
+			- restrictionWidth
 			- mentionLeft
 			- 2 * st::mentionPadding.right()
 			- rightReserved
@@ -1485,7 +1509,7 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 	const auto filterSize = int(filter.size());
 	const auto filterIsEmpty = filter.isEmpty();
 	const auto &font = st::mentionFont;
-	const auto username = PrimaryUsername(user);
+	const auto username = PrimaryUsername(user, filter);
 	auto first = (!filterIsEmpty
 		&& username.startsWith(filter, Qt::CaseInsensitive))
 		? ('@' + username.mid(0, filterSize))
@@ -1496,7 +1520,8 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 	const auto firstWidth = font->width(first);
 	const auto secondWidth = font->width(second);
 	auto usernameWidth = firstWidth + secondWidth;
-	if (row.name.isEmpty()) {
+	if (row.nameVersion != user->nameVersion()) {
+		row.nameVersion = user->nameVersion();
 		row.name.setText(
 			st::msgNameStyle,
 			user->name(),
@@ -1563,6 +1588,19 @@ void FieldAutocomplete::Inner::paintMentionRowAt(
 			config);
 	}
 
+	if (restricted) {
+		p.save();
+		p.setRenderHint(QPainter::Antialiasing);
+		const auto radius = restrictionWidth / 3.;
+		const auto center = QPointF(cursorX + restrictionWidth / 2., rowTop + st::mentionHeight / 2.);
+		p.setPen(QPen(st::attentionButtonFg->c, st::lineWidth * 1.5));
+		p.setBrush(Qt::NoBrush);
+		p.drawEllipse(center, radius, radius);
+		const auto diagonal = QPointF(radius * 0.7, radius * 0.7);
+		p.drawLine(center - diagonal, center + diagonal);
+		p.restore();
+		cursorX += restrictionWidth;
+	}
 	if (!first.isEmpty() || !second.isEmpty()) {
 		const auto usernameLeft = cursorX + gapWidth;
 		const auto baselineY = nameTop + st::msgNameStyle.font->ascent;
@@ -1741,6 +1779,9 @@ void FieldAutocomplete::Inner::paintRows(Painter &p, QRect clip) {
 				toHighlight += '@' + PrimaryUsername(user);
 			}
 			const auto textLeft = user ? mentionLeft : st::mentionPadding.left();
+			if (!user && selected) {
+				p.fillRect(0, top, 3 * st::lineWidth, st::mentionHeight, st::windowActiveTextFg);
+			}
 			if (user) {
 				user->loadUserpic();
 				user->paintUserpicLeft(
@@ -1754,7 +1795,8 @@ void FieldAutocomplete::Inner::paintRows(Painter &p, QRect clip) {
 
 			const auto commandText = (user ? u"/"_q : u"!"_q) + toHighlight;
 
-			p.setPen(selected ? st::mentionNameFgOver : st::mentionNameFg);
+			p.setPen(!user ? st::windowActiveTextFg
+				: selected ? st::mentionNameFgOver : st::mentionNameFg);
 			p.setFont(st::semiboldFont);
 			p.drawText(
 				textLeft,
@@ -1791,7 +1833,7 @@ void FieldAutocomplete::Inner::paintRows(Painter &p, QRect clip) {
 				p.setPen(selected ? st::mentionFgOver : st::mentionFg);
 				row.descriptionText.drawElided(
 					p,
-					mentionLeft + addLeft,
+					textLeft + addLeft,
 					textTop,
 					widthLeft);
 			}
@@ -1897,7 +1939,7 @@ QRect FieldAutocomplete::Inner::ephemeralIconRect(int index) const {
 		return QRect();
 	}
 	auto toHighlight = row.command;
-	if (commandsWithUsername()) {
+	if (row.user && commandsWithUsername()) {
 		toHighlight += '@' + PrimaryUsername(row.user);
 	}
 	const auto mentionLeft = 2 * st::mentionPadding.left()
@@ -2010,7 +2052,7 @@ bool FieldAutocomplete::Inner::chooseAtIndex(
 	} else if (!_mrows->empty()) {
 		if (index < _mrows->size()) {
 			const auto user = _mrows->at(index).user;
-			_mentionChosen.fire({ user, PrimaryUsername(user), method });
+			_mentionChosen.fire({ user, PrimaryUsername(user, _parent->filter()), method });
 			return true;
 		}
 	} else if (!_hrows->empty()) {
