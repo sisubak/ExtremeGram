@@ -5376,7 +5376,12 @@ void ApiWrap::sendMessage(
 	auto action = message.action;
 	action.generateLocal = true;
 	if (!commandOnly) {
+		const auto started = crl::now();
 		sendAction(action);
+		const auto elapsed = crl::now() - started;
+		if (elapsed >= 250) {
+			LOG(("ExtremeGram: send preparation took %1 ms").arg(elapsed));
+		}
 	}
 	const auto clearCloudDraft = action.clearDraft && !commandOnly;
 	const auto draftTopicRootId = action.replyTo.topicRootId;
@@ -5404,7 +5409,8 @@ void ApiWrap::sendMessage(
 		report(true);
 		return;
 	}
-	if (Custom::SlowmodeQueueFor(_session).intercept(message)) {
+	if (Custom::SlowmodeQueueFor(_session).intercept(
+			message, localMessageId, report, commandOnly)) {
 		return;
 	}
 	local().saveRecentSentHashtags(textWithTags.text);

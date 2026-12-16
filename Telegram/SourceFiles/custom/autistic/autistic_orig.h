@@ -18,9 +18,9 @@ class HistoryItem;
 
 namespace Autistic {
 
-void RememberOriginal(FullMsgId id, TextWithEntities text);
-[[nodiscard]] std::optional<TextWithEntities> OriginalFor(FullMsgId id);
-[[nodiscard]] std::vector<TextWithEntities> OriginalHistoryFor(FullMsgId id);
+void RememberOriginal(not_null<HistoryItem*> item, TextWithEntities text);
+[[nodiscard]] std::optional<TextWithEntities> OriginalFor(not_null<HistoryItem*> item);
+[[nodiscard]] std::vector<TextWithEntities> OriginalHistoryFor(not_null<HistoryItem*> item);
 [[nodiscard]] bool ShowOrigFor(not_null<HistoryItem*> item);
 
 void ShowOriginalHistory(not_null<HistoryItem*> item);

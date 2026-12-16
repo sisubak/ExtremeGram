@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/autistic/autistic_mode.h"
 #include "api/api_text_entities.h"
 #include "apiwrap.h"
+#include "mtproto/mtproto_response.h"
 #include "base/random.h"
 #include "base/unixtime.h"
 #include "core/application.h"
@@ -1269,17 +1270,26 @@ int Histories::sendPreparedMessage(
 		return sendRequest(history, type, [=](Fn<void()> finish) {
 			const auto session = &_owner->session();
 			const auto api = &session->api();
+			const auto started = crl::now();
+			const auto latency = [=](mtpRequestId id) {
+				const auto elapsed = crl::now() - started;
+				if (elapsed >= 2000) {
+					LOG(("ExtremeGram: outgoing request %1 completed after %2 ms").arg(id).arg(elapsed));
+				}
+			};
 			history->sendRequestId = api->request(
 				base::duplicate(request)
 			).done([=](
 					const MTPUpdates &result,
 					const MTP::Response &response) {
+				latency(response.requestId);
 				api->applyUpdates(result, randomId);
 				done(result, response);
 				finish();
 			}).fail([=](
 					const MTP::Error &error,
 					const MTP::Response &response) {
+				latency(response.requestId);
 				fail(error, response);
 				finish();
 			}).afterRequest(

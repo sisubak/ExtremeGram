@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/autistic/autistic_mode.h"
 #include "data/data_forum_topic.h"
 #include "data/data_session.h"
+#include "main/main_session.h"
 #include "data/data_user.h"
 #include "rpl/event_stream.h"
 #include "settings.h"
@@ -390,14 +391,17 @@ bool shouldHideBlockedMessage(not_null<HistoryItem*> item) {
 	return false;
 }
 
-std::unordered_map<PeerId, std::unordered_set<MsgId>> ghosted;
+using Ghosts = std::unordered_map<PeerId, std::unordered_set<MsgId>>;
+static std::unordered_map<Main::Session*, Ghosts> ghosted;
 
 bool IsGhosted(not_null<HistoryItem*> item) {
 	if (!item->isRegular() || item->isService()) {
 		return false;
 	}
-	const auto i = ghosted.find(item->history()->peer->id);
-	if (i == ghosted.end()) {
+	const auto account = ghosted.find(&item->history()->session());
+	if (account == ghosted.end()) return false;
+	const auto i = account->second.find(item->history()->peer->id);
+	if (i == account->second.end()) {
 		return false;
 	}
 	return i->second.contains(item->id);
@@ -409,7 +413,12 @@ void MarkGhosted(not_null<HistoryItem*> item) {
 		|| IsGhosted(item)) {
 		return;
 	}
-	ghosted[item->history()->peer->id].insert(item->id);
+	const auto session = &item->history()->session();
+	const auto [account, inserted] = ghosted.try_emplace(session);
+	if (inserted) {
+		session->lifetime().add([session] { ghosted.erase(session); });
+	}
+	account->second[item->history()->peer->id].insert(item->id);
 	item->history()->owner().notifyItemDataChange(item);
 }
 

@@ -115,6 +115,7 @@ private:
 		int availableWidth,
 		const PaintContext &context) const;
 
+	[[nodiscard]] int by_utf8xbot_45195() const;
 	QSize countOptimalSize() override;
 	QSize countCurrentSize(int newWidth) override;
 

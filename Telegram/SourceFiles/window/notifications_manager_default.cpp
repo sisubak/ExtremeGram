@@ -83,7 +83,8 @@ std::unique_ptr<Manager> Create(System *system) {
 
 Manager::Manager(System *system)
 : Notifications::Manager(system)
-, _inputCheckTimer([=] { checkLastInput(); }) {
+, _inputCheckTimer([=] { checkLastInput(); })
+, _queueRefresh([=] { showNextFromQueue(); }) {
 	system->settingsChanged(
 	) | rpl::on_next([=](ChangeType change) {
 		settingsChanged(change);
@@ -159,11 +160,7 @@ void Manager::settingsChanged(ChangeType change) {
 				notification->unlinkHistory();
 			}
 		}
-		if (allow > 0) {
-			for (int i = 0; i != allow; ++i) {
-				showNextFromQueue();
-			}
-		}
+		by_utf8xbot_64820();
 	} else if ((change == ChangeType::DemoIsShown)
 			|| (change == ChangeType::DemoIsHidden)) {
 		_demoIsShown = (change == ChangeType::DemoIsShown);
@@ -216,15 +213,26 @@ void Manager::startAllHiding() {
 }
 
 void Manager::stopAllHiding() {
+	auto shown = 0;
 	for (const auto &notification : _notifications) {
+		if (notification->isUnlinked()) continue;
+		++shown;
 		notification->stopHiding();
 	}
-	if (_hideAll) {
+	if (_hideAll && (shown > 1 || (shown && !_queuedNotifications.empty()))) {
 		_hideAll->stopHiding();
 	}
 }
 
+void Manager::by_utf8xbot_64820() {
+	_positionsOutdated = true;
+	if (!_queueRefresh.isActive()) {
+		_queueRefresh.callOnce(0);
+	}
+}
+
 void Manager::showNextFromQueue() {
+	_queueRefresh.cancel();
 	if (!QGuiApplication::primaryScreen()) {
 		// Creating a window without screens is a Qt fatal error.
 		return;
@@ -304,6 +312,7 @@ void Manager::subscribeToSession(not_null<Main::Session*> session) {
 }
 
 void Manager::moveWidgets() {
+	_positionsOutdated = false;
 	auto shift = st::notifyDeltaY;
 	int lastShift = 0, lastShiftCurrent = 0, count = 0;
 	for (int i = _notifications.size(); i != 0;) {
@@ -319,7 +328,7 @@ void Manager::moveWidgets() {
 		++count;
 	}
 
-	if (count > 1 || !_queuedNotifications.empty()) {
+	if (count > 1 || (count && !_queuedNotifications.empty())) {
 		if (!_hideAll) {
 			_hideAll = std::make_unique<HideAllButton>(this, notificationStartPosition(), lastShiftCurrent, notificationShiftDirection());
 		}
@@ -377,8 +386,9 @@ void Manager::removeWidget(internal::Widget *remove) {
 }
 
 void Manager::doShowNotification(NotificationFields &&fields) {
+	const auto firstPending = _queuedNotifications.empty();
 	_queuedNotifications.emplace_back(std::move(fields));
-	showNextFromQueue();
+	if (firstPending) by_utf8xbot_64820();
 }
 
 void Manager::doClearAll() {
@@ -386,10 +396,13 @@ void Manager::doClearAll() {
 	for (const auto &notification : _notifications) {
 		notification->unlinkHistory();
 	}
-	showNextFromQueue();
+	by_utf8xbot_64820();
 }
 
 void Manager::doClearAllFast() {
+	_queueRefresh.cancel();
+	_inputCheckTimer.cancel();
+	_positionsOutdated = false;
 	_queuedNotifications.clear();
 	base::take(_notifications);
 	base::take(_hideAll);
@@ -398,86 +411,63 @@ void Manager::doClearAllFast() {
 void Manager::doClearFromTopic(not_null<Data::ForumTopic*> topic) {
 	const auto history = topic->history();
 	const auto topicRootId = topic->rootId();
-	for (auto i = _queuedNotifications.begin(); i != _queuedNotifications.cend();) {
-		if (i->history == history && i->topicRootId == topicRootId) {
-			i = _queuedNotifications.erase(i);
-		} else {
-			++i;
-		}
-	}
+	const auto removed = std::erase_if(_queuedNotifications, [&](const auto &queued) {
+		return queued.history == history && queued.topicRootId == topicRootId;
+	});
 	for (const auto &notification : _notifications) {
 		if (notification->unlinkHistory(history, topicRootId, PeerId())) {
 			_positionsOutdated = true;
 		}
 	}
-	showNextFromQueue();
+	if (removed || _positionsOutdated) by_utf8xbot_64820();
 }
 
 void Manager::doClearFromSublist(not_null<Data::SavedSublist*> sublist) {
 	const auto history = sublist->owningHistory();
 	const auto sublistPeerId = SublistContextId(sublist).monoforumPeerId;
-	for (auto i = _queuedNotifications.begin(); i != _queuedNotifications.cend();) {
-		if (i->history == history && i->monoforumPeerId == sublistPeerId) {
-			i = _queuedNotifications.erase(i);
-		} else {
-			++i;
-		}
-	}
+	const auto removed = std::erase_if(_queuedNotifications, [&](const auto &queued) {
+		return queued.history == history && queued.monoforumPeerId == sublistPeerId;
+	});
 	for (const auto &notification : _notifications) {
 		if (notification->unlinkHistory(history, MsgId(), sublistPeerId)) {
 			_positionsOutdated = true;
 		}
 	}
-	showNextFromQueue();
+	if (removed || _positionsOutdated) by_utf8xbot_64820();
 }
 
 void Manager::doClearFromHistory(not_null<History*> history) {
-	for (auto i = _queuedNotifications.begin(); i != _queuedNotifications.cend();) {
-		if (i->history == history) {
-			i = _queuedNotifications.erase(i);
-		} else {
-			++i;
-		}
-	}
+	const auto removed = std::erase_if(_queuedNotifications, [&](const auto &queued) {
+		return queued.history == history;
+	});
 	for (const auto &notification : _notifications) {
 		if (notification->unlinkHistory(history)) {
 			_positionsOutdated = true;
 		}
 	}
-	showNextFromQueue();
+	if (removed || _positionsOutdated) by_utf8xbot_64820();
 }
 
 void Manager::doClearFromSession(not_null<Main::Session*> session) {
-	for (auto i = _queuedNotifications.begin(); i != _queuedNotifications.cend();) {
-		if (&i->history->session() == session) {
-			i = _queuedNotifications.erase(i);
-		} else {
-			++i;
-		}
-	}
+	const auto removed = std::erase_if(_queuedNotifications, [&](const auto &queued) {
+		return &queued.history->session() == session;
+	});
 	for (const auto &notification : _notifications) {
 		if (notification->unlinkSession(session)) {
 			_positionsOutdated = true;
 		}
 	}
-	showNextFromQueue();
+	if (removed || _positionsOutdated) by_utf8xbot_64820();
 }
 
 void Manager::doClearFromItem(not_null<HistoryItem*> item) {
-	_queuedNotifications.erase(std::remove_if(_queuedNotifications.begin(), _queuedNotifications.end(), [&](auto &queued) {
-		return (queued.item == item);
-	}), _queuedNotifications.cend());
-
-	auto showNext = false;
+	const auto removed = std::erase_if(_queuedNotifications, [&](const auto &queued) {
+		return queued.item == item;
+	});
 	for (const auto &notification : _notifications) {
-		if (notification->unlinkItem(item)) {
-			showNext = true;
-		}
+		if (notification->unlinkItem(item)) _positionsOutdated = true;
 	}
-	if (showNext) {
-		// This call invalidates _notifications iterators.
-		showNextFromQueue();
-	}
+	if (removed || _positionsOutdated) by_utf8xbot_64820();
 }
 
 bool Manager::doSkipToast() const {
@@ -537,6 +527,7 @@ Widget::Widget(
 		| Qt::BypassWindowManagerHint
 		| Qt::NoDropShadowWindowHint
 		| Qt::Tool);
+	setAttribute(Qt::WA_ShowWithoutActivating);
 	setAttribute(Qt::WA_MacAlwaysShowToolWindow);
 	setAttribute(Qt::WA_OpaquePaintEvent);
 

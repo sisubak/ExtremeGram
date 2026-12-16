@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/item_text_options.h"
 #include "ui/text/text_utilities.h"
+#include <set>
 
 namespace Custom {
 
@@ -28,7 +29,11 @@ SlowmodeQueue::SlowmodeQueue(not_null<Main::Session*> session)
 , _tickTimer([=] { onTick(); }) {
 }
 
-bool SlowmodeQueue::intercept(const Api::MessageToSend &message) {
+bool SlowmodeQueue::intercept(
+		const Api::MessageToSend &message,
+		std::optional<MsgId> localId,
+		Fn<void(bool)> finished,
+		bool commandOnly) {
 	if (!EnhancedSettings::Get(EnhancedSettings::Option::AntiSlowmode)) {
 		return false;
 	}
@@ -43,7 +48,8 @@ bool SlowmodeQueue::intercept(const Api::MessageToSend &message) {
 	if (!peer->slowmodeApplied()) {
 		return false;
 	}
-	if (peer->slowmodeSecondsLeft() <= 0
+	if (!_queues.contains(peer->id)
+		&& peer->slowmodeSecondsLeft() <= 0
 		&& !history->latestSendingMessage()) {
 		return false;
 	}
@@ -65,7 +71,7 @@ bool SlowmodeQueue::intercept(const Api::MessageToSend &message) {
 	}
 	const auto placeholderId = FullMsgId(
 		peer->id,
-		_session->data().nextLocalMessageId());
+		localId ? *localId : _session->data().nextLocalMessageId());
 	history->addNewLocalMessage(
 		HistoryItemCommonFields{
 			.id = placeholderId.msg,
@@ -78,7 +84,7 @@ bool SlowmodeQueue::intercept(const Api::MessageToSend &message) {
 		text,
 		MTP_messageMediaEmpty());
 	auto &queue = _queues[peer->id];
-	queue.push_back({ message, placeholderId });
+	queue.push_back({ message, placeholderId, std::move(finished), commandOnly });
 	if (!_tickTimer.isActive()) {
 		_tickTimer.callEach(1000);
 	}
@@ -86,18 +92,22 @@ bool SlowmodeQueue::intercept(const Api::MessageToSend &message) {
 }
 
 void SlowmodeQueue::onTick() {
+	auto pending = std::vector<Queued>();
 	for (auto it = _queues.begin(); it != _queues.end();) {
 		auto &queue = it->second;
-		while (!queue.empty() && ready(it->first)) {
-			auto queued = std::move(queue.front());
+		if (!queue.empty() && (!_session->data().message(queue.front().placeholderId)
+				|| ready(it->first))) {
+			pending.push_back(std::move(queue.front()));
 			queue.erase(queue.begin());
-			send(std::move(queued));
 		}
 		if (queue.empty()) {
 			it = _queues.erase(it);
 		} else {
 			++it;
 		}
+	}
+	for (auto &queued : pending) {
+		send(std::move(queued));
 	}
 	if (_queues.empty()) {
 		_tickTimer.cancel();
@@ -110,19 +120,32 @@ bool SlowmodeQueue::ready(PeerId peerId) const {
 	if (!peer || !history) {
 		return false;
 	}
-	return !peer->slowmodeSecondsLeft() && !history->latestSendingMessage();
+	if (peer->slowmodeSecondsLeft() > 0) return false;
+	const auto entry = _queues.find(peerId);
+	if (entry == _queues.end()) return false;
+	auto placeholders = std::set<FullMsgId>();
+	for (const auto &queued : entry->second) {
+		placeholders.insert(queued.placeholderId);
+	}
+	for (const auto item : history->clientSideMessages()) {
+		if (item->isSending() && !placeholders.contains(item->fullId())) return false;
+	}
+	return true;
 }
 
 void SlowmodeQueue::send(Queued &&queued) {
-	const auto peerId = queued.message.action.history->peer->id;
-	if (const auto placeholder = _session->data().message(
-			queued.placeholderId)) {
-		placeholder->destroy();
+	const auto placeholder = _session->data().message(queued.placeholderId);
+	if (!placeholder || placeholder->history() != queued.message.action.history) {
+		if (queued.finished) queued.finished(false);
+		return;
 	}
-	_sendingPeer = peerId;
+	placeholder->destroy();
+	_sendingPeer = queued.placeholderId.peer;
 	_session->api().sendMessage(
 		std::move(queued.message),
-		queued.placeholderId.msg);
+		queued.placeholderId.msg,
+		std::move(queued.finished),
+		queued.commandOnly);
 	_sendingPeer = 0;
 }
 

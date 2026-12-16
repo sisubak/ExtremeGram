@@ -3182,7 +3182,7 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 			[](const MTPDmessage &m) { return qs(m.vmessage()); });
 		if (newText != existing->originalText().text) {
 			Autistic::RememberOriginal(
-				existing->fullId(),
+				existing,
 				existing->originalText());
 		}
 	}

@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_msg_id.h"
 #include "data/data_peer_id.h"
 
+#include <optional>
 #include <vector>
 
 namespace Main {
@@ -25,12 +26,18 @@ class SlowmodeQueue final {
 public:
 	explicit SlowmodeQueue(not_null<Main::Session*> session);
 
-	[[nodiscard]] bool intercept(const Api::MessageToSend &message);
+	[[nodiscard]] bool intercept(
+		const Api::MessageToSend &message,
+		std::optional<MsgId> localId,
+		Fn<void(bool)> finished,
+		bool commandOnly);
 
 private:
 	struct Queued {
 		Api::MessageToSend message;
 		FullMsgId placeholderId;
+		Fn<void(bool)> finished;
+		bool commandOnly = false;
 	};
 
 	void onTick();

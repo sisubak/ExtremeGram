@@ -90,6 +90,7 @@ private:
 	void demoMasterOpacityCallback();
 
 	void moveWidgets();
+	void by_utf8xbot_64820();
 	void changeNotificationHeight(Notification *widget, int newHeight);
 	void settingsChanged(ChangeType change);
 
@@ -106,6 +107,7 @@ private:
 
 	bool _positionsOutdated = false;
 	base::Timer _inputCheckTimer;
+	base::Timer _queueRefresh;
 
 	struct QueuedNotification {
 		QueuedNotification(NotificationFields &&fields);

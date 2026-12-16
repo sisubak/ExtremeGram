@@ -1711,7 +1711,7 @@ bool Instance::Private::onErrorDefault(
 		} else if (m3.hasMatch()) {
 			secs = m3.captured(1).toInt();
 		}
-		auto sendAt = crl::now() + secs * 1000 + 10;
+		auto sendAt = crl::now() + crl::time(secs) * 1000 + 10;
 		auto it = _delayedRequests.begin(), e = _delayedRequests.end();
 		for (; it != e; ++it) {
 			if (it->first == requestId) {
@@ -1719,6 +1719,9 @@ bool Instance::Private::onErrorDefault(
 			} else if (it->second > sendAt) {
 				break;
 			}
+		}
+		if (m1.hasMatch() || m2.hasMatch() || m3.hasMatch()) {
+			LOG(("ExtremeGram: request %1 delayed by %2").arg(requestId).arg(type));
 		}
 		_delayedRequests.insert(it, std::make_pair(requestId, sendAt));
 

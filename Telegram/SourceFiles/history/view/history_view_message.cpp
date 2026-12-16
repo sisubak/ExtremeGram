@@ -1839,6 +1839,12 @@ QSize Message::performCountOptimalSize() {
 			accumulate_max(maxWidth, ephemeralBadge->maxWidth);
 			accumulate_max(nonTextMax, ephemeralBadge->maxWidth);
 		}
+		if (withVisibleText && !hasRichPage() && Autistic::ShowOrigFor(item) && !mediaDisplayed) {
+			const auto padding = st::msgPadding.left() + st::msgPadding.right();
+			const auto minimum = padding + std::max(skipBlockWidth(), style::ConvertScale(144));
+			accumulate_max(maxWidth, minimum);
+			accumulate_max(nonTextMax, minimum);
+		}
 		accumulate_max(maxWidth, minWidthForMedia());
 		accumulate_max(nonTextMax, minWidthForMedia());
 		_nonTextMaxWidth = std::min(nonTextMax, kMaxWidth);
@@ -3463,8 +3469,8 @@ void Message::paintText(
 		.linePostprocess = linePostprocess ? &*linePostprocess : nullptr,
 	});
 	// Autistic "orig": the pre-edit text snapshot as a stock quote block.
-	if (Autistic::ShowOrigFor(data())) {
-		if (const auto original = Autistic::OriginalFor(data()->fullId())) {
+	if (!appearing && Autistic::ShowOrigFor(data())) {
+		if (const auto original = Autistic::OriginalFor(data())) {
 			const auto quoteTop = trect.y()
 				+ textHeightFor(trect.width())
 				+ Autistic::OrigTopSkip();
@@ -3483,16 +3489,19 @@ void Message::paintText(
 			const auto textWidth = std::max(
 				0,
 				quoteRect.width() - padding.left() - padding.right());
-			const auto text = st::msgFont->elided(
-				original->text,
-				textWidth);
+			const auto left = quoteRect.x() + padding.left();
+			const auto top = quoteRect.y() + padding.top();
+			p.save();
+			p.setClipRect(quoteRect, Qt::IntersectClip);
+			p.setFont(st::msgDateFont);
+			p.setPen(stm->textPalette.linkFg->c);
+			p.drawTextLeft(left, top, width(), st::msgDateFont->elided(
+				tr::lng_extremegram_orig_before(tr::now), textWidth));
 			p.setFont(st::msgFont);
 			p.setPen(stm->historyTextFg);
-			p.drawTextLeft(
-				quoteRect.x() + padding.left(),
-				quoteRect.y() + padding.top(),
-				width(),
-				text);
+			p.drawTextLeft(left, top + st::msgDateFont->height + 2 * st::lineWidth,
+				width(), st::msgFont->elided(original->text.simplified(), textWidth));
+			p.restore();
 		}
 	}
 	if (needRippleMask && !ripplePath.isEmpty()) {
@@ -4504,7 +4513,7 @@ TextState Message::textState(
 				} else {
 					AddTextStateOffset(&result, visibleTextLen);
 				}
-			} else if (Autistic::ShowOrigFor(item)
+			} else if (!hasRichPage() && !Get<TextAppearing>() && Autistic::ShowOrigFor(item)
 				&& point.y() >= trect.y()
 					+ textHeightFor(trect.width())
 					+ Autistic::OrigTopSkip()
@@ -5939,8 +5948,9 @@ void Message::validateForwardedNameText(HistoryItem *item) const {
 
 bool Message::updateBottomInfo() {
 	const auto wasInfo = _bottomInfo.currentSize();
+	const auto wasWidth = _bottomInfo.maxWidth();
 	_bottomInfo.update(BottomInfoDataFromMessage(this), width());
-	return (_bottomInfo.currentSize() != wasInfo);
+	return (_bottomInfo.currentSize() != wasInfo) || (_bottomInfo.maxWidth() != wasWidth);
 }
 
 void Message::itemDataChanged() {
@@ -7227,9 +7237,6 @@ int Message::resizeContentGetHeight(int newWidth) {
 			_reactions->resizeGetHeight(textWidth);
 		}
 		if (contentWidth == maxWidth() && !appearing) {
-			if (Autistic::ShowOrigFor(item)) {
-				newHeight += Autistic::OrigExtraHeight();
-			}
 			if (mediaDisplayed) {
 				newHeight += media->height() - media->minHeight();
 				if (check) {
@@ -7258,9 +7265,6 @@ int Message::resizeContentGetHeight(int newWidth) {
 					newHeight += appearing->shownHeight;
 				} else {
 					newHeight += textHeightFor(textWidth);
-					if (Autistic::ShowOrigFor(item)) {
-						newHeight += Autistic::OrigExtraHeight();
-					}
 				}
 			}
 			if (!mediaOnBottom && (!_viewButton || !reactionsInBubble)) {
@@ -7350,6 +7354,12 @@ int Message::resizeContentGetHeight(int newWidth) {
 		} else if (_comments) {
 			_comments = nullptr;
 			checkHeavyPart();
+		}
+		if (!appearing && !hasRichPage() && hasVisibleText() && Autistic::ShowOrigFor(item)) {
+			newHeight += Autistic::OrigExtraHeight();
+			if (!mediaOnBottom && !reactionsInBubble && needInfoDisplay()) {
+				newHeight += skipBlockHeight() + Autistic::OrigTopSkip();
+			}
 		}
 		newHeight += viewButtonHeight();
 	} else if (mediaDisplayed) {
@@ -7754,7 +7764,8 @@ void Message::refreshInfoSkipBlock(HistoryItem *textItem) {
 			_reactions->removeSkipBlock();
 		}
 	}
-	const auto has = !hidesBottomInfo() && hasTextSkipBlock;
+	const auto has = !hidesBottomInfo() && hasTextSkipBlock
+		&& (hasRichPage() || Get<TextAppearing>() || !Autistic::ShowOrigFor(data()));
 	validateTextSkipBlock(has, skipWidth, skipHeight);
 	if (const auto rich = richpage()) {
 		// The view button is placed above the info, so the info keeps its row.

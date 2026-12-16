@@ -166,6 +166,15 @@ int BottomInfo::countEffectHeight(int newWidth) const {
 	return y;
 }
 
+int BottomInfo::by_utf8xbot_45195() const {
+	const auto natural = _authorEditedDate.maxWidth();
+	if (!(_data.flags & (Data::Flag::Deleted | Data::Flag::Edited))
+		|| (_data.flags & Data::Flag::Shortcut)) {
+		return natural;
+	}
+	return std::max(0, natural - std::max(0, maxWidth() - _effectMaxWidth - width()));
+}
+
 int BottomInfo::firstLineWidth() const {
 	if (height() == minHeight()) {
 		return width();
@@ -194,7 +203,7 @@ TextState BottomInfo::textState(
 		result.link = link;
 		return result;
 	}
-	const auto textWidth = _authorEditedDate.maxWidth();
+	const auto textWidth = by_utf8xbot_45195();
 	auto withTicksWidth = textWidth;
 	if (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending)) {
 		withTicksWidth += st::historySendStateSpace;
@@ -342,9 +351,9 @@ void BottomInfo::paint(
 		right -= st::historySendStateSpace;
 	}
 
-	const auto authorEditedWidth = _authorEditedDate.maxWidth();
+	const auto authorEditedWidth = by_utf8xbot_45195();
 	right -= authorEditedWidth;
-	_authorEditedDate.drawLeft(
+	_authorEditedDate.drawLeftElided(
 		p,
 		right,
 		position.y(),
@@ -549,10 +558,11 @@ void BottomInfo::layout() {
 
 void BottomInfo::layoutDateText() {
 	const auto updated = (_data.flags & Data::Flag::Updated);
-	const auto editedPrimary = !updated
+	const auto ghost = bool(_data.flags & Data::Flag::Deleted);
+	const auto editedPrimary = !ghost && !updated
 		&& (_data.flags & Data::Flag::EditedPrimary)
 		&& !(_data.flags & Data::Flag::ForwardedDate);
-	const auto edited = editedPrimary
+	const auto edited = (ghost || editedPrimary)
 		? QString()
 		: updated
 		? (tr::lng_ephemeral_updated(tr::now) + ' ')
@@ -565,8 +575,8 @@ void BottomInfo::layoutDateText() {
 		: QString();
 	const auto author = _data.author;
 	const auto prefix = !author.isEmpty() ? u", "_q : QString();
-	const auto deleted = (_data.flags & Data::Flag::Deleted)
-		? (tr::lng_extremegram_deleted(tr::now) + ' ')
+	const auto deleted = ghost
+		? (tr::lng_extremegram_deleted(tr::now) + u" · "_q)
 		: QString();
 	const auto date = deleted + (editedPrimary
 		? FormatEditedDate(_data.date, _data.editedDate)
@@ -585,7 +595,7 @@ void BottomInfo::layoutDateText() {
 	_authorElided = !author.isEmpty()
 		&& (authorWidth + afterAuthorWidth > maxWidth);
 	const auto name = _authorElided
-		? st::msgDateFont->elided(author, maxWidth - afterAuthorWidth)
+		? st::msgDateFont->elided(author, std::max(0, maxWidth - afterAuthorWidth))
 		: author;
 	const auto full = (_data.flags & Data::Flag::Sponsored)
 		? QString()

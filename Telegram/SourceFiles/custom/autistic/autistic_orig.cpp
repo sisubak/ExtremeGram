@@ -15,28 +15,35 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "styles/style_chat.h"
+#include "styles/style_basic.h"
 #include "styles/style_layers.h"
 #include "ui/layers/generic_box.h"
 #include "ui/widgets/labels.h"
 #include "ui/wrap/vertical_layout.h"
 #include "window/window_session_controller.h"
 
+#include <memory>
 #include <utility>
 
 namespace Autistic {
 namespace {
 
-base::flat_map<FullMsgId, std::vector<TextWithEntities>> &Originals() {
-	static auto value = base::flat_map<
-		FullMsgId,
-		std::vector<TextWithEntities>>{};
-	return value;
+auto &Originals(not_null<HistoryItem*> item) {
+	using Versions = base::flat_map<FullMsgId, std::vector<TextWithEntities>>;
+	static auto cache = base::flat_map<Main::Session*, std::unique_ptr<Versions>>();
+	const auto session = &item->history()->session();
+	auto &versions = cache[session];
+	if (!versions) {
+		versions = std::make_unique<Versions>();
+		session->lifetime().add([session] { cache.remove(session); });
+	}
+	return *versions;
 }
 
 } // namespace
 
-void RememberOriginal(FullMsgId id, TextWithEntities text) {
-	auto &versions = Originals()[id];
+void RememberOriginal(not_null<HistoryItem*> item, TextWithEntities text) {
+	auto &versions = Originals(item)[item->fullId()];
 	if (!versions.empty() && versions.back().text == text.text) {
 		return;
 	}
@@ -46,18 +53,18 @@ void RememberOriginal(FullMsgId id, TextWithEntities text) {
 	}
 }
 
-std::optional<TextWithEntities> OriginalFor(FullMsgId id) {
-	const auto &map = Originals();
-	const auto i = map.find(id);
+std::optional<TextWithEntities> OriginalFor(not_null<HistoryItem*> item) {
+	const auto &map = Originals(item);
+	const auto i = map.find(item->fullId());
 	if (i == map.end() || i->second.empty()) {
 		return std::nullopt;
 	}
 	return i->second.back();
 }
 
-std::vector<TextWithEntities> OriginalHistoryFor(FullMsgId id) {
-	const auto &map = Originals();
-	const auto i = map.find(id);
+std::vector<TextWithEntities> OriginalHistoryFor(not_null<HistoryItem*> item) {
+	const auto &map = Originals(item);
+	const auto i = map.find(item->fullId());
 	return (i == map.end())
 		? std::vector<TextWithEntities>()
 		: i->second;
@@ -70,12 +77,12 @@ bool ShowOrigFor(not_null<HistoryItem*> item) {
 		|| item->originalText().text.isEmpty()) {
 		return false;
 	}
-	const auto original = OriginalFor(item->fullId());
+	const auto original = OriginalFor(item);
 	return original.has_value() && !original->text.isEmpty();
 }
 
 void ShowOriginalHistory(not_null<HistoryItem*> item) {
-	const auto versions = OriginalHistoryFor(item->fullId());
+	const auto versions = OriginalHistoryFor(item);
 	const auto window = item->history()->session().tryResolveWindow(
 		item->history()->peer);
 	if (!window || versions.empty()) {
@@ -107,12 +114,14 @@ void ShowOriginalHistory(not_null<HistoryItem*> item) {
 
 int OrigQuoteHeight() {
 	return st::messageQuoteStyle.padding.top()
+		+ st::msgDateFont->height
+		+ 2 * st::lineWidth
 		+ st::msgFont->height
 		+ st::messageQuoteStyle.padding.bottom();
 }
 
 int OrigTopSkip() {
-	return 4;
+	return 4 * st::lineWidth;
 }
 
 int OrigExtraHeight() {
