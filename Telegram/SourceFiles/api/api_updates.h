@@ -118,6 +118,7 @@ private:
 		const MTPVector<MTPUpdate> &other,
 		const MTPVector<MTPForumTopic> *topics);
 	void stateDone(const MTPupdates_State &state);
+	void by_utf8xbot_26541();
 	void setState(int32 pts, int32 date, int32 qts, int32 seq);
 	void channelDifferenceDone(
 		not_null<ChannelData*> channel,
@@ -187,6 +188,7 @@ private:
 
 	base::flat_map<not_null<ChannelData*>, crl::time> _whenGetDiffByPts;
 	base::flat_map<not_null<ChannelData*>, crl::time> _whenGetDiffAfterFail;
+	base::flat_map<not_null<ChannelData*>, int32> _pendingChannelPts;
 	crl::time _getDifferenceTimeByPts = 0;
 	crl::time _getDifferenceTimeAfterFail = 0;
 

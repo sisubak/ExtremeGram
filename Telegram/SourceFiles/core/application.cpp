@@ -394,17 +394,6 @@ void Application::run() {
 		PowerSaving::SetForceAll(saving && !ignore);
 	}, _lifetime);
 
-	style::ShortAnimationPlaying(
-	) | rpl::combine_previous(
-		false
-	) | rpl::on_next([=](bool was, bool playing) {
-		if (playing) {
-			MTP::details::pause();
-		} else if (was) {
-			MTP::details::unpause();
-		}
-	}, _lifetime);
-
 	DEBUG_LOG(("Application Info: inited..."));
 	LOG(("Qt version: %1 (compiled with %2)").arg(
 		QString::fromLatin1(qVersion()),

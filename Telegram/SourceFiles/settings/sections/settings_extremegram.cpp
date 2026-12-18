@@ -142,7 +142,7 @@ void BuildOnlineSpamInterval(
 			const auto current = EnhancedSettings::Get(key);
 			const auto value = text.isEmpty()
 				? current
-				: std::clamp(text.toInt(), 1, std::numeric_limits<int>::max());
+				: std::clamp(text.toInt(), 1000, std::numeric_limits<int>::max());
 			if (value != current) {
 				EnhancedSettings::ApplyOption(
 					not_null<Window::SessionController*>(controller),

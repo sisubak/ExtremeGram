@@ -296,10 +296,7 @@ Updates::Updates(not_null<Main::Session*> session)
 		mtpNewSessionCreated();
 	}, _lifetime);
 
-	api().request(MTPupdates_GetState(
-	)).done([=](const MTPupdates_State &result) {
-		stateDone(result);
-	}).send();
+	by_utf8xbot_26541();
 
 	using namespace rpl::mappers;
 	session->changes().peerUpdates(
@@ -479,19 +476,28 @@ void Updates::channelDifferenceDone(
 		feedChannelDifference(channel, data);
 		channel->ptsInit(data.vpts().v);
 	});
-	if (isFinal) {
+	channel->ptsSetRequesting(false);
+
+	const auto pending = _pendingChannelPts.find(channel);
+	const auto needsCatchup = (pending != _pendingChannelPts.end())
+		&& (pending->second > channel->pts());
+	if (!needsCatchup && pending != _pendingChannelPts.end()) {
+		_pendingChannelPts.erase(pending);
+	}
+	if (isFinal && !needsCatchup) {
 		if (const auto history = session().data().historyLoaded(channel->id)) {
 			history->clearTopMessageHint();
 		}
 	}
-
-	channel->ptsSetRequesting(false);
-
 	if (!isFinal) {
 		MTP_LOG(0, ("getChannelDifference "
 			"{ good - after not final channelDifference was received }%1"
 			).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
 		getChannelDifference(channel);
+	} else if (needsCatchup) {
+		channel->ptsSetWaitingForShortPoll(std::max(
+			kWaitForChannelGetDifference,
+			timeout * crl::time(1000)));
 	} else if (inActiveChats(channel)) {
 		channel->ptsSetWaitingForShortPoll(timeout
 			? (timeout * crl::time(1000))
@@ -560,7 +566,18 @@ void Updates::applyChannelTopMessageHint(
 	}).send();
 }
 
+void Updates::by_utf8xbot_26541() {
+	_ptsWaiter.setRequesting(true);
+	api().request(MTPupdates_GetState(
+	)).done([=](const MTPupdates_State &result) {
+		stateDone(result);
+	}).fail([=](const MTP::Error &error) {
+		differenceFail(error);
+	}).send();
+}
+
 void Updates::stateDone(const MTPupdates_State &state) {
+	_failDifferenceTimeout = 1;
 	const auto &d = state.c_updates_state();
 	setState(d.vpts().v, d.vdate().v, d.vqts().v, d.vseq().v);
 
@@ -616,7 +633,25 @@ void Updates::differenceDone(const MTPupdates_Difference &result) {
 		stateDone(d.vstate());
 	} break;
 	case mtpc_updates_differenceTooLong: {
-		LOG(("API Error: updates.differenceTooLong is not supported by Yukigram!"));
+		const auto pts = result.c_updates_differenceTooLong().vpts().v;
+		if (pts <= _ptsWaiter.current()) {
+			failDifferenceStartTimerFor(nullptr);
+			break;
+		}
+		LOG(("ExtremeGram: restarting updates after differenceTooLong"));
+		_ptsWaiter.init(pts);
+		_ptsWaiter.setRequesting(false);
+		for (const auto &[key, active] : _activeChats) {
+			if (active.peer) {
+				if (const auto history = session().data().historyLoaded(active.peer)) {
+					session().data().histories().requestDialogEntry(history);
+				}
+				if (const auto channel = active.peer->asChannel()) {
+					getChannelDifference(channel);
+				}
+			}
+		}
+		getDifference();
 	} break;
 	};
 }
@@ -767,11 +802,16 @@ void Updates::getDifferenceAfterFail() {
 		if (_getDifferenceTimeAfterFail > now) {
 			wait = _getDifferenceTimeAfterFail - now;
 		} else {
+			_getDifferenceTimeAfterFail = 0;
 			_ptsWaiter.setRequesting(false);
 			MTP_LOG(0, ("getDifference "
 				"{ force - after get difference failed }%1"
 				).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
-			getDifference();
+			if (_ptsWaiter.inited()) {
+				getDifference();
+			} else {
+				by_utf8xbot_26541();
+			}
 		}
 	}
 	for (auto i = _whenGetDiffAfterFail.begin(); i != _whenGetDiffAfterFail.cend();) {
@@ -840,10 +880,10 @@ void Updates::getChannelDifference(
 
 	auto filter = MTP_channelMessagesFilterEmpty();
 	auto flags = MTPupdates_GetChannelDifference::Flag::f_force | 0;
-	if (from != ChannelDifferenceRequest::PtsGapOrShortPoll) {
-		if (!channel->ptsWaitingForSkipped()) {
-			flags = 0; // No force flag when requesting for short poll.
-		}
+	if (from != ChannelDifferenceRequest::PtsGapOrShortPoll
+		&& !channel->ptsWaitingForSkipped()
+		&& !_pendingChannelPts.contains(channel)) {
+		flags = 0;
 	}
 	api().request(MTPupdates_GetChannelDifference(
 		MTP_flags(flags),
@@ -872,7 +912,7 @@ void Updates::addActiveChat(rpl::producer<PeerData*> chat) {
 		if (was != peer) {
 			active.peer = peer;
 			if (const auto channel = was ? was->asChannel() : nullptr) {
-				if (!inActiveChats(channel)) {
+				if (!inActiveChats(channel) && !_pendingChannelPts.contains(channel)) {
 					channel->ptsSetWaitingForShortPoll(-1);
 				}
 			}
@@ -1131,7 +1171,7 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	} else if (onlineSpamActive) {
 		const auto configured = EnhancedSettings::Get(
 			EnhancedSettings::Option::OnlineSpamInterval);
-		constexpr auto kMinimumInterval = crl::time(1);
+		constexpr auto kMinimumInterval = crl::time(1000);
 		const auto spamInterval = std::max(
 			crl::time(configured),
 			kMinimumInterval);
@@ -1795,6 +1835,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		}
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
+				auto &pending = _pendingChannelPts[channel];
+				pending = std::max(pending, d.vpts().v);
 				MTP_LOG(0, ("Skipping new channel message because getting the difference."));
 				return;
 			}
@@ -1926,6 +1968,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
+				auto &pending = _pendingChannelPts[channel];
+				pending = std::max(pending, d.vpts().v);
 				MTP_LOG(0, ("Skipping channel message edit because getting the difference."));
 				return;
 			} else {
@@ -1942,6 +1986,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
+				auto &pending = _pendingChannelPts[channel];
+				pending = std::max(pending, d.vpts().v);
 				MTP_LOG(0, ("Skipping pinned channel messages because getting the difference."));
 				return;
 			} else {
@@ -2062,6 +2108,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
+				auto &pending = _pendingChannelPts[channel];
+				pending = std::max(pending, d.vpts().v);
 				MTP_LOG(0, ("Skipping delete channel messages because getting the difference."));
 				return;
 			}
@@ -2141,6 +2189,8 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		auto channel = session().data().channelLoaded(d.vchannel_id());
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
+				auto &pending = _pendingChannelPts[channel];
+				pending = std::max(pending, d.vpts().v);
 				MTP_LOG(0, ("Skipping channel web page update because getting the difference."));
 				return;
 			} else {
@@ -2705,7 +2755,12 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		if (const auto channel = session().data().channelLoaded(d.vchannel_id())) {
 			const auto pts = d.vpts();
 			if (!pts || channel->pts() < pts->v) {
-				getChannelDifference(channel);
+				if (channel->ptsRequesting() && pts) {
+					auto &pending = _pendingChannelPts[channel];
+					pending = std::max(pending, pts->v);
+				} else {
+					getChannelDifference(channel);
+				}
 			}
 			applyChannelTopMessageHint(channel, d);
 		}

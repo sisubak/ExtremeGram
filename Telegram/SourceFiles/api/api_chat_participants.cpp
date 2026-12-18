@@ -135,6 +135,7 @@ void ApplyLastList(
 	channel->mgInfo->lastParticipantsStatus
 		= MegagroupInfo::LastParticipantsUpToDate
 			| MegagroupInfo::LastParticipantsOnceReceived;
+	channel->mgInfo->lastParticipantsCount = channel->membersCount();
 
 	auto botStatus = channel->mgInfo->botStatus;
 	for (const auto &p : list) {
@@ -495,8 +496,9 @@ void ChatParticipants::requestLast(not_null<ChannelData*> channel) {
 			LOG(("API Error: "
 				"channels.channelParticipantsNotModified received!"));
 		});
-	}).fail([this, channel] {
+	}).fail([this, channel](const MTP::Error &error) {
 		_participantsRequests.remove(channel);
+		LOG(("ExtremeGram: recent participants request failed: %1").arg(error.type()));
 	}).send();
 
 	_participantsRequests[channel] = requestId;

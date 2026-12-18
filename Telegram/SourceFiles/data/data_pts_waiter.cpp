@@ -46,7 +46,7 @@ void PtsWaiter::checkForWaiting(ChannelData *channel) {
 }
 
 void PtsWaiter::applySkippedUpdates(ChannelData *channel) {
-	if (!_waitingForSkipped) {
+	if (!_waitingForSkipped || _last != _count) {
 		return;
 	}
 
@@ -127,7 +127,7 @@ bool PtsWaiter::updateAndApply(
 	if (!updated(channel, pts, count, updates)) {
 		return false;
 	}
-	if (!_waitingForSkipped || _queue.empty()) {
+	if (!_waitingForSkipped || _queue.empty() || _last != _count) {
 		// Optimization - no need to put in queue and back.
 		_owner->applyUpdatesNoPtsCheck(updates);
 	} else {
@@ -145,7 +145,7 @@ bool PtsWaiter::updateAndApply(
 	if (!updated(channel, pts, count, update)) {
 		return false;
 	}
-	if (!_waitingForSkipped || _queue.empty()) {
+	if (!_waitingForSkipped || _queue.empty() || _last != _count) {
 		// Optimization - no need to put in queue and back.
 		_owner->applyUpdateNoPtsCheck(update);
 	} else {

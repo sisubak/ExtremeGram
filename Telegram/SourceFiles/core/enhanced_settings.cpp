@@ -363,7 +363,7 @@ const DescriptorList &DescriptorData() {
 				"extremegram_online_spam_interval",
 				&tr::lng_extremegram_online_spam_interval,
 				"enhanced/online-spam-interval",
-				{ .minimum = 1, .maximum = std::numeric_limits<int>::max() });
+				{ .minimum = 1000, .maximum = std::numeric_limits<int>::max() });
 			return result;
 		}(),
 		Bool(OptionId::AutisticTelegram,

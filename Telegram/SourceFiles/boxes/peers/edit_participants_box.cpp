@@ -1803,7 +1803,10 @@ void ParticipantsBoxController::loadMoreRows() {
 
 	const auto channel = _peer->asChannel();
 	if (feedMegagroupLastParticipants()) {
-		return;
+		refreshRows();
+		if (_loadRequestId || _allLoaded) {
+			return;
+		}
 	}
 
 	const auto filter = [&] {
@@ -1830,9 +1833,9 @@ void ParticipantsBoxController::loadMoreRows() {
 		MTP_int(perPage),
 		MTP_long(participantsHash)
 	)).done([=](const MTPchannels_ChannelParticipants &result) {
-		auto added = false;
 		const auto firstLoad = !_offset;
 		_loadRequestId = 0;
+		auto added = false;
 
 		auto wasRecentRequest = firstLoad
 			&& (_role == Role::Members || _role == Role::Profile)
@@ -1852,11 +1855,15 @@ void ParticipantsBoxController::loadMoreRows() {
 			}
 			if (const auto size = list.size()) {
 				_offset += size;
+				if (!added && availableCount > 0 && _offset >= availableCount) {
+					_allLoaded = true;
+				}
 			} else {
 				// To be sure - wait for a whole empty result list.
 				_allLoaded = true;
 			}
-		}, [](const MTPDchannels_channelParticipantsNotModified &) {
+		}, [&](const MTPDchannels_channelParticipantsNotModified &) {
+			_allLoaded = true;
 			LOG(("API Error: "
 				"channels.channelParticipantsNotModified received!"));
 		});
@@ -1865,16 +1872,18 @@ void ParticipantsBoxController::loadMoreRows() {
 				channel->mgInfo->adminsLoaded = false;
 			}
 		}
-		if (!firstLoad && !added) {
-			_allLoaded = true;
-		}
 		if (_allLoaded
 			|| (firstLoad && delegate()->peerListFullRowsCount() > 0)) {
 			refreshDescription();
 		}
 		resort();
 		refreshRows();
-	}).fail([this] {
+	}).fail([this](const MTP::Error &error) {
+		LOG(("ExtremeGram: participant page request failed: %1").arg(error.type()));
+		if (!delegate()->peerListFullRowsCount()) {
+			setDescriptionText(tr::lng_unconfirmed_auth_review_failed(tr::now));
+			refreshRows();
+		}
 		_loadRequestId = 0;
 	}).send();
 }
@@ -2738,6 +2747,11 @@ void ParticipantsBoxController::subscribeToCreatorChange(
 }
 
 void ParticipantsBoxController::fullListRefresh() {
+	if (const auto requestId = base::take(_loadRequestId)) {
+		_api.request(requestId).cancel();
+	}
+	_offset = 0;
+	_allLoaded = false;
 	_additional = ParticipantsAdditionalData(_peer, _role);
 
 	while (const auto count = delegate()->peerListFullRowsCount()) {
@@ -2993,6 +3007,7 @@ bool ParticipantsBoxSearchController::loadMoreRows() {
 			mtpRequestId requestId) {
 		searchDone(requestId, result, perPage);
 	}).fail([=](const MTP::Error &error, mtpRequestId requestId) {
+		_queries.erase(requestId);
 		if (_requestId == requestId) {
 			_requestId = 0;
 			_allLoaded = true;
