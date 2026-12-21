@@ -128,7 +128,11 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 		Ui::ForceFullRepaint(this);
 	}, lifetime());
 
+#if defined Q_OS_LINUX || defined Q_OS_WIN
+	setAttribute(Qt::WA_OpaquePaintEvent, !testAttribute(Qt::WA_TranslucentBackground));
+#else
 	setAttribute(Qt::WA_OpaquePaintEvent);
+#endif
 }
 
 void MainWindow::initHook() {

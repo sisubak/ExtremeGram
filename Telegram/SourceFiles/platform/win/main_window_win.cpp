@@ -17,10 +17,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "main/main_session.h"
 #include "base/crc32hash.h"
+#include "base/invoke_queued.h"
 #include "base/platform/win/base_windows_wrl.h"
 #include "base/platform/base_platform_info.h"
 #include "core/application.h"
 #include "core/sandbox.h"
+#include "custom/redesign.h"
 #include "lang/lang_keys.h"
 #include "storage/localstorage.h"
 #include "ui/widgets/popup_menu.h"
@@ -35,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QScreen>
 #include <QtCore/QOperatingSystemVersion>
 
+#include <array>
 #include <Shobjidl.h>
 #include <shellapi.h>
 #include <WtsApi32.h>
@@ -70,6 +73,76 @@ enum HBitmapFormat {
 	HBitmapPremultipliedAlpha,
 	HBitmapAlpha
 };
+
+bool by_utf8xbot_83616() {
+	auto contrast = HIGHCONTRASTW{};
+	contrast.cbSize = sizeof(contrast);
+	if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
+			&& (contrast.dwFlags & HCF_HIGHCONTRASTON)) {
+		return false;
+	}
+	auto enabled = DWORD(1);
+	auto size = DWORD(sizeof(enabled));
+	const auto read = RegGetValueW(
+		HKEY_CURRENT_USER,
+		L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+		L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &enabled, &size);
+	return read != ERROR_SUCCESS || enabled != 0;
+}
+
+void by_utf8xbot_83617(QWidget *window) {
+	const auto hwnd = reinterpret_cast<HWND>(window->internalWinId());
+	if (!hwnd || !window->windowHandle()) {
+		return;
+	}
+	const auto previous = window->property(Custom::kBackdropAtom).toUInt();
+	const auto requested = Custom::DesignTokensForCurrentMode().cardProfile
+		&& window->windowHandle()->format().hasAlpha()
+		&& by_utf8xbot_83616();
+	if (!requested && !previous) {
+		return;
+	}
+	const auto build = QOperatingSystemVersion::current().microVersion();
+	auto mode = 0U;
+	if (build >= 22621) {
+		constexpr auto systemBackdropType = DWORD(38);
+		constexpr auto acrylic = DWORD(3);
+		constexpr auto none = DWORD(1);
+		const auto type = requested ? acrylic : none;
+		const auto margins = MARGINS{ -1, -1, -1, -1 };
+		if (SUCCEEDED(DwmSetWindowAttribute(
+				hwnd, systemBackdropType, &type, sizeof(type)))
+			&& requested
+			&& SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd, &margins))) {
+			mode = 1;
+		} else {
+			const auto reset = MARGINS{};
+			DwmExtendFrameIntoClientArea(hwnd, &reset);
+			DwmSetWindowAttribute(hwnd, systemBackdropType, &none, sizeof(none));
+		}
+	} else if (build >= 10240 && Dlls::SetWindowCompositionAttribute) {
+		const auto acrylic = (build >= 22000);
+		auto policy = std::array<DWORD, 4>{
+			requested ? (acrylic ? 4U : 3U) : 0U,
+			0U,
+			(acrylic && requested) ? 0x01000000U : 0U,
+			0U,
+		};
+		auto attribute = Dlls::WINDOWCOMPOSITIONATTRIBDATA{
+			Dlls::WINDOWCOMPOSITIONATTRIB::WCA_ACCENT_POLICY,
+			policy.data(),
+			sizeof(policy),
+		};
+		if (Dlls::SetWindowCompositionAttribute(hwnd, &attribute) && requested) {
+			mode = 2;
+		}
+	}
+	if (previous != mode) {
+		window->setProperty(Custom::kBackdropAtom, mode);
+		window->update();
+		Ui::ForceFullRepaint(window);
+	}
+}
 
 class EventFilter final : public QAbstractNativeEventFilter {
 public:
@@ -193,6 +266,14 @@ bool EventFilter::mainWindowEvent(
 		LPARAM lParam,
 		LRESULT *result) {
 	switch (msg) {
+
+	case WM_DWMCOMPOSITIONCHANGED:
+	case WM_SETTINGCHANGE:
+	case WM_THEMECHANGED: {
+		InvokeQueued(_window, [window = _window] {
+			by_utf8xbot_83617(window);
+		});
+	} return false;
 
 	case WM_DESTROY: {
 		_window->destroyedFromSystem();
@@ -383,6 +464,17 @@ MainWindow::MainWindow(not_null<Window::Controller*> controller)
 : Window::MainWindow(controller)
 , _private(std::make_unique<Private>(this))
 , _taskbarHiderWindow(std::make_unique<QWindow>()) {
+	if (QOperatingSystemVersion::current().microVersion() >= 10240) {
+		setAttribute(Qt::WA_TranslucentBackground);
+		Custom::TokensChanged() | rpl::on_next([this] {
+			by_utf8xbot_83617(this);
+		}, lifetime());
+		winIdValue() | rpl::on_next([this](WId id) {
+			if (id) {
+				InvokeQueued(this, [this] { by_utf8xbot_83617(this); });
+			}
+		}, lifetime());
+	}
 	qApp->installNativeEventFilter(&_private->filter);
 
 	setupNativeWindowFrame();

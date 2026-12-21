@@ -14,6 +14,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class QPainter;
 class QRect;
+class QWidget;
 
 namespace Window {
 class SessionController;
@@ -22,6 +23,9 @@ class SessionController;
 namespace Custom {
 
 enum class Surface { Canvas, Panel, Header, Composer };
+
+inline constexpr auto kBackdropAtom = "extremegramBackdropAtom";
+[[nodiscard]] bool by_utf8xbot_83614(const QWidget *widget);
 
 void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface);
 void by_utf8xbot_81205(QPainter &p, QRect rect, QColor base, bool active = false);

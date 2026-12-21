@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/sandbox.h"
+#include "custom/redesign.h"
 #include "boxes/contacts_box.h"
 #include "boxes/about_box.h"
 #include "lang/lang_keys.h"
@@ -42,10 +43,97 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <gio/gio.hpp>
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0) \
+	&& !defined DESKTOP_APP_DISABLE_PRIVATE_QT_API \
+	&& defined QT_FEATURE_wayland && QT_CONFIG(wayland) \
+	&& __has_include(<wayland-client.h>) && __has_include(<qpa/qplatformwindow_p.h>)
+#include "platform/linux/components/wayland_backdrop.h"
+#define EXTREMEGRAM_WAYLAND_BACKDROP
+#endif
+
 namespace Platform {
 namespace {
 
 using WorkMode = Core::Settings::WorkMode;
+
+xcb_atom_t by_utf8xbot_83612(xcb_connection_t *connection) {
+	namespace XCB = base::Platform::XCB;
+	using namespace XCB::Library;
+	const auto root = XCB::GetRootWindow(connection);
+	const auto wm = root ? XCB::GetSupportingWMCheck(connection, root) : 0;
+	if (!wm) {
+		return XCB_ATOM_NONE;
+	}
+	const auto atom = XCB::GetAtom(connection, QStringLiteral("_NET_WM_NAME"));
+	const auto reply = XCB::MakeReplyPointer(xcb_get_property_reply(
+		connection,
+		xcb_get_property(connection, false, wm, atom, XCB_ATOM_ANY, 0, 32),
+		nullptr));
+	if (!reply || reply->format != 8) {
+		return XCB_ATOM_NONE;
+	}
+	const auto name = QByteArray(
+		static_cast<const char*>(xcb_get_property_value(reply.get())),
+		xcb_get_property_value_length(reply.get()));
+	if (!name.toLower().startsWith("compiz")) {
+		return XCB_ATOM_NONE;
+	}
+	constexpr char property[] = "_COMPIZ_WM_WINDOW_BLUR";
+	const auto blur = XCB::MakeReplyPointer(xcb_intern_atom_reply(
+		connection,
+		xcb_intern_atom(connection, true, sizeof(property) - 1, property),
+		nullptr));
+	return blur ? blur->atom : XCB_ATOM_NONE;
+}
+
+void by_utf8xbot_83613(QWidget *window) {
+	namespace XCB = base::Platform::XCB;
+	using namespace XCB::Library;
+	if (!window->internalWinId() || !window->windowHandle()) {
+		return;
+	}
+	const auto previous = window->property(Custom::kBackdropAtom).toUInt();
+	const auto requested = Custom::DesignTokensForCurrentMode().cardProfile
+		&& window->windowHandle()->format().hasAlpha();
+	if (!requested && !previous) {
+		return;
+	}
+	const XCB::Connection connection;
+	if (!connection || xcb_connection_has_error(connection)) {
+		return;
+	}
+	const auto id = xcb_window_t(window->internalWinId());
+	auto atom = xcb_atom_t(0);
+	auto kde = false;
+	if (requested) {
+		const auto property = QStringLiteral("_KDE_NET_WM_BLUR_BEHIND_REGION");
+		kde = XCB::IsSupportedByWM(connection, property);
+		atom = kde ? XCB::GetAtom(connection, property) : by_utf8xbot_83612(connection);
+	}
+	if (previous && previous != atom) {
+		const auto removed = XCB::MakeReplyPointer(xcb_get_property_reply(
+			connection,
+			xcb_get_property(connection, true, id, previous, XCB_ATOM_ANY, 0, 2),
+			nullptr));
+	}
+	if (atom) {
+		const uint32_t values[] = { 4, 0 };
+		const auto error = XCB::MakeErrorPointer(xcb_request_check(
+			connection,
+			xcb_change_property_checked(
+				connection, XCB_PROP_MODE_REPLACE, id, atom,
+				kde ? XCB_ATOM_CARDINAL : XCB_ATOM_INTEGER,
+				32, kde ? 0 : 2, values)));
+		if (error) {
+			atom = 0;
+		}
+	}
+	if (atom != previous) {
+		window->setProperty(Custom::kBackdropAtom, uint(atom));
+		window->update();
+		Ui::ForceFullRepaint(window);
+	}
+}
 
 void XCBSkipTaskbar(QWindow *window, bool skip) {
 	using namespace base::Platform::XCB::Library;
@@ -134,6 +222,27 @@ void ForceDisabled(QAction *action, bool disabled) {
 
 MainWindow::MainWindow(not_null<Window::Controller*> controller)
 : Window::MainWindow(controller) {
+	if (IsX11()) {
+		setAttribute(Qt::WA_TranslucentBackground);
+		Custom::TokensChanged() | rpl::on_next([this] {
+			by_utf8xbot_83613(this);
+		}, lifetime());
+	}
+#ifdef EXTREMEGRAM_WAYLAND_BACKDROP
+	if (IsWayland()) {
+		setAttribute(Qt::WA_TranslucentBackground);
+		const auto backdrop = new by_utf8xbot_83618(this);
+		Custom::TokensChanged() | rpl::on_next([=] {
+			backdrop->by_utf8xbot_83619();
+		}, lifetime());
+		events() | rpl::on_next([=](not_null<QEvent*> event) {
+			if (event->type() == QEvent::Show || event->type() == QEvent::Hide
+				|| event->type() == QEvent::WinIdChange) {
+				backdrop->by_utf8xbot_83619();
+			}
+		}, lifetime());
+	}
+#endif
 }
 
 void MainWindow::workmodeUpdated(Core::Settings::WorkMode mode) {
@@ -516,6 +625,9 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *evt) {
 				updateGlobalMenu();
 			}
 		}
+	} else if (obj == this && (t == QEvent::Show
+			|| (t == QEvent::WinIdChange && isVisible())) && IsX11()) {
+		by_utf8xbot_83613(this);
 	} else if (obj == this && t == QEvent::Paint) {
 		if (!_exposed) {
 			_exposed = true;

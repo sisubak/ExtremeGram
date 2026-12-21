@@ -24,7 +24,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include <optional>
-#include <tuple>
 
 namespace Custom {
 namespace {
@@ -107,6 +106,12 @@ DesignTokens DesignTokensForCurrentMode() {
 	return *cachedTokens;
 }
 
+bool by_utf8xbot_83614(const QWidget *widget) {
+	return widget
+		&& DesignTokensForCurrentMode().cardProfile
+		&& widget->window()->property(kBackdropAtom).toUInt() != 0;
+}
+
 void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 	const auto tokens = DesignTokensForCurrentMode();
 	if (!tokens.chatListCards || rect.isEmpty()) {
@@ -127,51 +132,15 @@ void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 		return;
 	}
 
-	const auto wallpaper = Window::Theme::Background();
-	if (!wallpaper) { p.fillRect(rect, base); return; }
-	const auto &source = wallpaper->prepared();
-	const auto gradient = wallpaper->gradientForFill();
-	const auto color = wallpaper->colorForFill();
-	const auto key = std::make_tuple(source.cacheKey(), gradient.cacheKey(),
-		color ? color->rgba() : 0U, tokens.accent.rgba());
-	static auto previous = key;
-	static auto texture = QImage();
-	if (previous != key || texture.isNull()) {
-		previous = key;
-		texture = QImage(288, 180, QImage::Format_ARGB32_Premultiplied);
-		texture.fill(color.value_or(tokens.accent));
-		{
-			auto brush = QPainter(&texture);
-			if (!gradient.isNull()) brush.drawImage(texture.rect(), gradient);
-			if (!source.isNull()) {
-				brush.setOpacity(gradient.isNull() ? 1. : .32);
-				brush.drawImage(texture.rect(), source);
-			}
-			auto glow = QLinearGradient(0., 0., 246., 180.);
-			auto accent = tokens.accent;
-			accent.setAlpha(78);
-			glow.setColorAt(0., accent);
-			accent.setAlpha(14);
-			glow.setColorAt(.65, accent);
-			glow.setColorAt(1., Qt::transparent);
-			brush.setOpacity(1.);
-			brush.fillRect(texture.rect(), glow);
-		}
-		Frost::by_utf8xbot_81201(texture, 9);
+	if (by_utf8xbot_83614(dynamic_cast<QWidget*>(p.device()))) {
+		const auto alpha = canvas ? 98
+			: surface == Surface::Panel ? (dark ? 159 : 185)
+			: (dark ? 194 : 208);
+		base.setAlpha(alpha);
+		Frost::by_utf8xbot_83615(p, rect, base);
+	} else {
+		p.fillRect(rect, base);
 	}
-	p.save();
-	p.setClipRect(rect, Qt::IntersectClip);
-	auto destination = QRectF(rect);
-	if (const auto widget = dynamic_cast<QWidget*>(p.device())) {
-		const auto top = widget->window();
-		destination = p.worldTransform().inverted().mapRect(
-			QRectF(-widget->mapTo(top, QPoint()), top->size()));
-	}
-	p.setRenderHint(QPainter::SmoothPixmapTransform);
-	p.drawImage(destination, texture);
-	base.setAlpha(canvas ? 108 : dark ? 207 : 216);
-	p.fillRect(rect, base);
-	p.restore();
 	if (surface == Surface::Header) {
 		const auto inset = style::ConvertScale(4);
 		Frost::by_utf8xbot_81203(p, rect.adjusted(inset, inset, -inset, -inset),

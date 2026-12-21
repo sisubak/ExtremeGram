@@ -644,6 +644,10 @@ Widget::Widget(
 		const auto design = Custom::DesignTokensForCurrentMode();
 		if (!design.chatListCards) return;
 		auto p = QPainter(_scroll.data());
+		if (Custom::by_utf8xbot_83614(_scroll.data())) {
+			Custom::by_utf8xbot_81204(p, clip, st::dialogsBg->c, Custom::Surface::Panel);
+			return;
+		}
 		p.fillRect(clip, Custom::Frost::by_utf8xbot_83601(
 			_scroll->width(), st::dialogsBg->c, design.accent, design.minimalProfile));
 	}, _scroll->lifetime());
@@ -1357,6 +1361,10 @@ void Widget::updateCommunityAddChatButton() {
 	const auto placeholder = _communityAddChatPlaceholder.get();
 	placeholder->paintOn([placeholder](QPainter &p) {
 		const auto design = Custom::DesignTokensForCurrentMode();
+		if (Custom::by_utf8xbot_83614(placeholder)) {
+			Custom::by_utf8xbot_81204(p, placeholder->rect(), st::dialogsBg->c, Custom::Surface::Panel);
+			return;
+		}
 		p.fillRect(placeholder->rect(), design.chatListCards
 			? Custom::Frost::by_utf8xbot_83601(placeholder->width(), st::dialogsBg->c,
 				design.accent, design.minimalProfile)
@@ -2633,10 +2641,9 @@ QPixmap Widget::grabForChatsFilterSlide() {
 	if (!hidden) {
 		_scrollToTop->hide();
 	}
-	auto result = Ui::GrabOpaque(
-		_scroll.data(),
-		_scroll->rect(),
-		st::dialogsBg->c);
+	auto result = Custom::by_utf8xbot_83614(this)
+		? Ui::GrabWidget(_scroll.data())
+		: Ui::GrabOpaque(_scroll.data(), _scroll->rect(), st::dialogsBg->c);
 	if (!hidden) {
 		_scrollToTop->show();
 	}
@@ -2661,7 +2668,11 @@ void Widget::startChatsFilterSlide(
 	animation->setPixmaps(std::move(wasCache), std::move(nowCache));
 	animation->setDuration(duration);
 	canvas->paintOn([=](QPainter &p) {
-		p.fillRect(canvas->rect(), st::dialogsBg);
+		if (Custom::by_utf8xbot_83614(canvas)) {
+			Custom::Frost::by_utf8xbot_83615(p, canvas->rect(), Qt::transparent);
+		} else {
+			p.fillRect(canvas->rect(), st::dialogsBg);
+		}
 		animation->paintContents(p);
 	});
 	canvas->show();
@@ -5607,9 +5618,16 @@ void Widget::paintEvent(QPaintEvent *e) {
 	const auto bg = design.chatListCards
 		? Custom::Frost::by_utf8xbot_83601(width(), st::dialogsBg->c, design.accent, design.minimalProfile)
 		: anim::brush(st::dialogsBg, st::dialogsBgOver, _childListShown.current());
+	const auto paintPanel = [&](QRect area) {
+		if (Custom::by_utf8xbot_83614(this)) {
+			Custom::by_utf8xbot_81204(p, area, st::dialogsBg->c, Custom::Surface::Panel);
+		} else {
+			p.fillRect(area, bg);
+		}
+	};
 	auto above = QRect(0, 0, width(), _scroll->y());
 	if (above.intersects(r)) {
-		p.fillRect(above.intersected(r), bg);
+		paintPanel(above.intersected(r));
 	}
 
 	auto belowTop = _scroll->y() + _scroll->height();
@@ -5626,7 +5644,7 @@ void Widget::paintEvent(QPaintEvent *e) {
 			+ suggestionsSkip;
 		const auto aboveBottom = above.y() + above.height();
 		if (top > aboveBottom) {
-			p.fillRect(0, aboveBottom, width(), top - aboveBottom, bg);
+			paintPanel(QRect(0, aboveBottom, width(), top - aboveBottom));
 		}
 		p.drawPixmapLeft(0, top, width(), _widthAnimationCache);
 		belowTop = top
@@ -5635,7 +5653,7 @@ void Widget::paintEvent(QPaintEvent *e) {
 
 	auto below = QRect(0, belowTop, width(), height() - belowTop);
 	if (below.intersects(r)) {
-		p.fillRect(below.intersected(r), bg);
+		paintPanel(below.intersected(r));
 	}
 }
 

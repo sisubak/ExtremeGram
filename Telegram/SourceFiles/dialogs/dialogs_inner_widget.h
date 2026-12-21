@@ -686,6 +686,7 @@ private:
 	not_null<const style::DialogRow*> _st;
 	mutable std::unique_ptr<Ui::TopicJumpCache> _topicJumpCache;
 	base::flat_map<uint64, CachedRow> _cachedRows;
+	bool _backdrop = false;
 	Ui::RowsScrollCache _rowsScrollCache{[this] {
 		_cachedRows.clear();
 		update();

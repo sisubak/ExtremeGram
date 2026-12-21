@@ -35,6 +35,42 @@ int main(int argc, char **argv) {
 	}
 
 	for (const auto scale : { 1, 2 }) {
+		auto layer = QImage(60 * scale, 32 * scale, QImage::Format_ARGB32_Premultiplied);
+		layer.setDevicePixelRatio(scale);
+		layer.fill(Qt::black);
+		const auto panel = QRect(0, 0, 60, 32);
+		const auto tint = QColor(27, 30, 44, 159);
+		{
+			auto painter = QPainter(&layer);
+			by_utf8xbot_83615(painter, panel, tint);
+			painter.fillRect(0, 0, 8, 8, Qt::white);
+		}
+		const auto before = layer.copy();
+		{
+			auto painter = QPainter(&layer);
+			painter.setClipRect(11, 3, 25, 16);
+			painter.setOpacity(.4);
+			for (auto i = 0; i != 20; ++i) {
+				by_utf8xbot_83615(painter, panel, tint);
+			}
+			assert(painter.compositionMode() == QPainter::CompositionMode_SourceOver);
+			assert(painter.opacity() == .4);
+		}
+		assert(layer == before);
+		assert(qAlpha(layer.pixel(18 * scale, 9 * scale)) == tint.alpha());
+		const auto composite = [&](QColor background) {
+			auto result = layer.copy();
+			auto painter = QPainter(&result);
+			painter.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+			painter.fillRect(panel, background);
+			painter.end();
+			assert(result.pixelColor(3 * scale, 3 * scale) == QColor(Qt::white));
+			return result.pixelColor(18 * scale, 9 * scale);
+		};
+		const auto warm = composite(Qt::red);
+		const auto cool = composite(Qt::blue);
+		assert(warm.red() > cool.red());
+		assert(warm.blue() < cool.blue());
 		for (const auto ultra : { false, true }) {
 			for (const auto &base : { QColor(27, 38, 49), QColor(245, 245, 245) }) {
 				const auto accent = QColor(72, 162, 230);

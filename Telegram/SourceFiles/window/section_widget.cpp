@@ -345,6 +345,11 @@ void SectionWidget::PaintBackground(
 		not_null<Ui::ChatTheme*> theme,
 		not_null<QWidget*> widget,
 		QRect clip) {
+	if (Custom::by_utf8xbot_83614(widget)) {
+		auto p = QPainter(widget);
+		Custom::by_utf8xbot_81204(p, clip, st::dialogsBg->c, Custom::Surface::Panel);
+		return;
+	}
 	if (const auto id = theme->background().giftId) {
 		const auto fillHeight = controller->content()->height();
 		const auto fill = QSize(widget->width(), fillHeight);
@@ -373,10 +378,10 @@ void SectionWidget::PaintBackground(
 		clip,
 		controller->isGifPausedAtLeastFor(GifPauseReason::Any));
 	const auto design = Custom::DesignTokensForCurrentMode();
-	if (design.chatListCards && !clip.isEmpty()) {
+	if (design.minimalProfile && !clip.isEmpty()) {
 		auto p = QPainter(widget);
 		p.setClipRect(clip);
-		p.setOpacity(design.cardProfile ? .74 : .93);
+		p.setOpacity(.93);
 		Custom::by_utf8xbot_81204(p, widget->rect(), st::historyReplyBg->c, Custom::Surface::Panel);
 	}
 }

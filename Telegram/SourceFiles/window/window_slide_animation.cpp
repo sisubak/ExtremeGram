@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/components/frost.h"
 #include "custom/redesign.h"
 #include <QtGui/QPainterPath>
+#include <QtWidgets/QWidget>
 #include "styles/style_basic.h"
 
 #include <algorithm>
@@ -28,8 +29,12 @@ void SlideAnimation::paintContents(QPainter &p) const {
 
 	const auto slideLeft = (_direction == SlideDirection::FromLeft);
 	const auto progress = _animation.value(slideLeft ? 0. : 1.);
+	const auto backdrop = Custom::by_utf8xbot_83614(dynamic_cast<QWidget*>(p.device()));
 	if (Custom::Animations::by_utf8xbot_58742()) {
 		p.save();
+		if (backdrop) {
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+		}
 		p.drawPixmap(0, 0, _cacheUnder);
 		p.setOpacity(p.opacity() * progress);
 		p.drawPixmap(0, 0, _cacheOver);
@@ -46,6 +51,9 @@ void SlideAnimation::paintContents(QPainter &p) const {
 			* std::min(size.width() * .18, double(style::ConvertScale(112)));
 		const auto inset = style::ConvertScale(12) * (1. - std::min(1., eased));
 		p.save();
+		if (backdrop) {
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+		}
 		p.drawPixmap(0, 0, outgoing);
 		p.setOpacity(p.opacity() * std::clamp(t * 3.8, 0., 1.));
 		p.translate(shift, 0.);

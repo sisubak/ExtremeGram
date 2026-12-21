@@ -1192,6 +1192,15 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 	if (!_savedSublists && _controller->contentOverlapped(this, e)) {
 		return;
 	}
+	const auto backdrop = Custom::by_utf8xbot_83614(this);
+	if (_backdrop != backdrop) {
+		_backdrop = backdrop;
+		_rowsScrollCache.clear();
+		_cachedRows.clear();
+	}
+	if (backdrop) {
+		Custom::by_utf8xbot_81204(p, e->rect(), st::dialogsBg->c, Custom::Surface::Panel);
+	}
 	const auto activeEntry = _controller->activeChatEntryCurrent();
 	const auto videoPaused = _controller->isGifPausedAtLeastFor(
 		Window::GifPauseReason::Any);
@@ -1395,11 +1404,15 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 						? history->peer->userpicUniqueKey(
 							row->userpicView())
 						: std::pair<uint64, uint64>();
-					if (!cached.badge.isEmpty()) {
+					if (backdrop) {
+						q.setCompositionMode(QPainter::CompositionMode_Clear);
+						q.fillRect(cached.preview, Qt::transparent);
+						q.fillRect(cached.badge, Qt::transparent);
+					} else if (!cached.badge.isEmpty()) {
 						q.fillRect(cached.badge, context.currentBg);
 					}
 					_cachedRows[cacheKey] = std::move(cached);
-				});
+				}, backdrop);
 			paintCachedRowOverlays(p, row, cacheKey, context);
 		} else {
 			Ui::RowPainter::Paint(p, row, videoUserpic, context);
@@ -2205,6 +2218,9 @@ void InnerWidget::paintPeerSearchResult(
 }
 
 QBrush InnerWidget::currentBg() const {
+	if (_backdrop) {
+		return QBrush(Qt::transparent);
+	}
 	const auto design = Custom::DesignTokensForCurrentMode();
 	if (design.chatListCards) {
 		return Custom::Frost::by_utf8xbot_83601(width(), st::dialogsBg->c,
@@ -4022,12 +4038,17 @@ void InnerWidget::paintAnimatedPreview(
 		return;
 	}
 	if (cached.band.size() != size || cached.band.devicePixelRatio() != ratio) {
-		cached.band = QImage(size, QImage::Format_RGB32);
+		cached.band = QImage(size, _backdrop
+			? QImage::Format_ARGB32_Premultiplied
+			: QImage::Format_RGB32);
 		cached.band.setDevicePixelRatio(ratio);
 		cached.bandDirty = true;
 	}
 	if (cached.bandDirty) {
 		cached.bandDirty = false;
+		if (_backdrop) {
+			cached.band.fill(Qt::transparent);
+		}
 		auto q = Painter(&cached.band);
 		q.setInactive(p.inactive());
 		q.translate(-geometry.topLeft());

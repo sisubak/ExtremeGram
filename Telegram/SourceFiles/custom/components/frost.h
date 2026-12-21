@@ -55,6 +55,14 @@ inline double by_utf8xbot_81202(double distance, double t) {
 		* (std::cos(7.8 * t) + 7.6 / 7.8 * std::sin(7.8 * t)));
 }
 
+inline void by_utf8xbot_83615(QPainter &p, QRect rect, QColor tint) {
+	p.save();
+	p.setOpacity(1.);
+	p.setCompositionMode(QPainter::CompositionMode_Source);
+	p.fillRect(rect, tint);
+	p.restore();
+}
+
 inline QBrush by_utf8xbot_83601(int width, QColor base, QColor accent, bool ultra) {
 	const auto dark = base.lightness() < 130;
 	if (ultra) return QBrush(dark ? QColor(46, 46, 48) : QColor(246, 246, 248));
