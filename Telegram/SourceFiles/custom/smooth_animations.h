@@ -51,15 +51,13 @@ namespace Custom::Animations {
 struct PaintTransform {
 	float64 opacity = 1.0;
 	float64 translateY = 0.0;
-	float64 scale = 1.0;
 };
 
 [[nodiscard]] inline PaintTransform ComputeMessageAppear(float64 rawProgress) {
 	const auto eased = CubicSmoothOut(1.0, rawProgress);
 	return PaintTransform{
 		.opacity = std::clamp(0.25 + eased * 0.75, 0.0, 1.0),
-		.translateY = (1.0 - eased) * 14.0,
-		.scale = 0.985 + 0.015 * eased,
+		.translateY = (1.0 - eased) * 8.0,
 	};
 }
 
@@ -68,7 +66,6 @@ void NotifyMessageAdded(not_null<HistoryItem*> item, Fn<void()> repaint);
 void ApplyElementPaintTransform(
 	QPainter &p,
 	not_null<const HistoryView::Element*> view,
-	QRect clipRect,
 	Fn<void()> paintBody);
 
 } // namespace Custom::Animations

@@ -2991,37 +2991,41 @@ void MainWidget::updateControlsGeometry() {
 	const auto tokens = Custom::DesignTokensForCurrentMode();
 	const auto panels = isOneColumn() ? 1 : _thirdSection ? 3 : 2;
 	const auto split = tokens.chatListCards;
-	if (_panelCount != panels) {
-		const auto animate = _panelCount && split && !Custom::Animations::by_utf8xbot_58742()
+	const auto targetGap = split ? style::ConvertScale(
+		panels == 1 ? (tokens.cardProfile ? 6 : 4)
+		: panels == 3 ? (tokens.cardProfile ? 10 : 5)
+		: (tokens.cardProfile ? 12 : 6)) : 0;
+	if (_panelCount != panels || _panelTarget != targetGap) {
+		const auto from = _panelMotion.value(_panelTarget);
+		const auto animate = _panelCount && split && from != targetGap
+			&& !Custom::Animations::by_utf8xbot_58742()
 			&& EnhancedSettings::Get(EnhancedSettings::Option::SmoothInterfaceAnimations);
 		_panelCount = panels;
+		_panelTarget = targetGap;
 		_panelMotion.stop();
 		if (animate) {
 			_panelMotion.start([=] {
 				updateControlsGeometry();
-				update();
-			}, 0., 1., 410, Custom::Frost::by_utf8xbot_81202);
+			}, from, targetGap, 250, Custom::Frost::by_utf8xbot_81202);
 		}
 	}
-	const auto progress = _panelMotion.value(1.);
-	const auto gap = split ? int(std::round(style::ConvertScale(
-		panels == 1 ? (tokens.cardProfile ? 6 : 4) : (tokens.cardProfile ? 12 : 6)) * progress)) : 0;
+	const auto gap = std::clamp(int(std::round(_panelMotion.value(targetGap))),
+		0, std::max(0, (height() - mainSectionTop) / 2));
 	const auto thirdWidth = _thirdSection ? _thirdColumnWidth : 0;
 	const auto spare = std::max(0, width() - dialogsWidth - thirdWidth - st::columnMinimalWidthMain);
 	_panelGap = std::min(gap, spare / 2);
 	const auto leftGap = std::min(gap, std::max(0, (dialogsWidth - st::columnMinimalWidthLeft) / 2));
 	const auto railSpace = dialogsWidth - st::columnMinimalWidthLeft
 		- 3 * style::ConvertScale(tokens.cardProfile ? 13 : 7);
-	const auto targetRailWidth = (panels > 1 && split && height() > style::ConvertScale(260)
+	const auto railWidth = (panels > 1 && split && height() > style::ConvertScale(260)
 		&& railSpace >= style::ConvertScale(54) && _navigationRail)
 		? style::ConvertScale(tokens.cardProfile && railSpace >= style::ConvertScale(148) ? 148 : 54)
 		: 0;
-	const auto railWidth = int(std::round(targetRailWidth * std::min(progress, 1.)));
 	if (_navigationRail) {
 		const auto railHeight = tokens.cardProfile ? style::ConvertScale(230) : height() - 2 * gap;
-		const auto railX = leftGap + railWidth - targetRailWidth;
-		_navigationRail->setGeometry(rtl() ? width() - railX - targetRailWidth : railX,
-			(height() - railHeight) / 2, targetRailWidth, railHeight);
+		const auto railX = leftGap;
+		_navigationRail->setGeometry(rtl() ? width() - railX - railWidth : railX,
+			(height() - railHeight) / 2, railWidth, railHeight);
 		_navigationRail->setVisible(railWidth > 0 && !_showAnimation);
 	}
 	if (isOneColumn()) {
@@ -3067,7 +3071,7 @@ void MainWidget::updateControlsGeometry() {
 				width() - thirdSectionWidth,
 				thirdSectionTop + gap,
 				thirdSectionWidth - inset,
-				height() - thirdSectionTop - 2 * gap);
+				std::max(0, height() - thirdSectionTop - 2 * gap));
 		}
 		const auto shadowTop = _controller->window().verticalShadowTop();
 		const auto shadowHeight = height() - shadowTop;
@@ -3141,9 +3145,11 @@ void MainWidget::updateControlsGeometry() {
 			}
 			return;
 		}
-		if (!widget->property("extremegramRounded").toBool()) {
-			widget->setProperty("extremegramRounded", true);
-		}
+		if (widget->property("extremegramRounded").toInt() == radius
+			&& widget->property("extremegramMaskSize").toSize() == widget->size()
+			&& !widget->mask().isEmpty()) return;
+		widget->setProperty("extremegramRounded", radius);
+		widget->setProperty("extremegramMaskSize", widget->size());
 		auto path = QPainterPath();
 		path.addRoundedRect(widget->rect(), radius, radius);
 		const auto shape = QRegion(path.toFillPolygon().toPolygon());

@@ -69,6 +69,13 @@ PluginPythonResult PythonDispatch(
 	const QString &event,
 	const PluginPythonEvent &data);
 void PythonNotifyItem(not_null<HistoryItem*> item);
+struct DesktopMenuItem {
+	QString label;
+	int priority = 0;
+	Fn<void()> invoke;
+};
+
+std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item = nullptr);
 QString PythonLastError();
 
 } // namespace Plugins

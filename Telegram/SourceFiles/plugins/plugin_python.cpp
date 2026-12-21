@@ -12,6 +12,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "plugins/components/type_flow.h"
 #include "plugins/plugin_pyshims.h"
 
+#include "base/weak_ptr.h"
 #include "core/application.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
@@ -1336,6 +1337,67 @@ void PythonNotifyItem(not_null<HistoryItem*> item) {
 #else
 	Q_UNUSED(item);
 #endif
+}
+
+std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item) {
+	auto result = std::vector<DesktopMenuItem>();
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (!gRuntime || !gRuntime->started || gRuntime->plugins.empty()) return result;
+	const auto lock = GilLock();
+	const auto message = (item != nullptr);
+	const auto call = [=](PyObject *instance, QByteArray token, QByteArray context) {
+		const auto value = PyObject_CallMethod(instance, "by_utf8xbot_86243",
+			"iss", int(message), token.constData(), context.constData());
+		if (!value) {
+			LogError(u"Plugin menu"_q);
+			return QJsonArray();
+		}
+		const auto text = FromPyObject(value);
+		Py_DECREF(value);
+		return QJsonDocument::fromJson(text.toUtf8()).array();
+	};
+	for (const auto &[id, plugin] : gRuntime->plugins) {
+		if (!plugin->loaded || !plugin->instance) continue;
+		const auto entries = call(plugin->instance, {}, {});
+		for (const auto &entry : entries) {
+			const auto row = entry.toArray();
+			if (row.size() != 3 || row.at(0).toString().isEmpty()) continue;
+			const auto token = row.at(0).toString().toUtf8();
+			const auto owner = id;
+			const auto fullId = item ? item->fullId() : FullMsgId();
+			const auto weak = base::make_weak(item ? &item->history()->session() : nullptr);
+			result.push_back({
+				.label = owner.left(24) + u" · "_q + row.at(1).toString().left(64),
+				.priority = row.at(2).toInt(),
+				.invoke = [=] {
+					if (!gRuntime || !gRuntime->started) return;
+					const auto lock = GilLock();
+					const auto it = gRuntime->plugins.find(owner);
+					if (it == gRuntime->plugins.end() || !it->second->loaded
+						|| !it->second->instance) return;
+					auto context = QJsonObject();
+					if (message) {
+						const auto session = weak.get();
+						if (!session) return;
+						const auto current = session->data().message(fullId);
+						if (!current) return;
+						context.insert(u"account"_q, AccountIndex(session));
+						context.insert(u"peer_id"_q, QString::number(qint64(current->history()->peer->id.value)));
+						context.insert(u"message_id"_q, QString::number(qint64(current->id.bare)));
+						context.insert(u"text"_q, current->originalText().text);
+					}
+					call(it->second->instance, token, QJsonDocument(context).toJson(QJsonDocument::Compact));
+				},
+			});
+		}
+	}
+	std::stable_sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
+		return a.priority > b.priority;
+	});
+#else
+	Q_UNUSED(item);
+#endif
+	return result;
 }
 
 QString PythonLastError() {

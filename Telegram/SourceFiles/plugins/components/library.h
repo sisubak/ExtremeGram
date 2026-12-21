@@ -77,7 +77,7 @@ void by_utf8xbot_82411(Panel box, PluginInfo info) {
 
 void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 	const auto file = QFileInfo(path);
-	if (!file.isFile() || file.isSymLink() || file.suffix() != u"plugin"_q
+	if (!file.isFile() || file.isSymLink() || file.suffix().toLower() != u"plugin"_q
 		|| file.size() <= 0 || file.size() > 64 * 1024 * 1024) {
 		box->showToast(u"Выберите файл .plugin размером до 64 МБ."_q);
 		return;
@@ -93,7 +93,7 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 		return;
 	}
 	const auto info = by_utf8xbot_82407(path);
-	if (!info.error.isEmpty() || info.id.isEmpty() || info.id != SanitizeId(info.id)) {
+	if (!info.error.isEmpty() || info.id.isEmpty() || info.id.startsWith(u"."_q) || info.id != SanitizeId(info.id)) {
 		box->showToast(info.error.isEmpty() ? u"Недопустимый ID плагина."_q : info.error.left(240));
 		return;
 	}
@@ -104,7 +104,7 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 		box->showToast(u"Этот ID занят библиотекой."_q);
 		return;
 	}
-	const auto dest = update ? existing->path : QDir(Directory()).filePath(file.fileName());
+	const auto dest = update ? existing->path : QDir(Directory()).filePath(info.id + u".plugin"_q);
 	if ((!update && QFileInfo::exists(dest)) || QFileInfo(dest).isSymLink()) {
 		box->showToast(u"Имя файла уже занято."_q);
 		return;
@@ -214,7 +214,7 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 				change();
 			} else {
 				by_utf8xbot_83609(box, u"Включить плагин?"_q,
-					u"Плагин выполняется с правами клиента и может читать и отправлять сообщения."_q,
+					u"Плагин выполняется с правами клиента, может читать и отправлять сообщения и добавлять кнопки в меню. Включайте только плагины из доверенных источников."_q,
 					u"Включить"_q, change);
 			}
 		});
@@ -250,7 +250,7 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 }
 
-void by_utf8xbot_83611(Panel box) {
+void by_utf8xbot_83611(Panel box, QString importPath) {
 	by_utf8xbot_83603(box, tr::lng_extremegram_plugins(tr::now));
 	const auto layout = box->verticalLayout();
 	const auto search = by_utf8xbot_83606(box, u"Название, автор или ID"_q);
@@ -288,17 +288,27 @@ void by_utf8xbot_83611(Panel box) {
 		search->setText(id);
 		*filter = 0;
 		refresh();
+		const auto found = std::find_if(gPlugins.begin(), gPlugins.end(),
+			[&](const auto &info) { return info.id == id; });
+		if (found != gPlugins.end()) {
+			box->getDelegate()->show(Box(by_utf8xbot_83610, PluginInfo(*found), Fn<void()>(refresh)));
+		} else {
+			box->showToast(u"Не удалось загрузить добавленный плагин."_q);
+		}
 	});
 	search->changes() | rpl::on_next([=] { refresh(); }, search->lifetime());
 	filter->value() | rpl::on_next([=](int) { refresh(); }, box->lifetime());
 	if (PythonAvailable()) {
+		if (!importPath.isEmpty()) {
+			crl::on_main(box, [=] { by_utf8xbot_82410(box, importPath, imported); });
+		}
 		by_utf8xbot_83604(layout, u"Добавить файл .plugin"_q, &st::menuIconAdd, [=] {
 			FileDialog::GetOpenPath(box.get(), tr::lng_extremegram_plugin_import(tr::now),
 				u"exteraGram (*.plugin)"_q, crl::guard(box, [=](FileDialog::OpenResult &&result) {
 					if (!result.paths.isEmpty()) by_utf8xbot_82410(box, result.paths.front(), imported);
 				}));
 		});
-		by_utf8xbot_83605(layout, u"Можно перетащить файл в это окно. Перед добавлением проверим совместимость."_q);
+		by_utf8xbot_83605(layout, u"Перетащите файл сюда или выберите «Добавить плагин» в меню документа в чате. Перед установкой проверим совместимость."_q);
 		box->setAcceptDrops(true);
 		base::install_event_filter(box, [=](not_null<QEvent*> event) {
 			using Result = base::EventFilterResult;
@@ -307,7 +317,7 @@ void by_utf8xbot_83611(Panel box) {
 			const auto urls = drop->mimeData()->urls();
 			if (urls.size() != 1 || !urls.front().isLocalFile()) return Result::Continue;
 			const auto path = urls.front().toLocalFile();
-			if (!path.endsWith(u".plugin"_q)) return Result::Continue;
+			if (!path.endsWith(u".plugin"_q, Qt::CaseInsensitive)) return Result::Continue;
 			drop->setDropAction(Qt::CopyAction);
 			drop->accept();
 			if (event->type() == QEvent::Drop) by_utf8xbot_82410(box, path, imported);

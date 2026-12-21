@@ -19,6 +19,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
+#include "plugins/plugin_manager.h"
+#include "plugins/plugin_python.h"
+#include <crl/crl_on_main.h>
 #include "ui/toast/toast.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -46,6 +49,38 @@ void AddSaveDocumentAction(
 	const auto inProfile = savedMusic->has(document);
 	const auto &ripple = st::defaultDropdownMenu.menu.ripple;
 	const auto duration = ripple.hideDuration;
+	if (document->filename().endsWith(u".plugin"_q, Qt::CaseInsensitive)
+		&& document->size > 0 && document->size <= 64 * 1024 * 1024
+		&& !document->forbidsFileSave() && !item->isSending() && Plugins::PythonAvailable()) {
+		const auto open = Fn<void()>(crl::guard(controller, [=] {
+			const auto path = document->filepath(true);
+			if (path.isEmpty()) {
+				if (!document->cancelled()) show->showToast(u"Не удалось скачать плагин."_q);
+				return;
+			}
+			Plugins::ShowManager(controller, path);
+		}));
+		const auto started = Fn<void()>(crl::guard(controller, [=] {
+			if (!document->loading()) {
+				open();
+				return;
+			}
+			document->owner().documentLoadProgress(
+			) | rpl::filter([=](not_null<DocumentData*> changed) {
+				return changed == document && !document->loading();
+			}) | rpl::take(1) | rpl::on_next([=] {
+				crl::on_main(controller, [=] { open(); });
+			}, controller->lifetime());
+		}));
+		addAction(u"Добавить плагин"_q, base::fn_delayed(duration, controller, [=] {
+			if (document->loading() || !document->filepath(true).isEmpty()) {
+				started();
+			} else {
+				DocumentSaveClickHandler::SaveAndTrack(contextId, document,
+					DocumentSaveClickHandler::Mode::ToFile, started);
+			}
+		}), &st::menuIconBot);
+	}
 	const auto saveAs = base::fn_delayed(duration, controller, [=] {
 		DocumentSaveClickHandler::SaveAndTrack(
 			contextId,

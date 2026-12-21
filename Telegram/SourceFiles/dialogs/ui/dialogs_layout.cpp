@@ -506,11 +506,15 @@ void PaintRow(
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
 	const auto tokens = Custom::DesignTokensForCurrentMode();
-	if (!tokens.chatListCards || swipeTranslation) {
+	if (!tokens.chatListCards) {
 		p.fillRect(geometry, bg);
 	} else {
 		const auto base = st::dialogsBg->c;
-		p.fillRect(geometry, context.currentBg);
+		if (swipeTranslation) {
+			p.fillRect(geometry, base);
+		} else {
+			p.fillRect(geometry, context.currentBg);
+		}
 		const auto inset = style::ConvertScale(tokens.cardProfile ? 4 : 3);
 		const auto gap = style::ConvertScale(2);
 		const auto card = geometry.adjusted(inset, gap, -inset, -gap);
@@ -1557,9 +1561,19 @@ void PaintCollapsedRow(
 		const QString &text,
 		int unread,
 		const PaintContext &context) {
-	p.fillRect(
-		QRect{ 0, 0, context.width, st::dialogsImportantBarHeight },
-		context.selected ? st::dialogsBgOver : context.currentBg);
+	const auto area = QRect(0, 0, context.width, st::dialogsImportantBarHeight);
+	const auto design = Custom::DesignTokensForCurrentMode();
+	if (design.chatListCards) {
+		p.fillRect(area, context.currentBg);
+		const auto inset = style::ConvertScale(design.cardProfile ? 4 : 3);
+		const auto gap = style::ConvertScale(2);
+		auto tint = design.accent;
+		tint.setAlpha(context.selected ? 45 : 18);
+		Custom::Frost::by_utf8xbot_81203(p, area.adjusted(inset, gap, -inset, -gap),
+			tint, style::ConvertScale(std::min(design.radiusId, 13)), false, design.minimalProfile);
+	} else {
+		p.fillRect(area, context.selected ? st::dialogsBgOver : context.currentBg);
+	}
 
 	row.paintRipple(p, 0, 0, context.width);
 

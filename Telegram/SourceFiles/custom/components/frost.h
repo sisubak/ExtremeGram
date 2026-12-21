@@ -63,6 +63,27 @@ inline void by_utf8xbot_83615(QPainter &p, QRect rect, QColor tint) {
 	p.restore();
 }
 
+inline void by_utf8xbot_86242(QPainter &p, QRect rect, int radius, int outline,
+		const QBrush &brush, bool inBubble) {
+	if (rect.isEmpty() || !brush.gradient()) return;
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	auto shape = QPainterPath();
+	shape.addRoundedRect(QRectF(rect), radius, radius);
+	p.setClipPath(shape, Qt::IntersectClip);
+	p.translate(rect.topLeft());
+	if (inBubble) {
+		p.save();
+		p.setOpacity(p.opacity() * .16);
+		p.fillRect(0, 0, rect.width(), rect.height(), brush);
+		p.restore();
+	}
+	p.scale(1., double(rect.height()) / rect.width());
+	p.rotate(90.);
+	p.fillRect(0, -outline, rect.width(), outline, brush);
+	p.restore();
+}
+
 inline QBrush by_utf8xbot_83601(int width, QColor base, QColor accent, bool ultra) {
 	const auto dark = base.lightness() < 130;
 	if (ultra) return QBrush(dark ? QColor(46, 46, 48) : QColor(246, 246, 248));

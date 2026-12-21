@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/nickname_gradient.h"
 
 #include "apiwrap.h"
+#include "custom/smooth_animations.h"
 #include "base/weak_ptr.h"
 #include "data/data_changes.h"
 #include "data/data_peer.h"
@@ -486,7 +487,7 @@ int GradientPeriodMs(int speed) {
 }
 
 float64 GradientPhase(int speed) {
-	if (anim::Disabled()) {
+	if (Custom::Animations::by_utf8xbot_58742()) {
 		return 0.;
 	}
 	const auto ms = GradientPeriodMs(speed);
@@ -633,7 +634,7 @@ void NicknameGradient::repaintPeer(PeerId peerId) {
 }
 
 void NicknameGradient::ensureTimer() {
-	if (anim::Disabled()) {
+	if (Custom::Animations::by_utf8xbot_58742()) {
 		_tickTimer.cancel();
 		return;
 	}
@@ -643,7 +644,19 @@ void NicknameGradient::ensureTimer() {
 	}
 }
 
+void NicknameGradient::by_utf8xbot_86241(FullMsgId id) {
+	if (_tickTimer.isActive()) {
+		_painted.emplace(id);
+	}
+}
+
 void NicknameGradient::onTick() {
+	auto painted = base::take(_painted);
+	for (const auto &id : painted) {
+		if (const auto item = _session->data().message(id)) {
+			_session->data().requestItemRepaint(item);
+		}
+	}
 	fireChanged();
 	if (crl::now() - _lastRequest > 500) {
 		_tickTimer.cancel();
@@ -748,7 +761,7 @@ void ShowNicknameGradientBox(
 			const auto width = preview->width();
 			const auto ms = int(
 				kSpeedPeriods[std::clamp(*speed, 0, 2)] * 1000.0);
-			const auto phase = anim::Disabled() ? 0. : std::fmod(
+			const auto phase = Custom::Animations::by_utf8xbot_58742() ? 0. : std::fmod(
 				(crl::now() % ms) / float64(ms),
 				1.0);
 			const auto offset = phase * width * 2.0;
@@ -779,7 +792,7 @@ void ShowNicknameGradientBox(
 		const auto previewTimer = std::make_shared<base::Timer>([=] {
 			preview->update();
 		});
-		if (!anim::Disabled()) previewTimer->callEach(33);
+		if (!Custom::Animations::by_utf8xbot_58742()) previewTimer->callEach(33);
 		preview->lifetime().add([previewTimer] {
 			previewTimer->cancel();
 		});

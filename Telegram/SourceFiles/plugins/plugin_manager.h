@@ -53,6 +53,6 @@ QString StripTelegramAd(const QString &text);
 void ShowToast(const QString &text);
 qint64 ActiveChatPeerId();
 
-void ShowManager(not_null<Window::SessionController*> controller);
+void ShowManager(not_null<Window::SessionController*> controller, QString path = {});
 
 } // namespace Plugins

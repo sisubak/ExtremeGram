@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/basic_types.h"
 #include "base/flat_map.h"
+#include "base/flat_set.h"
+#include "data/data_msg_id.h"
 #include "base/timer.h"
 #include "data/data_peer_id.h"
 
@@ -72,6 +74,7 @@ public:
 
 	[[nodiscard]] rpl::producer<> ticks() const;
 
+	void by_utf8xbot_86241(FullMsgId id);
 	void repaintPeer(PeerId peerId);
 
 private:
@@ -86,6 +89,7 @@ private:
 
 	const not_null<Main::Session*> _session;
 	base::flat_map<PeerId, Entry> _cache;
+	base::flat_set<FullMsgId> _painted;
 	base::Timer _tickTimer;
 	rpl::event_stream<> _tickEvents;
 	rpl::lifetime _lifetime;

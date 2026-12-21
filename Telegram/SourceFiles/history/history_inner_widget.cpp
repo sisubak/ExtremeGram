@@ -125,6 +125,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/autistic/autistic_mode.h"
 #include "custom/client_badge_detector.h"
 #include "custom/smooth_animations.h"
+#include "plugins/plugin_python.h"
 #include "info/info_memento.h"
 #include "info/statistics/info_statistics_widget.h"
 #include "boxes/about_sponsored_box.h"
@@ -1957,7 +1958,6 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			Custom::Animations::ApplyElementPaintTransform(
 				p,
 				view,
-				QRect(0, 0, width(), height),
 				[&] { view->draw(p, context); });
 			processPainted(view, top, height);
 
@@ -2030,7 +2030,6 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 				Custom::Animations::ApplyElementPaintTransform(
 					p,
 					view,
-					QRect(0, 0, width(), height),
 					[&] { view->draw(p, context); });
 				processPainted(view, top, height);
 			}
@@ -3811,6 +3810,11 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			|| (!item->isRegular() && !CanReplyToEphemeral(item))
 			|| IsAnchoredEphemeral(item)) {
 			return;
+		}
+		if (item->isRegular() && !hasCopyMediaRestriction(item) && !HistoryView::ItemHasTtl(item)) {
+			for (auto &entry : Plugins::by_utf8xbot_86244(item)) {
+				_menu->addAction(entry.label, std::move(entry.invoke), &st::menuIconBot);
+			}
 		}
 		const auto canSendReply = CanSendReply(item);
 		const auto canReply = canSendReply || item->allowsForward();

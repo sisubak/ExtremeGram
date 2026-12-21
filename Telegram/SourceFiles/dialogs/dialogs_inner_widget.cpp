@@ -1286,6 +1286,11 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			&& !childListShown.shown
 			&& (fullWidth > 0);
 		if (cacheAllowed && _rowsScrollCache.hasFresh(cacheKey, cacheSize, cacheRatio)) {
+			if (!context.narrow && row->entry()->hasChatsFilterTags(context.filter)) {
+				context.st = (forum || monoforum)
+					? &st::taggedForumDialogRow
+					: &st::taggedDialogRow;
+			}
 			context.topicsExpanded = 0.;
 			context.active = false;
 			context.selected = false;

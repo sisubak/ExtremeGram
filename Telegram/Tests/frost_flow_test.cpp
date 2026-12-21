@@ -17,6 +17,30 @@ int main(int argc, char **argv) {
 		by_utf8xbot_81201(uniform, 9);
 		assert(uniform == before);
 	}
+	for (const auto scale : { 1, 2, 3 }) {
+		for (const auto bubble : { true, false }) {
+			auto image = QImage(284 * scale, 80 * scale, QImage::Format_ARGB32_Premultiplied);
+			image.setDevicePixelRatio(scale);
+			image.fill(Qt::transparent);
+			auto gradient = QLinearGradient(0, 0, 240, 0);
+			gradient.setColorAt(0., Qt::red);
+			gradient.setColorAt(.5, Qt::blue);
+			gradient.setColorAt(1., Qt::red);
+			auto painter = QPainter(&image);
+			painter.setClipRect(0, 0, 265, 80);
+			const auto clip = painter.clipRegion();
+			by_utf8xbot_86242(painter, QRect(30, 10, 240, 60), 10, 4, QBrush(gradient), bubble);
+			assert(painter.transform().isIdentity() && painter.opacity() == 1.);
+			assert(clip == painter.clipRegion());
+			painter.end();
+			assert(image.pixelColor(31 * scale, 40 * scale).blue() > 230);
+			assert(image.pixelColor(31 * scale, 20 * scale).red() > 150);
+			assert(image.pixelColor(30 * scale, 10 * scale).alpha() == 0);
+			assert(image.pixelColor(266 * scale, 40 * scale).alpha() == 0);
+			const auto alpha = image.pixelColor(120 * scale, 40 * scale).alpha();
+			assert(bubble ? (alpha >= 39 && alpha <= 42) : !alpha);
+		}
+	}
 	auto impulse = QImage(51, 51, QImage::Format_ARGB32_Premultiplied);
 	impulse.fill(Qt::black);
 	impulse.setPixel(25, 25, qRgb(255, 255, 255));

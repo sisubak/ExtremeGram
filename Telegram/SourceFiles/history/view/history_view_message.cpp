@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_message.h"
 #include "custom/redesign.h"
 #include "custom/components/frost.h"
+#include "history/view/media/history_view_document.h"
 
 #include "api/api_suggest_post.h"
 #include "api/api_transcribes.h"
@@ -28,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/client_badge_detector.h"
 #include "custom/client_badge_popup.h"
 #include "custom/nickname_gradient.h"
+#include "custom/smooth_animations.h"
 #include "custom/slowmode_tracker.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/history_item_components.h"
@@ -2195,8 +2197,10 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			}
 		}
 		const auto design = Custom::DesignTokensForCurrentMode();
-		const auto styled = design.chatListCards && !mediaDisplayed && !rich
-			&& !hasCommentsButton() && !keyboard && !_viewButton && mediaSelectionIntervals.empty();
+		const auto styled = design.chatListCards && !rich
+			&& (!mediaDisplayed || dynamic_cast<const Document*>(media)
+				|| (!mediaOnTop && !mediaOnBottom))
+			&& !hasCommentsButton() && !_viewButton && mediaSelectionIntervals.empty();
 		auto styledPath = QPainterPath();
 		if (styled) {
 			const auto joined = [](Ui::BubbleCornerRounding corner) {
@@ -2928,6 +2932,7 @@ void Message::paintFromName(
 		? Custom::NicknameGradientFor(&history()->session()).configFor(from)
 		: std::nullopt;
 	if (nameGradient) {
+		Custom::NicknameGradientFor(&history()->session()).by_utf8xbot_86241(data()->fullId());
 		p.setPen(Custom::NicknameGradientFor(&history()->session())
 			.penFor(*nameGradient, nameWidth));
 	} else {
@@ -5981,7 +5986,7 @@ void Message::itemDataChanged() {
 }
 
 void Message::animateEdit() {
-	if (anim::Disabled()
+	if (Custom::Animations::by_utf8xbot_58742()
 		|| !EnhancedSettings::Get(
 			EnhancedSettings::Option::SmoothInterfaceAnimations)) {
 		return;

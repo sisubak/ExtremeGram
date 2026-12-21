@@ -777,8 +777,8 @@ qint64 ActiveChatPeerId() {
 
 namespace Plugins {
 
-void ShowManager(not_null<Window::SessionController*> controller) {
-	controller->uiShow()->show(Box(by_utf8xbot_83611));
+void ShowManager(not_null<Window::SessionController*> controller, QString path) {
+	controller->uiShow()->show(Box(by_utf8xbot_83611, std::move(path)));
 }
 
 } // namespace Plugins

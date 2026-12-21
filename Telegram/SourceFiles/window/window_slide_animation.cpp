@@ -56,12 +56,14 @@ void SlideAnimation::paintContents(QPainter &p) const {
 		}
 		p.drawPixmap(0, 0, outgoing);
 		p.setOpacity(p.opacity() * std::clamp(t * 3.8, 0., 1.));
-		p.translate(shift, 0.);
-		auto path = QPainterPath();
-		const auto radius = 2. * inset;
-		path.addRoundedRect(QRectF(QPointF(), size).adjusted(inset, inset, -inset, -inset),
-			radius, radius);
-		p.setClipPath(path, Qt::IntersectClip);
+		p.translate(std::round(shift * retina) / retina, 0.);
+		if (inset > 0.) {
+			auto path = QPainterPath();
+			const auto radius = 2. * inset;
+			path.addRoundedRect(QRectF(QPointF(), size).adjusted(inset, inset, -inset, -inset),
+				radius, radius);
+			p.setClipPath(path, Qt::IntersectClip);
+		}
 		p.drawPixmap(0, 0, incoming);
 		p.restore();
 		return;
@@ -72,8 +74,8 @@ void SlideAnimation::paintContents(QPainter &p) const {
 			: progress;
 		const auto easeOut = anim::easeOutCirc(1., dt);
 		const auto easeIn = anim::easeInCirc(1., dt);
-		const auto arrivingAlpha = easeIn;
-		const auto departingAlpha = 1. - easeOut;
+		const auto arrivingAlpha = easeOut;
+		const auto departingAlpha = 1. - easeIn;
 		const auto leftWidthFull = _cacheUnder.width() / retina;
 		const auto rightWidthFull = _cacheOver.width() / retina;
 		const auto leftCoord = slideLeft
@@ -290,9 +292,7 @@ void SlideAnimation::start() {
 		: fromBottom
 		? anim::transition(Custom::Animations::CubicSmoothOut)
 		: smooth
-		? (fromLeft
-			? anim::easeInQuint
-			: anim::transition(Custom::Animations::CubicSmoothOut))
+		? anim::transition(Custom::Animations::CubicSmoothOut)
 		: transition();
 	const auto duration = Custom::Animations::by_utf8xbot_58742()
 		? 100
@@ -301,7 +301,7 @@ void SlideAnimation::start() {
 		: _duration
 		? _duration
 		: _spring
-		? 380
+		? 250
 		: smooth
 		? 180
 		: st::slideDuration;

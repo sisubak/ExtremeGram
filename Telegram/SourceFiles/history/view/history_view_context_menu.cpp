@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
+#include "plugins/plugin_python.h"
 #include <QtCore/QMap>
 
 #include "api/api_attached_stickers.h"
@@ -2381,6 +2382,12 @@ void FillContextMenuItems(
 		&& Api::WhoReactedExists(item, Api::WhoReactedList::All);
 
 	AddReplyToMessageAction(result, request, list);
+	if (item && item->isRegular() && !hasSelection
+		&& !list->hasCopyMediaRestriction(item) && !ItemHasTtl(item)) {
+		for (auto &entry : Plugins::by_utf8xbot_86244(item)) {
+			result->addAction(entry.label, std::move(entry.invoke), &st::menuIconBot);
+		}
+	}
 	if (item) {
 		const auto media = item->media();
 		const auto document = media ? media->document() : nullptr;

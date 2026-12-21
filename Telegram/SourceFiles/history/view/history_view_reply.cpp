@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history.h"
 #include "custom/client_badge_detector.h"
 #include "custom/nickname_gradient.h"
+#include "custom/components/frost.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
@@ -922,11 +923,27 @@ void Reply::paint(
 			inBubble,
 			useColorIndex ? colorIndexPlusOne : 0)];
 	const auto rippleColor = cache->bg;
-	if (!inBubble) {
-		cache->bg = QColor(0, 0, 0, 0);
+	auto &gradients = Custom::NicknameGradientFor(&view->history()->session());
+	const auto gradient = (_displaying && _namePeer)
+		? gradients.configFor(_namePeer)
+		: std::nullopt;
+	if (gradient) {
+		gradients.by_utf8xbot_86241(view->data()->fullId());
 	}
-	Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
-	Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
+	if (gradient && !selected && !Ui::UncoloredQuoteEnabled()) {
+		Custom::Frost::by_utf8xbot_86242(p, rect, quoteSt.radius, quoteSt.outline,
+			gradients.penFor(*gradient, w / 2.).brush(), inBubble);
+		if (!quoteSt.icon.empty()) {
+			quoteSt.icon.paint(p,
+				x + w - quoteSt.icon.width() - quoteSt.iconPosition.x(),
+				y + quoteSt.iconPosition.y(), w + 2 * x, cache->icon);
+		}
+	} else {
+		if (!inBubble) cache->bg = Qt::transparent;
+		Ui::Text::ValidateQuotePaintCache(*cache, quoteSt);
+		Ui::Text::FillQuotePaint(p, rect, *cache, quoteSt);
+		if (!inBubble) cache->bg = rippleColor;
+	}
 	if (!Ui::UncoloredQuoteEnabled() && backgroundEmojiData) {
 		ValidateBackgroundEmoji(
 			backgroundEmojiId,
@@ -943,9 +960,6 @@ void Reply::paint(
 				*backgroundEmojiCache,
 				backgroundEmojiData->firstGiftFrame);
 		}
-	}
-	if (!inBubble) {
-		cache->bg = rippleColor;
 	}
 
 	if (_ripple.animation) {
@@ -1052,10 +1066,6 @@ void Reply::paint(
 			const auto namew = textw - previewSkip - nameIconsSkip();
 			auto firstLineSkip = _nameTwoLines ? 0 : previewSkip;
 			if (namew > 0) {
-				const auto gradient = _namePeer
-					? Custom::NicknameGradientFor(
-						&view->history()->session()).configFor(_namePeer)
-					: std::nullopt;
 				auto nameFg = !inBubble
 					? st->msgImgReplyBarColor()->c
 					: (colorCollectible || colorIndexPlusOne)
@@ -1065,10 +1075,11 @@ void Reply::paint(
 						colorCollectible)
 					: stm->msgServiceFg->c;
 				if (gradient) {
-					p.setPen(Custom::NicknameGradientFor(
-						&view->history()->session()).penFor(
-							*gradient,
-							std::min(_name.maxWidth(), namew)));
+					auto pen = gradients.penFor(*gradient, std::min(_name.maxWidth(), namew));
+					auto brush = pen.brush();
+					brush.setTransform(QTransform::fromTranslate(textLeft + previewSkip, 0.));
+					pen.setBrush(brush);
+					p.setPen(pen);
 				} else {
 					p.setPen(nameFg);
 				}

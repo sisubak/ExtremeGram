@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_main_menu.h"
 #include "custom/redesign.h"
+#include "plugins/plugin_python.h"
 
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
@@ -816,6 +817,11 @@ void MainMenu::setupMenu() {
 	)->setClickedCallback([=] {
 		controller->showSettings();
 	});
+
+	for (auto &entry : Plugins::by_utf8xbot_86244()) {
+		addAction(rpl::single(entry.label), { &st::menuIconBot }
+		)->setClickedCallback(std::move(entry.invoke));
+	}
 
 	_nightThemeToggle = addAction(
 		tr::lng_menu_night_mode(),

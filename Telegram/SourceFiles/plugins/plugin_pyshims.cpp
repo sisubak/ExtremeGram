@@ -515,11 +515,48 @@ class BasePlugin:
         return client_utils.get_client(account)
 
     def add_menu_item(self, menu_item_data):
-        self.log("Menu items are not available on desktop")
-        return None
+        item = menu_item_data
+        if (item.menu_type not in (MenuItemType.MAIN_MENU, MenuItemType.DRAWER_MENU,
+                                   MenuItemType.MESSAGE_CONTEXT_MENU)
+                or not callable(item.on_click) or item.condition is not None):
+            return None
+        text = " ".join(str(item.text or "").split())[:64]
+        if not text:
+            return None
+        entries = self.__dict__.setdefault("_desktop_items", {})
+        token = str(_eg_runtime._next_order())
+        key = str(item.item_id or token)
+        if len(entries) >= 16 and key not in entries:
+            return None
+        entries[key] = (token, item.menu_type, text, int(item.priority or 0), item.on_click)
+        return key
 
     def remove_menu_item(self, item_id):
-        return False
+        return self.__dict__.get("_desktop_items", {}).pop(str(item_id), None) is not None
+
+    def by_utf8xbot_86243(self, message_menu, token, payload):
+        import json
+        items = list(self.__dict__.get("_desktop_items", {}).values())
+        result = []
+        for serial, kind, text, priority, callback in items:
+            if (kind == MenuItemType.MESSAGE_CONTEXT_MENU) != bool(message_menu):
+                continue
+            if token == serial:
+                context = json.loads(payload)
+                previous = _eg_runtime.plugin_id()
+                try:
+                    _eg_runtime.bind_plugin(self.id)
+                    try:
+                        inspect.signature(callback).bind(context)
+                    except TypeError:
+                        callback()
+                    else:
+                        callback(context)
+                finally:
+                    _eg_runtime.bind_plugin(previous)
+                return "[]"
+            result.append([serial, text, priority])
+        return json.dumps(result)
 
     def hook_method(self, *args, **kwargs):
         self.log("Xposed method hooks are not available on desktop")

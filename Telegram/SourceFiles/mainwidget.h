@@ -365,6 +365,7 @@ private:
 	Ui::Animations::Simple _panelMotion;
 	QWidget *_navigationRail = nullptr;
 	int _panelCount = 0;
+	int _panelTarget = 0;
 	int _panelGap = 0;
 
 	const base::unique_qptr<Dialogs::Widget> _dialogs;

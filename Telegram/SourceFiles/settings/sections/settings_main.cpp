@@ -81,6 +81,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_privacy_security.h"
 #include "settings/sections/settings_enhanced.h"
 #include "settings/sections/settings_extremegram.h"
+#include "plugins/plugin_manager.h"
 #include "settings/sections/settings_autistic.h"
 #include "settings/sections/settings_bot_use.h"
 #include "settings/settings_builder.h"
@@ -531,6 +532,14 @@ void BuildEnhancedSection(SectionBuilder &builder) {
 		.targetSection = ExtremeGramId(),
 		.icon = { &st::menuIconPalette },
 		.keywords = { u"extremegram"_q, u"bot"_q, u"mute"_q, u"stats"_q },
+	});
+	const auto controller = builder.controller();
+	builder.addButton({
+		.id = u"main/plugins"_q,
+		.title = tr::lng_extremegram_plugins(),
+		.icon = { &st::menuIconBot },
+		.onClick = [=] { if (controller) Plugins::ShowManager(controller); },
+		.keywords = { u"plugin"_q, u"exteragram"_q, u"плагины"_q },
 	});
 	builder.addSectionButton({
 		.title = rpl::single(u"AutismGram"_q),

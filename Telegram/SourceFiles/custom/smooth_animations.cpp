@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer.h"
 #include "history/view/history_view_element.h"
 
+#include <QtGui/QPainter>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -82,7 +83,6 @@ public:
 		auto transform = ComputeMessageAppear(val);
 		if (by_utf8xbot_58742()) {
 			transform.translateY = 0.;
-			transform.scale = 1.;
 		}
 		return transform;
 	}
@@ -126,7 +126,6 @@ void NotifyMessageAdded(not_null<HistoryItem*> item, Fn<void()> repaint) {
 void ApplyElementPaintTransform(
 		QPainter &p,
 		not_null<const HistoryView::Element*> view,
-		QRect clipRect,
 		Fn<void()> paintBody) {
 	const auto item = view->data();
 	const auto transform = GlobalAppearRegistry().currentTransform(
@@ -138,20 +137,18 @@ void ApplyElementPaintTransform(
 
 	p.save();
 	p.setOpacity(p.opacity() * transform->opacity);
-	const auto center = QPointF(
-		clipRect.left()
-			+ (view->hasOutLayout()
-				? clipRect.width() * 0.85
-				: clipRect.width() * 0.15),
-		clipRect.center().y());
+	if (transform->translateY == 0.) {
+		paintBody();
+		p.restore();
+		return;
+	}
 	const auto groupSend = item->out()
 		&& (item->history()->peer->isChat() || item->history()->peer->isMegagroup());
 	const auto shift = groupSend ? transform->translateY * 0.6 : 0.;
-	p.translate(view->hasOutLayout() ? shift : -shift,
-		transform->translateY * (groupSend ? 1.4 : 1.));
-	p.translate(center);
-	p.scale(transform->scale, transform->scale);
-	p.translate(-center);
+	const auto ratio = p.device()->devicePixelRatioF();
+	const auto snap = [=](double value) { return std::round(value * ratio) / ratio; };
+	p.translate(snap(view->hasOutLayout() ? shift : -shift),
+		snap(transform->translateY * (groupSend ? 1.2 : 1.)));
 
 	paintBody();
 	p.restore();
