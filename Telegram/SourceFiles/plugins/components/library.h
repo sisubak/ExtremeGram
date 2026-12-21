@@ -1,6 +1,5 @@
 #pragma once
 
-#include "base/event_filter.h"
 #include "components/interface_box.h"
 #include <QtCore/QMimeData>
 #include <QtCore/QSaveFile>
@@ -275,6 +274,7 @@ void by_utf8xbot_83611(Panel box) {
 				: info.loaded ? u"Активен"_q : u"Выкл"_q;
 			const auto row = Settings::AddButtonWithLabel(rows, rpl::single(name),
 				rpl::single(status), st::settingsButton, { &st::menuIconBot });
+			row->setAllowTextLines(2);
 			row->setClickedCallback([=] {
 				box->getDelegate()->show(Box(by_utf8xbot_83610, info, Fn<void()>(crl::guard(box, [=] {
 					filter->force_assign(filter->current());

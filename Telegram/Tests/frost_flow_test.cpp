@@ -82,6 +82,12 @@ int main(int argc, char **argv) {
 					painter.end();
 					assert(row.pixel(80 * scale, 25 * scale) != bubble.pixel(80 * scale, 25 * scale));
 					assert(row.pixel(182 * scale, 25 * scale) == bubble.pixel(182 * scale, 25 * scale));
+					auto selected = row.copy();
+					auto highlight = QPainter(&selected);
+					by_utf8xbot_83602(highlight, QRect(12, 5, 226, 50), base, accent, 18, outgoing, ultra, true);
+					highlight.end();
+					assert(selected.pixel(80 * scale, 25 * scale) == base.rgb());
+					assert(selected.pixel(0, 0) == row.pixel(0, 0));
 				}
 			}
 		}

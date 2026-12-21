@@ -357,8 +357,11 @@ InnerWidget::InnerWidget(
 
 	style::PaletteChanged(
 	) | rpl::on_next([=] {
+		_rowsScrollCache.clear();
+		_cachedRows.clear();
 		_topicJumpCache = nullptr;
 		_chatsFilterTags.clear();
+		update();
 		_rightButtons.clear();
 		_pressedRightButtonData = nullptr;
 		for (const auto &result : _peerSearchResults) {
@@ -1273,7 +1276,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			&& !expanding
 			&& !childListShown.shown
 			&& (fullWidth > 0);
-		if (cacheAllowed && _rowsScrollCache.hasFresh(cacheKey, cacheSize)) {
+		if (cacheAllowed && _rowsScrollCache.hasFresh(cacheKey, cacheSize, cacheRatio)) {
 			context.topicsExpanded = 0.;
 			context.active = false;
 			context.selected = false;
@@ -4018,7 +4021,7 @@ void InnerWidget::paintAnimatedPreview(
 	if (size.isEmpty()) {
 		return;
 	}
-	if (cached.band.size() != size) {
+	if (cached.band.size() != size || cached.band.devicePixelRatio() != ratio) {
 		cached.band = QImage(size, QImage::Format_RGB32);
 		cached.band.setDevicePixelRatio(ratio);
 		cached.bandDirty = true;

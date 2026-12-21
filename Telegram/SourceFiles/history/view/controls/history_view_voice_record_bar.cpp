@@ -79,6 +79,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QTimer>
 #include <QtCore/QSignalBlocker>
 #include "components/interface_box.h"
+#include "ui/style/style_core.h"
 #include "ui/wrap/padding_wrap.h"
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QHBoxLayout>
@@ -2274,9 +2275,13 @@ void ListenWrap::by_utf8xbot_49057() {
 			control->setMinimumWidth(0);
 			control->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 			control->setAlignment(Qt::AlignCenter);
-			control->setStyleSheet(u"QSpinBox { background: %1; color: %2; border: 1px solid %1; border-radius: %3px; } QSpinBox:focus { border-color: %4; }"_q.arg(
-				st::windowBgOver->c.name(), st::windowFg->c.name(),
-				QString::number(style::ConvertScale(9)), st::windowActiveTextFg->c.name()));
+			const auto applyPalette = [=] {
+				control->setStyleSheet(u"QSpinBox { background: %1; color: %2; border: 1px solid %1; border-radius: %3px; } QSpinBox:focus { border-color: %4; }"_q.arg(
+					st::windowBgOver->c.name(), st::windowFg->c.name(),
+					QString::number(style::ConvertScale(9)), st::windowActiveTextFg->c.name()));
+			};
+			applyPalette();
+			style::PaletteChanged() | rpl::on_next(applyPalette, values->lifetime());
 			form->addWidget(control, 1);
 			return control;
 		};

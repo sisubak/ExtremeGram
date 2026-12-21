@@ -633,15 +633,25 @@ Widget::Widget(
 	setupTouchChatPreview();
 
 	const auto overscrollBg = [=] {
+		if (Custom::DesignTokensForCurrentMode().chatListCards) return QColor(Qt::transparent);
 		return anim::color(
 			st::dialogsBg,
 			st::dialogsBgOver,
 			_childListShown.current());
 	};
 	_scroll->setOverscrollBg(overscrollBg());
-	style::PaletteChanged(
-	) | rpl::on_next([=] {
+	_scroll->paintRequest() | rpl::on_next([=](QRect clip) {
+		const auto design = Custom::DesignTokensForCurrentMode();
+		if (!design.chatListCards) return;
+		auto p = QPainter(_scroll.data());
+		p.fillRect(clip, Custom::Frost::by_utf8xbot_83601(
+			_scroll->width(), st::dialogsBg->c, design.accent, design.minimalProfile));
+	}, _scroll->lifetime());
+	rpl::merge(style::PaletteChanged(), Custom::TokensChanged()) | rpl::on_next([=] {
 		_scroll->setOverscrollBg(overscrollBg());
+		_chatsFilterSlideCanvas = nullptr;
+		if (!_widthAnimationCache.isNull()) stopWidthAnimation();
+		update();
 	}, lifetime());
 
 	if (_layout != Layout::Child) {
@@ -1346,7 +1356,11 @@ void Widget::updateCommunityAddChatButton() {
 		object_ptr<Ui::RpWidget>(_innerList)));
 	const auto placeholder = _communityAddChatPlaceholder.get();
 	placeholder->paintOn([placeholder](QPainter &p) {
-		p.fillRect(placeholder->rect(), st::dialogsBg);
+		const auto design = Custom::DesignTokensForCurrentMode();
+		p.fillRect(placeholder->rect(), design.chatListCards
+			? Custom::Frost::by_utf8xbot_83601(placeholder->width(), st::dialogsBg->c,
+				design.accent, design.minimalProfile)
+			: QBrush(st::dialogsBg->c));
 	});
 
 	raw->setParent(_scroll);

@@ -20,9 +20,10 @@ public:
 	[[nodiscard]] bool scrolling() const {
 		return _scrolling;
 	}
-	[[nodiscard]] bool hasFresh(uint64 rowId, QSize physicalSize) const {
+	[[nodiscard]] bool hasFresh(uint64 rowId, QSize physicalSize, int ratio) const {
 		const auto i = _images.find(rowId);
-		return (i != end(_images)) && (i->second.size() == physicalSize);
+		return (i != end(_images)) && (i->second.size() == physicalSize)
+			&& (i->second.devicePixelRatio() == ratio);
 	}
 
 	template <typename PaintToImage>
@@ -37,7 +38,8 @@ public:
 			clear();
 		}
 		if (const auto i = _images.find(rowId)
-			; i != end(_images) && i->second.size() == physicalSize) {
+			; i != end(_images) && i->second.size() == physicalSize
+			&& i->second.devicePixelRatio() == ratio) {
 			p.drawImage(0, 0, i->second);
 			return;
 		}

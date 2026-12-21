@@ -1,5 +1,6 @@
 #pragma once
 
+#include "base/event_filter.h"
 #include "lang/lang_keys.h"
 #include "settings/settings_common.h"
 #include "styles/style_boxes.h"
@@ -14,6 +15,8 @@
 #include "ui/widgets/labels.h"
 #include "ui/wrap/vertical_layout.h"
 #include <algorithm>
+#include <crl/crl_on_main.h>
+#include <QtCore/QEvent>
 
 namespace Custom::Inline {
 
@@ -23,9 +26,31 @@ using List = not_null<Ui::VerticalLayout*>;
 inline void by_utf8xbot_83603(Panel box, QString title) {
 	box->setTitle(rpl::single(std::move(title)));
 	const auto outer = box->getDelegate()->outerContainer();
-	const auto available = outer ? outer->width() : st::boxWidth;
-	box->setWidth(std::clamp(available - style::ConvertScale(16),
-		style::ConvertScale(280), int(st::boxWideWidth)));
+	const auto width = [=] {
+		const auto available = outer ? outer->width() : st::boxWidth;
+		return std::clamp(available - style::ConvertScale(16),
+			style::ConvertScale(280), int(st::boxWideWidth));
+	};
+	box->setWidth(width());
+	if (outer && outer.data() != box->parentWidget()) {
+		base::install_event_filter(outer.data(), [=](not_null<QEvent*> event) {
+			if (event->type() == QEvent::Resize && box->width() != width()) {
+				crl::on_main(box, [=] {
+					const auto target = width();
+					if (!outer || target == box->width()) return;
+					box->setWidth(target);
+					const auto layout = box->verticalLayout();
+					layout->resizeToWidth(target);
+					box->getDelegate()->setDimensions(target,
+						std::min(layout->heightNoMargins(), int(st::boxMaxListHeight)), true);
+					if (const auto layer = dynamic_cast<Ui::LayerWidget*>(box->parentWidget())) {
+						layer->parentResized();
+					}
+				});
+			}
+			return base::EventFilterResult::Continue;
+		}, box->lifetime());
+	}
 	box->setMaxHeight(st::boxMaxListHeight);
 }
 
@@ -56,6 +81,7 @@ inline void by_utf8xbot_83607(Panel box, QString title, QStringList names,
 		rpl::single(title), index->value() | rpl::map([=](int value) {
 			return names.value(value);
 		}), st::settingsButtonNoIcon);
+	button->setAllowTextLines(2);
 	button->setClickedCallback([=] {
 		box->getDelegate()->show(Box([=](Panel options) {
 			by_utf8xbot_83603(options, title);
