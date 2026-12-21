@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "base/random.h"
+#include "base/weak_ptr.h"
 #include "base/unixtime.h"
 #include "core/enhanced_settings.h"
 #include "data/data_channel.h"
@@ -496,32 +497,75 @@ bool BotModeManager::interceptCommand(
 		}
 		return true;
 	}
-	// Informational commands work without the bot-mode gate.
-	if (isWhois || isAccount || isVxod) {
-		const auto spaceIdx = trimmed.indexOf(QChar(' '));
-		const auto rest = (spaceIdx >= 0)
-			? trimmed.mid(spaceIdx + 1).trimmed()
-			: QString();
-		return handleWhoisCommand(
-			history,
-			rest,
-			replyToId,
-			controller,
-			isWhois
-				? WhoisStyle::Full
-				: isAccount ? WhoisStyle::Account : WhoisStyle::Vxod);
-	}
-	if (isIgnore || isUnignore) {
-		const auto spaceIdx = trimmed.indexOf(QChar(' '));
-		const auto rest = (spaceIdx >= 0)
-			? trimmed.mid(spaceIdx + 1).trimmed()
-			: QString();
-		return handleIgnoreCommand(
-			history,
-			rest,
-			replyToId,
-			controller,
-			isUnignore);
+	if (isWhois || isAccount || isVxod || isIgnore || isUnignore || isMute) {
+		if (isMute && !botModeOn) {
+			return false;
+		}
+		static const auto separator = QRegularExpression(u"[ @]"_q);
+		const auto offset = trimmed.indexOf(separator);
+		const auto args = (offset < 0) ? QString() : trimmed.mid(offset).trimmed();
+		const auto weak = base::make_weak(controller);
+		const auto dispatch = [=, chatId = history->peer->id](PeerData *target) {
+			const auto chat = _session->data().history(chatId);
+			if (isIgnore || isUnignore) {
+				handleIgnoreCommand(chat, args, replyToId, weak.get(), isUnignore, target);
+			} else if (isMute) {
+				handleMuteCommand(chat, args, replyToId, weak.get(), target);
+			} else {
+				handleWhoisCommand(chat, replyToId, weak.get(), isWhois
+					? WhoisStyle::Full
+					: isAccount ? WhoisStyle::Account : WhoisStyle::Vxod, target);
+			}
+		};
+		if (!args.startsWith(QChar('@'))) {
+			const auto item = replyToId ? _session->data().message(replyToId) : nullptr;
+			dispatch(item ? item->from().get() : nullptr);
+			return true;
+		}
+		const auto username = args.section(QChar(' '), 0, 0).mid(1).toLower();
+		static const auto valid = QRegularExpression(u"^[a-z0-9_]{1,32}$"_q);
+		if (!valid.match(username).hasMatch()) {
+			if (controller) {
+				controller->showToast(tr::lng_username_not_found(tr::now, lt_user, username));
+			}
+			return true;
+		}
+		const auto changing = isIgnore || isUnignore;
+		if (changing) {
+			if (const auto i = _ignoreRequests.find(username); i != end(_ignoreRequests)) {
+				_api.request(i->second).cancel();
+				_ignoreRequests.erase(i);
+			}
+		}
+		const auto request = _api.request(MTPcontacts_ResolveUsername(
+			MTP_flags(0),
+			MTP_string(username),
+			MTP_string()
+		)).done([=](const MTPcontacts_ResolvedPeer &result) {
+			if (changing) {
+				_ignoreRequests.erase(username);
+			}
+			result.match([&](const MTPDcontacts_resolvedPeer &data) {
+				_session->data().processUsers(data.vusers());
+				_session->data().processChats(data.vchats());
+				if (const auto id = peerFromMTP(data.vpeer())) {
+					dispatch(_session->data().peer(id).get());
+				}
+			});
+		}).fail([=](const MTP::Error &error) {
+			if (changing) {
+				_ignoreRequests.erase(username);
+			}
+			if (weak) {
+				weak->showToast(error.code() == 400
+					? tr::lng_username_not_found(tr::now, lt_user, username)
+					: error.type());
+			}
+		}).send();
+		if (changing) {
+			_ignoreRequests[username] = request;
+		}
+		return true;
 	}
 	if (isHelp) {
 		if (!botModeOn && !commandsOn) {
@@ -543,11 +587,6 @@ bool BotModeManager::interceptCommand(
 	}
 	if (!botModeOn) {
 		return false;
-	}
-	if (isMute) {
-		const auto spaceIdx = trimmed.indexOf(QChar(' '));
-		const auto rest = (spaceIdx >= 0) ? trimmed.mid(spaceIdx + 1).trimmed() : QString();
-		return handleMuteCommand(history, rest, replyToId, controller);
 	}
 	if (isStop) {
 		if (stopScan(history->peer->id)) {
@@ -612,7 +651,8 @@ bool BotModeManager::handleMuteCommand(
 		not_null<History*> history,
 		const QString &argsText,
 		FullMsgId replyToId,
-		Window::SessionController *controller) {
+		Window::SessionController *controller,
+		PeerData *targetPeer) {
 	const auto channel = history->peer->asChannel();
 	if (!channel || !channel->isMegagroup()) {
 		if (controller) {
@@ -622,31 +662,10 @@ bool BotModeManager::handleMuteCommand(
 		return true;
 	}
 
-	PeerData *targetPeer = nullptr;
-	if (replyToId) {
-		if (const auto replyItem = _session->data().message(replyToId)) {
-			targetPeer = replyItem->from().get();
-		}
-	}
-
 	const auto parts = argsText.split(
 		QRegularExpression(u"\\s+"_q),
 		Qt::SkipEmptyParts);
-	if (parts.isEmpty() && !targetPeer) {
-		if (controller) {
-			controller->showToast(
-				tr::lng_extremegram_bot_mode_mute_need_reply(tr::now));
-		}
-		return true;
-	}
-
-	int argIndex = 0;
-	if (!targetPeer && !parts.isEmpty() && parts[0].startsWith('@')) {
-		const auto uname = parts[0].mid(1);
-		targetPeer = _session->data().peerByUsername(uname);
-		argIndex = 1;
-	}
-
+	auto argIndex = argsText.startsWith(QChar('@')) ? 1 : 0;
 	if (!targetPeer) {
 		if (controller) {
 			controller->showToast(
@@ -707,16 +726,16 @@ bool BotModeManager::handleMuteCommand(
 				reason);
 		}
 		sendWithRetry(peer, report, replyToId);
-	}).fail([=, peer = history->peer](const MTP::Error &error) {
+	}).fail([=, peer = history->peer, weak = base::make_weak(controller)](const MTP::Error &error) {
 		const auto waitSec = ExtractWaitSeconds(error.type());
 		if (waitSec > 0) {
 			scheduleRetry(peer->id, waitSec, [=] {
-				handleMuteCommand(history, argsText, replyToId, nullptr);
+				handleMuteCommand(_session->data().history(peer->id), argsText, replyToId, nullptr, targetPeer);
 			});
 			return;
 		}
-		if (controller) {
-			controller->showToast(tr::lng_extremegram_bot_mode_mute_failed(
+		if (weak) {
+			weak->showToast(tr::lng_extremegram_bot_mode_mute_failed(
 				tr::now,
 				lt_error,
 				error.type()));
@@ -728,25 +747,10 @@ bool BotModeManager::handleMuteCommand(
 
 bool BotModeManager::handleWhoisCommand(
 		not_null<History*> history,
-		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
-		WhoisStyle style) {
-	PeerData *targetPeer = nullptr;
-	if (replyToId) {
-		if (const auto replyItem = _session->data().message(replyToId)) {
-			targetPeer = replyItem->from().get();
-		}
-	}
-	const auto trimmedArgs = argsText.trimmed();
-	if (!targetPeer && !trimmedArgs.isEmpty()) {
-		const auto uname = trimmedArgs.startsWith('@')
-			? trimmedArgs.mid(1).split(QChar(' '), Qt::SkipEmptyParts).value(0)
-			: QString();
-		targetPeer = uname.isEmpty()
-			? nullptr
-			: _session->data().peerByUsername(uname);
-	}
+		WhoisStyle style,
+		PeerData *targetPeer) {
 	if (!targetPeer) {
 		if (controller) {
 			controller->showToast(
@@ -847,24 +851,10 @@ bool BotModeManager::handleIgnoreCommand(
 		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
-		bool unignore) {
-	PeerData *targetPeer = nullptr;
-	if (replyToId) {
-		if (const auto replyItem = _session->data().message(replyToId)) {
-			targetPeer = replyItem->from().get();
-		}
-	}
-	const auto trimmedArgs = argsText.trimmed();
-	if (!targetPeer && !trimmedArgs.isEmpty()) {
-		const auto uname = trimmedArgs.startsWith('@')
-			? trimmedArgs.mid(1).split(QChar(' '), Qt::SkipEmptyParts).value(0)
-			: QString();
-		targetPeer = uname.isEmpty()
-			? nullptr
-			: _session->data().peerByUsername(uname);
-	}
+		bool unignore,
+		PeerData *targetPeer) {
 	if (!targetPeer) {
-		if (trimmedArgs.isEmpty()) {
+		if (argsText.isEmpty() && !replyToId) {
 			// No target at all: show the current list.
 			sendWithRetry(
 				history->peer,

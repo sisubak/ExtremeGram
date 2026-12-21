@@ -28,6 +28,9 @@ rpl::lifetime &RelayoutSubscription() {
 }
 
 void SubscribeRelayout() {
+	static auto subscribed = false;
+	if (subscribed) return;
+	subscribed = true;
 	auto &lifetime = RelayoutSubscription();
 	namespace Option = EnhancedSettings::Option;
 	const auto watchBool = [&](EnhancedSettings::Key<bool> key) {

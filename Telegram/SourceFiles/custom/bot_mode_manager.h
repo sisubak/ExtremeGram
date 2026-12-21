@@ -125,22 +125,24 @@ private:
 		not_null<History*> history,
 		const QString &argsText,
 		FullMsgId replyToId,
-		Window::SessionController *controller);
+		Window::SessionController *controller,
+		PeerData *targetPeer);
 	bool handleStatsCommand(not_null<History*> history);
 	bool stopScan(PeerId peerId);
 	int stopAllScans();
 	bool handleWhoisCommand(
 		not_null<History*> history,
-		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
-		WhoisStyle style = WhoisStyle::Full);
+		WhoisStyle style,
+		PeerData *targetPeer);
 	bool handleIgnoreCommand(
 		not_null<History*> history,
 		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
-		bool unignore);
+		bool unignore,
+		PeerData *targetPeer);
 
 	void requestBatch(PeerId peerId);
 	void scheduleRetry(PeerId peerId, int seconds, Fn<void()> retryFn);
@@ -164,6 +166,7 @@ private:
 
 	const not_null<Main::Session*> _session;
 	MTP::Sender _api;
+	base::flat_map<QString, mtpRequestId> _ignoreRequests;
 
 	base::flat_map<PeerId, std::unique_ptr<ScanJob>> _jobs;
 	base::flat_map<PeerId, std::unique_ptr<base::Timer>> _batchTimers;

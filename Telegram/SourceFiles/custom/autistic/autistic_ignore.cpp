@@ -54,7 +54,7 @@ void IgnorePeer(not_null<PeerData*> peer) {
 void UnignorePeer(not_null<PeerData*> peer) {
 	auto &session = peer->session();
 	auto ids = IgnoredIds(session);
-	if (!ids.removeOne(IgnoredId(peer))) {
+	if (!ids.removeAll(IgnoredId(peer))) {
 		return;
 	}
 	session.local().writePref<QString>(
