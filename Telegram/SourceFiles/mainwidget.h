@@ -362,6 +362,10 @@ private:
 	int _dialogsWidth = 0;
 	int _thirdColumnWidth = 0;
 	Ui::Animations::Simple _a_dialogsWidth;
+	Ui::Animations::Simple _panelMotion;
+	QWidget *_navigationRail = nullptr;
+	int _panelCount = 0;
+	int _panelGap = 0;
 
 	const base::unique_qptr<Dialogs::Widget> _dialogs;
 	const base::unique_qptr<HistoryWidget> _history;

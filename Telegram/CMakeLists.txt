@@ -740,6 +740,9 @@ PRIVATE
     plugins/plugin_anti_ad.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/components/type_flow.h
+    plugins/components/library.h
+    plugins/components/type_flow.cpp
     plugins/plugin_pyshims.cpp
     plugins/plugin_pyshims.h
     plugins/plugin_python.cpp
@@ -770,6 +773,7 @@ PRIVATE
     components/voice_timeline.h
     custom/redesign.cpp
     custom/redesign.h
+    custom/components/frost.h
     custom/self_defense.cpp
     custom/self_defense.h
     custom/slowmode_tracker.cpp

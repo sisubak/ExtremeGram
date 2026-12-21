@@ -9992,7 +9992,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_plugins_reload" = "Перезагрузить плагины";
 "lng_extremegram_plugins_reloaded" = "Плагины перезагружены";
 "lng_extremegram_plugins_folder" = "Открыть папку плагинов";
-"lng_extremegram_plugins_manage_about" = "Управление плагинами и их загрузкой. Новые плагины подхватываются при перезапуске или по кнопке «Перезагрузить плагины».";
+"lng_extremegram_plugins_manage_about" = "Добавьте файл .plugin в менеджере или перетащите его в окно. После проверки совместимости включите плагин в списке.";
 "lng_extremegram_eternal_tag" = "Вечный тэг (возвращать при изменении)";
 "lng_extremegram_redesign" = "Редизайн";
 "lng_extremegram_redesign_classic" = "Классический";
@@ -10008,7 +10008,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_extremegram_mute_dialog_about" = "Своё окно ограничения: быстрые сроки, причина и кнопки.";
 "lng_extremegram_markdown_paste_about" = "Для Premium форматированный текст открывается в редакторе «Статья». В остальных случаях форматирование применяется в поле ввода.";
 "lng_extremegram_mention_as_name_about" = "@username заменяется на имя участника перед отправкой.";
-"lng_extremegram_redesign_about" = "Три темы оформления: Классический, Современный и Ultra.";
+"lng_extremegram_redesign_about" = "Современный — матовые панели с размытием обоев. Ultra — контрастная сетка. На широком экране появится панель быстрых действий.";
 
 "lng_extremegram_autistic_telegram" = "Включить AutismGram";
 "lng_extremegram_autistic_telegram_about" = "Активирует выбранные функции AutismGram. Панель открывается по Ctrl+Shift+A.";

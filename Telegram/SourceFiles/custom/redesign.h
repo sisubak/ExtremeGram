@@ -12,11 +12,19 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtGui/QColor>
 
+class QPainter;
+class QRect;
+
 namespace Window {
 class SessionController;
 } // namespace Window
 
 namespace Custom {
+
+enum class Surface { Canvas, Panel, Header, Composer };
+
+void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface);
+void by_utf8xbot_81205(QPainter &p, QRect rect, QColor base, bool active = false);
 
 void ApplyRedesignDesign(not_null<Window::SessionController*> controller);
 

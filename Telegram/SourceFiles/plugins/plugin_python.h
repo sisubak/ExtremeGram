@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 
 #include <QtCore/QString>
+#include <QtCore/QJsonObject>
 #include <QtCore/QStringList>
 
 #include <vector>
@@ -41,12 +42,15 @@ struct PythonPluginInfo {
 	QString version;
 	QString author;
 	QString description;
+	QJsonObject flow;
+	QString android;
 	QString path;
 	bool enabled = true;
 	bool loaded = false;
 	QString error;
 };
 
+PythonPluginInfo by_utf8xbot_82407(const QString &path);
 bool PythonAvailable();
 QStringList PythonShimModules();
 bool PythonStart(const QString &directory);

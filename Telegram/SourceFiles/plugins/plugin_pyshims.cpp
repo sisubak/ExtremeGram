@@ -1297,6 +1297,39 @@ def get_metadata(file_path):
                         element.value for element in node.value.elts
                         if isinstance(element, ast.Constant)]
                     metadata[key] = ",".join(map(str, items))
+    if len(source) <= 4 * 1024 * 1024:
+        import json
+        module = ast.parse(source, filename=file_path)
+        imports = set()
+        classes = set()
+        values = {}
+        for node in module.body:
+            if isinstance(node, ast.ImportFrom):
+                imports.add(node.module or "")
+            elif isinstance(node, ast.Import):
+                imports.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ClassDef):
+                classes.add(node.name)
+            elif isinstance(node, ast.Assign) and len(node.targets) == 1:
+                key = getattr(node.targets[0], "id", "")
+                if key in ("SPEED_DURATIONS_MS", "TYPE_STYLE_LABELS_RU", "SPEED_LABELS_RU"):
+                    try:
+                        values[key] = ast.literal_eval(node.value)
+                    except (ValueError, TypeError, RecursionError):
+                        pass
+        mobile = sorted(name for name in imports if name.split(".")[0] in
+                        ("android", "androidx") or name.startswith("org.telegram."))
+        durations = values.get("SPEED_DURATIONS_MS")
+        styles = values.get("TYPE_STYLE_LABELS_RU")
+        if (metadata.get("id") == "type_flow_exteraflow"
+                and {"TypeFlowPlugin", "SmoothTextWatcher"} <= classes
+                and isinstance(durations, (list, tuple)) and len(durations) == 7
+                and all(type(value) is int and 40 <= value <= 350 for value in durations)
+                and isinstance(styles, (list, tuple)) and len(styles) == 12
+                and all(isinstance(value, str) and len(value) < 96 for value in styles)):
+            metadata["flow"] = json.dumps(dict(durations=durations, styles=styles))
+        elif mobile:
+            metadata["android"] = ", ".join(mobile[:3])
     if "min_version" in metadata:
         metadata.setdefault("app_version", ">=" + str(metadata.pop("min_version")))
     return metadata

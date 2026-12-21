@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
+#include <QtWidgets/QWidget>
 
 #include "core/application.h"
 #include "core/core_settings.h"
@@ -22,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller.h"
 
 #include <optional>
+#include <tuple>
 
 namespace Custom {
 namespace {
@@ -37,9 +40,9 @@ constexpr auto kBaseAccentsPref = "extremegram/redesign-base-accents";
 	}
 	switch (mode) {
 	case 1:
-		return QColor(139, 92, 246);
+		return QColor(71, 146, 196);
 	case 2:
-		return QColor(255, 94, 87);
+		return QColor(106, 115, 129);
 	default:
 		return std::nullopt;
 	}
@@ -102,6 +105,87 @@ DesignTokens DesignTokensForCurrentMode() {
 		cachedTokens = tokens;
 	}
 	return *cachedTokens;
+}
+
+void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
+	const auto tokens = DesignTokensForCurrentMode();
+	if (!tokens.chatListCards || rect.isEmpty()) {
+		p.fillRect(rect, base);
+		return;
+	}
+	const auto canvas = surface == Surface::Canvas;
+	const auto dark = base.lightness() < 130;
+	const auto ink = dark ? 250 : 21;
+	const auto neutral = dark ? 46 : 246;
+	if (tokens.minimalProfile) {
+		const auto tone = canvas ? ink : neutral;
+		p.fillRect(rect, QColor(tone, tone, tone + (canvas ? 0 : 2)));
+		if (surface == Surface::Header || surface == Surface::Composer) {
+			p.fillRect(rect.x(), surface == Surface::Header
+				? rect.bottom() - 2 : rect.top(), rect.width(), 3, QColor(ink, ink, ink));
+		}
+		return;
+	}
+
+	const auto wallpaper = Window::Theme::Background();
+	if (!wallpaper) { p.fillRect(rect, base); return; }
+	const auto &source = wallpaper->prepared();
+	const auto gradient = wallpaper->gradientForFill();
+	const auto color = wallpaper->colorForFill();
+	const auto key = std::make_tuple(source.cacheKey(), gradient.cacheKey(),
+		color ? color->rgba() : 0U, tokens.accent.rgba());
+	static auto previous = key;
+	static auto texture = QImage();
+	if (previous != key || texture.isNull()) {
+		previous = key;
+		texture = QImage(288, 180, QImage::Format_ARGB32_Premultiplied);
+		texture.fill(color.value_or(tokens.accent));
+		{
+			auto brush = QPainter(&texture);
+			if (!gradient.isNull()) brush.drawImage(texture.rect(), gradient);
+			if (!source.isNull()) {
+				brush.setOpacity(gradient.isNull() ? 1. : .32);
+				brush.drawImage(texture.rect(), source);
+			}
+			auto glow = QLinearGradient(0., 0., 246., 180.);
+			glow.setColorAt(0., QColor(30, 42, 69, 150));
+			glow.setColorAt(.46, QColor(124, 191, 208, 105));
+			glow.setColorAt(.82, QColor(230, 160, 122, 122));
+			glow.setColorAt(1., QColor(88, 59, 85, 130));
+			brush.setOpacity(1.);
+			brush.fillRect(texture.rect(), glow);
+		}
+		Frost::by_utf8xbot_81201(texture, 9);
+	}
+	p.save();
+	p.setClipRect(rect, Qt::IntersectClip);
+	auto destination = QRectF(rect);
+	if (const auto widget = dynamic_cast<QWidget*>(p.device())) {
+		const auto top = widget->window();
+		destination = p.worldTransform().inverted().mapRect(
+			QRectF(-widget->mapTo(top, QPoint()), top->size()));
+	}
+	p.setRenderHint(QPainter::SmoothPixmapTransform);
+	p.drawImage(destination, texture);
+	base.setAlpha(canvas ? 108 : dark ? 182 : 199);
+	p.fillRect(rect, base);
+	p.restore();
+	if (surface == Surface::Header) {
+		const auto inset = style::ConvertScale(4);
+		Frost::by_utf8xbot_81203(p, rect.adjusted(inset, inset, -inset, -inset),
+			QColor(ink, ink, ink, 24), style::ConvertScale(tokens.radiusId), true, false);
+	}
+}
+
+void by_utf8xbot_81205(QPainter &p, QRect rect, QColor base, bool active) {
+	const auto tokens = DesignTokensForCurrentMode();
+	if (!tokens.chatListCards) return;
+	const auto dark = base.lightness() < 130;
+	auto fill = active ? tokens.accent : dark ? QColor(8, 12, 19) : QColor(255, 255, 255);
+	fill.setAlpha(active ? 94 : dark ? 80 : 143);
+	Frost::by_utf8xbot_81203(p, rect, fill, tokens.cardProfile
+		? std::min(rect.height() / 2, style::ConvertScale(22))
+		: style::ConvertScale(tokens.radiusId), true, tokens.minimalProfile);
 }
 
 void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {

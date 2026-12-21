@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
+#include "plugins/components/type_flow.h"
 
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
@@ -701,6 +702,9 @@ HistoryWidget::HistoryWidget(
 	});
 
 	const auto rawTextEdit = _field->rawTextEdit().get();
+	Plugins::Flow::by_utf8xbot_82401(rawTextEdit, Custom::Animations::by_utf8xbot_58742, [this] {
+		if (_history) updateFieldPlaceholder();
+	});
 	rpl::merge(
 		_field->scrollTop().changes() | rpl::to_empty,
 		base::qt_signal_producer(
@@ -5245,6 +5249,7 @@ void HistoryWidget::destroyUnreadBarOnClose() {
 
 void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 	if (_history != item->history()
+		|| !_list
 		|| !_historyInited
 		|| item->isScheduled()) {
 		return;
@@ -5260,12 +5265,35 @@ void HistoryWidget::newItemAdded(not_null<HistoryItem*> item) {
 		return;
 	}
 
+	const auto id = item->fullId();
+	const auto list = _list;
+	const auto weak = QPointer<HistoryWidget>(this);
+	if (item->out() && item->isSending() && _peer && _peer->isUser()
+		&& _history->findFirstDisplayed() == item->mainView()) {
+		controller()->sendingAnimation().dropPendingSnapshot(item);
+		crl::on_main(this, [=] {
+			if (!list || _list != list || !_history || !_historyInited) return;
+			session().data().sendHistoryChangeNotifications();
+			if (!weak || !list || _list != list) return;
+			updateControlsVisibility();
+			if (!weak || !list || _list != list) return;
+			updateControlsGeometry();
+			if (weak && list && _list == list && !_firstLoadRequest) {
+				synteticScrollToY(_scroll->scrollTopMax());
+			}
+		});
+		return;
+	}
+
 	// If we get here in non-resized state we can't rely on results of
 	// markingMessagesRead() and mark chat as read.
 	// If we receive N messages being not at bottom:
 	// - on first message we set unreadcount += 1, firstUnreadMessage.
 	// - on second we get wrong markingMessagesRead() and read both.
 	session().data().sendHistoryChangeNotifications();
+	if (!weak || !list || _list != list || session().data().message(id) != item.get()) {
+		return;
+	}
 
 	if (item->isSending() && _lastSendActionFromThisWindow) {
 		synteticScrollToY(_scroll->scrollTopMax());
@@ -6720,6 +6748,7 @@ void HistoryWidget::sendTextWithTags(
 		Api::SendOptions options,
 		Fn<void()> done,
 		bool fromField) {
+	if (!_history || !_peer || !_list || _history->peer != _peer) return;
 	if (!options.scheduled) {
 		_cornerButtons.clearReplyReturns();
 	}
@@ -6770,11 +6799,13 @@ void HistoryWidget::sendTextWithTags(
 	}
 
 	const auto ignoreSlowmodeCountdown = (options.scheduled != 0);
-	const auto withPaymentApproved = [=](int approved) {
+	const auto originalList = _list;
+	const auto withPaymentApproved = crl::guard(this, [=](int approved) {
+		if (!originalList || _list != originalList) return;
 		auto copy = options;
 		copy.starsApproved = approved;
-		sendTextWithTags(textWithTags, useWebPageDraft, copy, done);
-	};
+		sendTextWithTags(textWithTags, useWebPageDraft, copy, done, fromField);
+	});
 	if (showSendMessageError(
 			message.textWithTags,
 			ignoreSlowmodeCountdown,
@@ -6794,7 +6825,7 @@ void HistoryWidget::sendTextWithTags(
 
 	auto wasScrollBottom = std::optional<int>();
 	if (nextLocalMessageId && hasText && message.webPage.url.isEmpty()
-		&& _historyInited && _list && !_history->isEmpty()) {
+		&& _historyInited && _list && _history->findFirstDisplayed()) {
 		auto from = Ui::PrepareTextSending(
 			_field,
 			textWithTags,
@@ -6822,7 +6853,7 @@ void HistoryWidget::sendTextWithTags(
 		return;
 	}
 	_justMarkingAsRead = false;
-	if (_history != sendingHistory || !_list) {
+	if (_history != sendingHistory || !_list || _list != originalList || !_peer) {
 		return;
 	}
 
@@ -7024,13 +7055,19 @@ void HistoryWidget::sendBotStartCommand() {
 		return;
 	}
 	const auto weak = QPointer<HistoryWidget>(this);
-	const auto target = _history;
-	session().api().sendBotStart(controller()->uiShow(), _peer->asUser());
-	if (!weak || _history != target) {
-		return;
-	}
-	updateControlsVisibility();
-	updateControlsGeometry();
+	const auto target = _list;
+	if (_queuedBotStart == target) return;
+	_queuedBotStart = target;
+	crl::on_main(this, [=] {
+		if (!target || _queuedBotStart != target) return;
+		_queuedBotStart.clear();
+		if (_list != target || !_history || !_peer || _history->peer != _peer
+			|| !_canSendMessages || !_peer->isUser() || !_peer->asUser()->isBot()) return;
+		session().api().sendBotStart(controller()->uiShow(), _peer->asUser());
+		if (!weak || !target || _list != target) return;
+		updateControlsVisibility();
+		if (weak && target && _list == target) updateControlsGeometry();
+	});
 }
 
 void HistoryWidget::joinChannel() {
@@ -7155,6 +7192,7 @@ void HistoryWidget::showAnimated(
 
 	hideChildWidgets();
 	const auto liveScroll = _scroll
+		&& !Custom::DesignTokensForCurrentMode().chatListCards
 		&& !Custom::Animations::by_utf8xbot_58742()
 		&& (direction == Window::SlideDirection::FromRight)
 		&& EnhancedSettings::Get(
@@ -8785,6 +8823,11 @@ void HistoryWidget::updateFieldPlaceholder() {
 
 	const auto ephemeralReply = session().ephemeralMessages()
 		.isEphemeralBotReply(replyTo().messageId);
+	const auto standard = []() -> rpl::producer<QString> {
+		const auto hint = Plugins::Flow::by_utf8xbot_82403();
+		if (!hint.isEmpty()) return rpl::single(hint);
+		return tr::lng_message_ph();
+	};
 	_field->setPlaceholder([&]() -> rpl::producer<QString> {
 		const auto peer = _history ? _history->peer.get() : nullptr;
 		if (_editMsgId) {
@@ -8832,7 +8875,7 @@ void HistoryWidget::updateFieldPlaceholder() {
 			} else if (channel->adminRights() & ChatAdminRight::Anonymous) {
 				return tr::lng_send_anonymous_ph();
 			} else {
-				return tr::lng_message_ph();
+				return standard();
 			}
 		} else if (const auto user = peer->asUser()) {
 			if (const auto &info = user->botInfo) {
@@ -8840,9 +8883,9 @@ void HistoryWidget::updateFieldPlaceholder() {
 					return tr::lng_bot_off_thread_ph();
 				}
 			}
-			return tr::lng_message_ph();
+			return standard();
 		} else {
-			return tr::lng_message_ph();
+			return standard();
 		}
 	}());
 	updateSendButtonType();
@@ -12694,7 +12737,8 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	}
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
+	Custom::by_utf8xbot_81204(p, myrtlrect(0, backy, width(), backh),
+		st::historyReplyBg->c, Custom::Surface::Composer);
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
 		? drawMsgText->media()
@@ -12978,6 +13022,13 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 
 	Painter p(this);
 	const auto clip = e->rect();
+	const auto design = Custom::DesignTokensForCurrentMode();
+	if (design.chatListCards) {
+		p.save();
+		p.setOpacity(design.cardProfile ? .66 : .9);
+		Custom::by_utf8xbot_81204(p, clip, st::historyReplyBg->c, Custom::Surface::Panel);
+		p.restore();
+	}
 	if (_list) {
 		const auto restrictionHidden = fieldOrDisabledShown()
 			|| isRecording();
@@ -12988,16 +13039,18 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			|| _suggestOptions) {
 			if (!isSearching()) {
 				drawField(p, clip);
-				const auto tokens = Custom::DesignTokensForCurrentMode();
-				if (tokens.chatListCards && _field->isVisible()) {
-					p.save();
-					auto accent = tokens.accent;
-					accent.setAlpha(_field->hasFocus() ? 175 : 75);
-					p.setPen(QPen(accent, 1.));
-					p.setBrush(Qt::NoBrush);
-					const auto radius = style::ConvertScale(tokens.radiusId);
-					p.drawRoundedRect(_field->geometry().adjusted(-3, -2, 3, 2), radius, radius);
-					p.restore();
+				if (Custom::DesignTokensForCurrentMode().chatListCards && _field->isVisible()) {
+					Custom::by_utf8xbot_81205(p, _field->geometry().adjusted(-3, -2, 3, 2),
+						st::historyReplyBg->c, _field->rawTextEdit()->hasFocus());
+					for (auto button : { static_cast<QWidget*>(_send.get()),
+							static_cast<QWidget*>(_attachToggle.data()) }) {
+						if (!button || button->isHidden()) continue;
+						const auto side = std::min(button->height(), button->width()) - style::ConvertScale(10);
+						auto bounds = QRect(0, 0, side, side);
+						bounds.moveCenter(button->geometry().center());
+						Custom::by_utf8xbot_81205(p, bounds, st::historyReplyBg->c,
+							button->underMouse() || (button == _send.get() && !_fieldIsEmpty));
+					}
 				}
 			}
 		}

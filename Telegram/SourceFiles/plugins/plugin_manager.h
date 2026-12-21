@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 
 #include <QtCore/QString>
+#include <QtCore/QJsonObject>
 #include <QtCore/QtGlobal>
 
 #include <vector>
@@ -28,6 +29,8 @@ struct PluginInfo {
 	QString version;
 	QString author;
 	QString description;
+	QJsonObject flow;
+	QString android;
 	QString path;
 	bool enabled = true;
 	bool loaded = false;

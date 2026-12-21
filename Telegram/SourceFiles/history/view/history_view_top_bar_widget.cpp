@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
+#include "custom/redesign.h"
 
 #include "history/history.h"
 #include "history/admin_log/history_admin_log_section.h"
@@ -644,7 +645,17 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		: -st::topBarHeight;
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
-	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
+	Custom::by_utf8xbot_81204(p, QRect(0, 0, width(), st::topBarHeight),
+		st::topBarBg->c, Custom::Surface::Header);
+	if (slidingTop == -st::topBarHeight && Custom::DesignTokensForCurrentMode().chatListCards) {
+		for (const auto button : { _call.data(), _search.data(), _menuToggle.data() }) {
+			if (!button || button->isHidden()) continue;
+			const auto side = std::min(button->width(), button->height()) - style::ConvertScale(8);
+			auto circle = QRect(0, 0, side, side);
+			circle.moveCenter(button->geometry().center());
+			Custom::by_utf8xbot_81205(p, circle, st::topBarBg->c, button->underMouse());
+		}
+	}
 	if (slidingTop < 0) {
 		p.translate(0, slidingTop + st::topBarHeight);
 		paintTopBar(p);

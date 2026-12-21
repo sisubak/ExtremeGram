@@ -117,6 +117,7 @@ public:
 		not_null<Data::Forum*> forum,
 		const Window::SectionShow &params);
 	void setInnerFocus(bool unfocusSearch = false);
+	void by_utf8xbot_81206();
 	[[nodiscard]] bool searchHasFocus() const;
 
 	[[nodiscard]] Data::Forum *openedForum() const;

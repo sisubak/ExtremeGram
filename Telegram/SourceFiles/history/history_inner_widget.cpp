@@ -517,6 +517,10 @@ HistoryInner::HistoryInner(
 	session().data().newItemAdded(
 	) | rpl::on_next([=](not_null<HistoryItem*> item) {
 		if (item->history() == _history || item->history() == _migrated) {
+			if (!item->mainView() || (item->out() && item->history()->peer->isUser()
+				&& item->history()->findFirstDisplayed() == item->mainView())) {
+				return;
+			}
 			Custom::Animations::NotifyMessageAdded(
 				item,
 				crl::guard(this, [this, id = item->fullId()] {

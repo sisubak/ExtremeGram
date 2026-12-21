@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "plugins/plugin_manager.h"
+#include "plugins/components/type_flow.h"
+#include "mainwindow.h"
 
 #include "api/api_common.h"
 #include "apiwrap.h"
@@ -22,15 +24,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "plugins/plugin_api.h"
 #include "plugins/plugin_python.h"
 #include "settings.h"
-#include "styles/style_layers.h"
-#include "styles/style_settings.h"
-#include "styles/style_widgets.h"
-#include "ui/layers/generic_box.h"
-#include "ui/vertical_list.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/checkbox.h"
-#include "ui/widgets/labels.h"
-#include "ui/wrap/vertical_layout.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
@@ -533,6 +526,8 @@ void Scan() {
 			info.version = python.version;
 			info.author = python.author;
 			info.description = python.description;
+			info.flow = python.flow;
+			info.android = python.android;
 			info.path = python.path;
 			info.enabled = python.enabled;
 			info.loaded = python.loaded;
@@ -675,6 +670,9 @@ bool SetEnabled(const QString &id, bool enabled) {
 		}
 		if (info.python) {
 			if (!PythonSetEnabled(id, enabled)) {
+				for (const auto &current : PythonList()) {
+					if (current.id == id) info.error = current.error;
+				}
 				return false;
 			}
 			info.enabled = enabled;
@@ -773,216 +771,15 @@ qint64 ActiveChatPeerId() {
 	return thread ? qint64(thread->peer()->id.value) : 0;
 }
 
+}
+
+#include "plugins/components/library.h"
+
+namespace Plugins {
+
 void ShowManager(not_null<Window::SessionController*> controller) {
-	controller->uiShow()->show(Box([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(tr::lng_extremegram_plugins());
-		box->setMaxHeight(st::boxMaxListHeight);
-		const auto layout = box->verticalLayout();
-		const auto padding = QMargins(
-			st::boxPadding.left(),
-			0,
-			st::boxPadding.right(),
-			0);
-		const auto optionPadding = QMargins(
-			st::boxPadding.left() + st::boxOptionListPadding.left(),
-			0,
-			st::boxPadding.right(),
-			0);
-
-		layout->add(
-			object_ptr<Ui::FlatLabel>(
-				layout,
-				tr::lng_extremegram_plugins_about(tr::now),
-				st::boxLabel),
-			padding + QMargins(0, 0, 0, 8));
-
-		const auto store = layout->add(
-			object_ptr<Ui::SettingsButton>(
-				layout,
-				tr::lng_extremegram_plugins_store(),
-				st::settingsButtonNoIcon),
-			padding);
-		store->setClickedCallback([] {
-			File::OpenUrl(u"https://exterastore.app/"_q);
-		});
-		layout->add(
-			object_ptr<Ui::FlatLabel>(
-				layout,
-				tr::lng_extremegram_plugins_compatibility(tr::now),
-				st::boxDividerLabel),
-			padding + QMargins(0, 0, 0, st::boxMediumSkip));
-
-		if (PythonAvailable()) {
-			const auto install = layout->add(
-				object_ptr<Ui::SettingsButton>(
-					layout,
-					tr::lng_extremegram_plugin_import(),
-					st::settingsButtonNoIcon),
-				padding);
-			install->setClickedCallback([=] {
-				FileDialog::GetOpenPath(
-					box.get(),
-					tr::lng_extremegram_plugin_import(tr::now),
-					u"exteraGram (*.plugin)"_q,
-					crl::guard(box, [=](FileDialog::OpenResult &&result) {
-						if (result.paths.isEmpty()) {
-							return;
-						}
-						const auto file = QFileInfo(result.paths.front());
-						const auto destination = QDir(Directory()).filePath(file.fileName());
-						if (!file.isFile()
-							|| file.isSymLink()
-							|| file.suffix() != u"plugin"_q
-							|| file.completeBaseName().isEmpty()
-							|| !QFile::copy(file.absoluteFilePath(), destination)) {
-							controller->showToast(tr::lng_extremegram_plugin_import_failed(tr::now));
-							return;
-						}
-						controller->showToast(tr::lng_extremegram_plugin_import_done(tr::now));
-					}));
-			});
-		}
-
-		if (gPlugins.empty()) {
-			const auto empty = layout->add(
-				object_ptr<Ui::FlatLabel>(
-					layout,
-					tr::lng_extremegram_plugins_empty(
-						tr::now,
-						lt_path,
-						Directory()),
-					st::settingsSearchNoResults),
-				st::settingsSearchNoResultsPadding);
-			empty->setBreakEverywhere(true);
-			empty->setSelectable(true);
-		}
-		auto filter = layout->add(object_ptr<Ui::Checkbox>(
-			layout, u"Только выключенные"_q, false, st::defaultBoxCheckbox), optionPadding);
-		auto errors = layout->add(object_ptr<Ui::Checkbox>(
-			layout, u"Только с ошибками"_q, false, st::defaultBoxCheckbox), optionPadding);
-		for (const auto &info : gPlugins) {
-			const auto id = info.id;
-			const auto name = info.name.isEmpty() ? info.id : info.name;
-			const auto row = layout->add(
-				object_ptr<Ui::Checkbox>(
-					layout,
-					name,
-					info.enabled,
-					st::defaultBoxCheckbox),
-				optionPadding);
-			row->checkedValue(
-			) | rpl::on_next([=](bool value) {
-				if (!SetEnabled(id, value)) {
-					row->setChecked(!value, Ui::Checkbox::NotifyAboutChange::DontNotify);
-					controller->showToast(tr::lng_extremegram_plugin_failed(tr::now));
-				}
-			}, row->lifetime());
-
-			auto meta = QStringList{
-				info.python ? u"Python"_q : QFileInfo(info.path).suffix().toUpper()
-			};
-			if (!info.version.isEmpty()) {
-				meta.push_back(tr::lng_extremegram_plugins_version(
-					tr::now,
-					lt_version,
-					info.version));
-			}
-			if (!info.author.isEmpty()) {
-				meta.push_back(tr::lng_extremegram_plugins_author(
-					tr::now,
-					lt_user,
-					info.author));
-			}
-			auto details = QStringList();
-			if (!meta.isEmpty()) {
-				details.push_back(meta.join(u" · "_q));
-			}
-			if (!info.error.isEmpty()) {
-				details.push_back(info.error);
-			} else if (!info.description.isEmpty()) {
-				details.push_back(info.description);
-			}
-			if (!details.isEmpty()) {
-				const auto label = layout->add(
-					object_ptr<Ui::FlatLabel>(
-						layout,
-						details.join(u"\n"_q),
-						st::boxDividerLabel),
-					optionPadding + QMargins(0, 0, 0, 8));
-				label->setBreakEverywhere(true);
-				label->setSelectable(true);
-				const auto more = layout->add(object_ptr<Ui::SettingsButton>(
-					layout, rpl::single(u"Подробности и настройки"_q), st::settingsButtonNoIcon), optionPadding);
-				more->setClickedCallback([=] {
-					const auto current = std::find_if(gPlugins.begin(), gPlugins.end(),
-						[&](const PluginInfo &plugin) { return plugin.id == id; });
-					if (current == gPlugins.end()) return;
-					const auto plugin = *current;
-					controller->uiShow()->show(Box([=](not_null<Ui::GenericBox*> detailsBox) {
-						detailsBox->setTitle(rpl::single(name));
-						auto lines = QStringList{ meta.join(u" · "_q),
-							plugin.loaded ? u"Загружен"_q : plugin.enabled ? u"Не загружен"_q : u"Выключен"_q,
-							plugin.description, plugin.error, plugin.path,
-							u"Интерфейс плагинов предоставляет доступ к событиям сообщений, активному чату, отправке текста и локальным настройкам. Индивидуальный список разрешений отсутствует."_q };
-						lines.removeAll(QString());
-						auto text = detailsBox->verticalLayout()->add(object_ptr<Ui::FlatLabel>(
-							detailsBox->verticalLayout(), lines.join(u"\n\n"_q), st::boxLabel), padding);
-						text->setBreakEverywhere(true);
-						text->setSelectable(true);
-						detailsBox->addButton(rpl::single(u"Настройки"_q), [=] {
-							const auto path = SettingsPath(id);
-							File::Launch(QFileInfo::exists(path) ? path : SettingsDirectory());
-						});
-						detailsBox->addButton(tr::lng_close(), [=] { detailsBox->closeBox(); });
-					}));
-				});
-				const auto failed = !info.error.isEmpty();
-				rpl::combine(filter->checkedValue(), errors->checkedValue(), row->checkedValue()
-				) | rpl::on_next([=](bool disabled, bool broken, bool enabled) {
-					const auto visible = (!disabled || !enabled) && (!broken || failed);
-					row->setVisible(visible);
-					label->setVisible(visible);
-					more->setVisible(visible);
-				}, row->lifetime());
-			}
-		}
-
-		Ui::AddSkip(layout);
-
-		const auto reload = layout->add(
-			object_ptr<Ui::SettingsButton>(
-				layout,
-				tr::lng_extremegram_plugins_reload(),
-				st::settingsButtonNoIcon),
-			QMargins(
-				st::boxPadding.left(),
-				0,
-				st::boxPadding.right(),
-				4));
-		reload->setClickedCallback([=] {
-			Reload();
-			controller->showToast(tr::lng_extremegram_plugins_reloaded(tr::now));
-			box->closeBox();
-		});
-
-		const auto folder = layout->add(
-			object_ptr<Ui::SettingsButton>(
-				layout,
-				tr::lng_extremegram_plugins_folder(),
-				st::settingsButtonNoIcon),
-			QMargins(
-				st::boxPadding.left(),
-				0,
-				st::boxPadding.right(),
-				4));
-		folder->setClickedCallback([=] {
-			File::Launch(Directory());
-		});
-
-		box->addButton(tr::lng_close(), [=] {
-			box->closeBox();
-		});
-	}));
+	const auto dialog = new PluginLibrary(controller->widget());
+	dialog->open();
 }
 
 } // namespace Plugins

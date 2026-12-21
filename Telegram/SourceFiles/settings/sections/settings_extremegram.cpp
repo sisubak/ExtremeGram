@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <algorithm>
 #include <limits>
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
 #include "components/chat_tools.h"
 #include "mainwindow.h"
 #include <QtCore/QTimer>
@@ -214,22 +215,70 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 		radius->setEnabled(custom);
 		dense->setEnabled(custom);
 		gap->setEnabled(custom);
-		const auto color = accent->text();
-		const auto ink = QColor(color).lightness() > 145 ? u"#141414"_q : u"#ffffff"_q;
-		preview->setText(u"<table width='100%' cellspacing='%1' cellpadding='%2'>"
-			"<tr><td bgcolor='%3'><font color='%4'><b>ExtremeGram · %5</b></font></td></tr>"
-			"<tr><td><font color='%3'>┃ Анна · Цитата</font><br>Встретимся в семь?</td></tr>"
-			"<tr><td align='right'>Да, до встречи! &nbsp; 2 реакции</td></tr>"
-			"<tr><td><font color='%3'>▶ ▂▅▆▃▇▂▄▆▂▃▅▁ &nbsp; 0:08</font></td></tr></table>"_q
-			.arg(2 + gap->value()).arg(dense->isChecked() ? 4 : 9).arg(color, ink, mode->currentText()));
-		preview->setStyleSheet(u"QLabel {border: 1px solid %1; border-radius: %2px; padding: 6px;}"_q
-			.arg(color).arg(radius->value()));
+		const auto modern = mode->currentIndex() == 1;
+		const auto ultra = mode->currentIndex() == 2;
+		const auto color = QColor(accent->text());
+		const auto ink = color.lightness() > 145 ? u"#141414"_q : u"#ffffff"_q;
+		accent->setStyleSheet(u"QPushButton {background:%1; color:%2; border-radius:9px; padding:6px;}"_q
+			.arg(color.name(), ink));
+		auto image = QPixmap(800, 336);
+		image.setDevicePixelRatio(2.);
+		image.fill(ultra ? QColor(243, 244, 246) : QColor(17, 26, 39));
+		auto painter = QPainter(&image);
+		painter.setRenderHint(QPainter::Antialiasing);
+		if (modern) {
+			auto light = QLinearGradient(0., 0., 385., 140.);
+			light.setColorAt(0., QColor(37, 32, 34));
+			light.setColorAt(.55, QColor(67, 105, 117));
+			light.setColorAt(1., QColor(182, 135, 110));
+			painter.fillRect(QRect(0, 0, 400, 168), light);
+		}
+		const auto rounding = radius->value() * .65;
+		const auto panel = modern ? QColor(34, 41, 54, 140) : QColor(47, 49, 53);
+		const auto shape = [&](QRect area, QColor fill) {
+			Custom::Frost::by_utf8xbot_81203(painter, area, fill, rounding, modern, ultra);
+		};
+		const auto left = custom ? 38 : 5;
+		if (custom) {
+			shape(QRect(5, modern ? 27 : 5, 28, modern ? 114 : 158), panel);
+			for (auto i = 0; i != 5; ++i) {
+				painter.setBrush(i ? QColor(213, 221, 231) : color);
+				painter.setPen(Qt::NoPen);
+				painter.drawEllipse(QPoint(19, (modern ? 42 : 22) + i * (modern ? 21 : 30)), 5, 5);
+			}
+		}
+		shape(QRect(left, 5, 171 - left, 158), panel);
+		shape(QRect(176, 5, 219, 158), panel);
+		shape(QRect(left + 7, 13, 157 - left, 20), QColor(0, 0, 0, 82));
+		const auto step = dense->isChecked() ? 23 : 29;
+		for (auto i = 0; i != (dense->isChecked() ? 5 : 4); ++i) {
+			const auto y = 40 + step * i;
+			if (!i) shape(QRect(left + 5, y, 161 - left, step - 1), color);
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(QColor(193, 212 - i * 18, 188 + i * 13));
+			painter.drawEllipse(QPoint(left + 19, y + step / 2), 8, 8);
+			painter.fillRect(left + 33, y + step / 2 - 5, 66 - 5 * i, 4, QColor(241, 245, 251));
+			painter.fillRect(left + 33, y + step / 2 + 3, 80 - i * 4, 3, QColor(192, 207, 220));
+		}
+		shape(QRect(182, 11, 207, 26), QColor(255, 255, 255, 30));
+		shape(QRect(184, 60 - gap->value(), 158, 28), QColor(64, 78, 91));
+		shape(QRect(258, 94, 128, 28), color);
+		shape(QRect(183, 132, 175, 24), QColor(0, 0, 0, 87));
+		shape(QRect(364, 132, 24, 24), color);
+		painter.setPen(Qt::white);
+		painter.drawText(193, 29, mode->currentText());
+		painter.drawText(194, 79 - gap->value(), u"Встретимся в семь?"_q);
+		painter.drawText(193, 149, u"Сообщение"_q);
+		painter.setPen(QColor(ink));
+		painter.drawText(268, 113, u"Да, до встречи!"_q);
+		painter.end();
+		preview->setPixmap(image);
 	};
 	QObject::connect(mode, &QComboBox::currentIndexChanged, box, [=](int value) {
 		radius->setValue(value == 1 ? 18 : value == 2 ? 9 : 10);
 		gap->setValue(value == 1 ? 3 : 0);
 		dense->setChecked(value == 2);
-		accent->setText(value == 1 ? u"#8b5cf6"_q : value == 2 ? u"#ff5e57"_q : u"#419fde"_q);
+		accent->setText(value == 1 ? u"#4792c4"_q : value == 2 ? u"#6a7381"_q : u"#419fde"_q);
 		refresh();
 	});
 	QObject::connect(radius, &QSpinBox::valueChanged, box, refresh);

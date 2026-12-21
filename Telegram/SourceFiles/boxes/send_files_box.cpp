@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "boxes/send_files_box.h"
+#include "plugins/components/type_flow.h"
+#include "custom/smooth_animations.h"
 
 #include "base/call_delayed.h"
 #include "base/event_filter.h"
@@ -2443,6 +2445,7 @@ void SendFilesBox::setupCaption() {
 		cursor.movePosition(QTextCursor::End);
 		_caption->setTextCursor(cursor);
 	}
+	Plugins::Flow::by_utf8xbot_82401(_caption->rawTextEdit().get(), Custom::Animations::by_utf8xbot_58742);
 	_caption->setSubmitSettings(
 		Core::App().settings().sendSubmitWay());
 	_caption->setMaxLength(

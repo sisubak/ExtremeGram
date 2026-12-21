@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
+#include "custom/redesign.h"
 
 #include "api/api_authorizations.h"
 #include "api/api_chat_filters.h"
@@ -2706,6 +2707,16 @@ void Widget::checkUpdateStatus() {
 		_updateTelegram.destroy();
 	}
 	updateControlsGeometry();
+}
+
+void Widget::by_utf8xbot_81206() {
+	if (_childList) {
+		_childList->by_utf8xbot_81206();
+	} else if (!_search->isHidden()) {
+		_search->setFocus();
+	} else {
+		setInnerFocus();
+	}
 }
 
 void Widget::setInnerFocus(bool unfocusSearch) {
@@ -5583,7 +5594,16 @@ void Widget::paintEvent(QPaintEvent *e) {
 		_childListShown.current());
 	auto above = QRect(0, 0, width(), _scroll->y());
 	if (above.intersects(r)) {
-		p.fillRect(above.intersected(r), bg);
+		if (Custom::DesignTokensForCurrentMode().chatListCards) {
+			Custom::by_utf8xbot_81204(p, above, st::dialogsBg->c, Custom::Surface::Panel);
+			if (!_search->isHidden() && !_searchControls->isHidden()) {
+				const auto bounds = QRect(_search->mapTo(this, QPoint()), _search->size());
+				Custom::by_utf8xbot_81205(p, bounds.adjusted(-2, -2, 2, 2),
+					st::dialogsBg->c, searchHasFocus());
+			}
+		} else {
+			p.fillRect(above.intersected(r), bg);
+		}
 	}
 
 	auto belowTop = _scroll->y() + _scroll->height();

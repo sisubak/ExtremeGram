@@ -53,6 +53,7 @@ private:
 	int _topSkip = 0;
 	bool _topBarShadowEnabled = false;
 	bool _withFade = false;
+	bool _spring = false;
 	crl::time _duration = 0;
 
 	mutable Ui::Animations::Simple _animation;

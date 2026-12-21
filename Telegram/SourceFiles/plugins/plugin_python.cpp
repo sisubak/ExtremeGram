@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include "plugins/plugin_manager.h"
+#include "plugins/components/type_flow.h"
 #include "plugins/plugin_pyshims.h"
 
 #include "core/application.h"
@@ -133,6 +134,8 @@ struct PythonPlugin {
 	QString version;
 	QString author;
 	QString description;
+	QJsonObject flow;
+	QString android;
 	QJsonObject settings;
 	PyObject *module = nullptr;
 	PyObject *instance = nullptr;
@@ -735,6 +738,11 @@ void ReadMetadata(PythonPlugin &plugin) {
 		plugin.version = read("version");
 		plugin.author = read("author");
 		plugin.description = read("description");
+		plugin.flow = QJsonDocument::fromJson(read("flow").toUtf8()).object();
+		plugin.android = read("android");
+		if (!plugin.android.isEmpty()) {
+			plugin.error = u"Требуется Android · %1"_q.arg(plugin.android);
+		}
 	}
 	Py_DECREF(metadata);
 }
@@ -743,6 +751,7 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 	if (plugin.loaded) {
 		return true;
 	}
+	if (!plugin.android.isEmpty()) return false;
 	plugin.error.clear();
 	auto file = QFile(plugin.path);
 	if (!file.open(QIODevice::ReadOnly)) {
@@ -759,6 +768,12 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 	if (!approve && gRuntime->approvedHashes.value(plugin.id).toString() != digest) {
 		plugin.error = tr::lng_extremegram_plugin_changed(tr::now);
 		return false;
+	}
+	if (!plugin.flow.isEmpty()) {
+		Flow::by_utf8xbot_82402(plugin.flow, ReadJsonObject(SettingsPath(plugin)));
+		plugin.loaded = true;
+		gRuntime->approvedHashes.insert(plugin.id, digest);
+		return true;
 	}
 	const auto directory = QFileInfo(plugin.path).absolutePath();
 	AddSysPath(directory);
@@ -860,6 +875,11 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 }
 
 void UnloadPluginModule(PythonPlugin &plugin) {
+	if (!plugin.flow.isEmpty()) {
+		if (plugin.loaded) Flow::by_utf8xbot_82402({}, {});
+		plugin.loaded = false;
+		return;
+	}
 	if (gCurrentPlugin == &plugin) {
 		gCurrentPlugin = nullptr;
 	}
@@ -915,7 +935,7 @@ void Scan() {
 		if (gRuntime->plugins.find(plugin->id) != gRuntime->plugins.end()) {
 			continue;
 		}
-		plugin->enabled = gRuntime->approvedHashes.contains(plugin->id)
+		plugin->enabled = plugin->error.isEmpty() && gRuntime->approvedHashes.contains(plugin->id)
 			&& LoadPluginModule(*plugin);
 		const auto id = plugin->id;
 		gRuntime->plugins[id] = std::move(plugin);
@@ -1027,6 +1047,32 @@ void AttachSessions() {
 #endif // TDESKTOP_USE_PYTHON_PLUGINS
 
 } // namespace
+
+PythonPluginInfo by_utf8xbot_82407(const QString &path) {
+	auto result = PythonPluginInfo();
+	result.path = path;
+	result.enabled = false;
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (InitializeInterpreter()) {
+		const auto lock = GilLock();
+		auto plugin = PythonPlugin();
+		plugin.path = path;
+		plugin.id = QFileInfo(path).completeBaseName();
+		ReadMetadata(plugin);
+		result.id = plugin.id;
+		result.name = plugin.name;
+		result.version = plugin.version;
+		result.author = plugin.author;
+		result.description = plugin.description;
+		result.flow = plugin.flow;
+		result.android = plugin.android;
+		result.error = plugin.error;
+		return result;
+	}
+#endif
+	result.error = u"Модуль Python недоступен"_q;
+	return result;
+}
 
 bool PythonAvailable() {
 #if TDESKTOP_USE_PYTHON_PLUGINS
@@ -1214,6 +1260,8 @@ std::vector<PythonPluginInfo> PythonList() {
 			info.version = plugin->version;
 			info.author = plugin->author;
 			info.description = plugin->description;
+			info.flow = plugin->flow;
+			info.android = plugin->android;
 			info.path = plugin->path;
 			info.enabled = plugin->enabled;
 			info.loaded = plugin->loaded;

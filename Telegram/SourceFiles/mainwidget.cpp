@@ -7,6 +7,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "mainwidget.h"
 
+#include "boxes/contacts_box.h"
+#include "calls/calls_box_controller.h"
+#include "core/enhanced_settings.h"
+#include "custom/components/frost.h"
+#include "custom/redesign.h"
+#include "custom/smooth_animations.h"
+#include "styles/style_menu_icons.h"
+#include "ui/painter.h"
+#include <QtGui/QPainterPath>
+#include <QtWidgets/QToolButton>
+#include <QtWidgets/QVBoxLayout>
+
 #include "api/api_news_feed.h"
 #include "api/api_updates.h"
 #include "api/api_views.h"
@@ -272,6 +284,50 @@ rpl::producer<> StackItemSection::sectionRemoveRequests() const {
 	return _memento->removeRequests();
 }
 
+namespace {
+
+class NavigationRail final : public QWidget {
+public:
+	using QWidget::QWidget;
+
+	void paintEvent(QPaintEvent *) override {
+		auto p = QPainter(this);
+		Custom::by_utf8xbot_81204(p, rect(), st::dialogsBg->c, Custom::Surface::Panel);
+	}
+};
+
+class RailButton final : public QToolButton {
+public:
+	RailButton(QWidget *parent, const style::icon *icon)
+	: QToolButton(parent), _icon(icon) {
+		setCursor(Qt::PointingHandCursor);
+		setFixedHeight(style::ConvertScale(42));
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	}
+
+	void paintEvent(QPaintEvent *) override {
+		auto p = Painter(this);
+		if (underMouse() || isDown() || hasFocus()) {
+			Custom::by_utf8xbot_81205(p, rect().adjusted(1, 2, -1, -2),
+				st::dialogsBg->c, true);
+		}
+		const auto compact = width() < style::ConvertScale(90);
+		const auto side = style::ConvertScale(36);
+		_icon->paintInCenter(p, compact ? rect() : QRect(0, 0, side, height()));
+		if (!compact) {
+			p.setPen(st::windowFg->c);
+			const auto bounds = rect().adjusted(side, 0, -4, 0);
+			p.drawText(bounds, Qt::AlignVCenter | Qt::AlignLeft,
+				p.fontMetrics().elidedText(toolTip(), Qt::ElideRight, bounds.width()));
+		}
+	}
+
+private:
+	const style::icon * const _icon;
+};
+
+}
+
 struct MainWidget::SettingBackground {
 	explicit SettingBackground(const Data::WallPaper &data);
 
@@ -305,8 +361,37 @@ MainWidget::MainWidget(
 , _playerPlaylist(this, _controller)
 , _changelogs(Core::Changelogs::Create(&controller->session())) {
 	if (_dialogs) {
+		_navigationRail = new NavigationRail(this);
+		_navigationRail->hide();
+		_navigationRail->lower();
+		const auto layout = new QVBoxLayout(_navigationRail);
+		layout->setSpacing(0);
+		layout->setContentsMargins(5, 6, 5, 6);
+		const auto add = [&](const style::icon *icon, QString label, Fn<void()> action) {
+			const auto button = new RailButton(_navigationRail, icon);
+			button->setToolTip(label);
+			button->setAccessibleName(label);
+			QObject::connect(button, &QToolButton::clicked, this, [=] { action(); });
+			layout->addWidget(button);
+		};
+		add(&st::menuIconSearch, tr::lng_dlg_filter(tr::now), [=] { _dialogs->by_utf8xbot_81206(); });
+		add(&st::menuIconPhone, tr::lng_menu_calls(tr::now), [=] { Calls::ShowCallsBox(controller); });
+		add(&st::menuIconProfile, tr::lng_menu_contacts(tr::now), [=] {
+			controller->show(PrepareContactsBox(controller));
+		});
+		add(&st::menuIconSavedMessages, tr::lng_saved_messages(tr::now), [=] {
+			controller->showPeerHistory(controller->session().user());
+		});
+		layout->addStretch();
+		add(&st::menuIconSettings, tr::lng_menu_settings(tr::now), [=] { controller->showSettings(); });
 		setupConnectingWidget();
 	}
+
+	Custom::TokensChanged() | rpl::on_next([=] {
+		_panelCount = -1;
+		updateControlsGeometry();
+		update();
+	}, lifetime());
 
 	_history->cancelRequests(
 	) | rpl::on_next([=] {
@@ -2726,6 +2811,10 @@ void MainWidget::showFinished() {
 }
 
 void MainWidget::paintEvent(QPaintEvent *e) {
+	if (Custom::DesignTokensForCurrentMode().chatListCards && !_showAnimation) {
+		auto p = QPainter(this);
+		Custom::by_utf8xbot_81204(p, rect(), st::dialogsBg->c, Custom::Surface::Canvas);
+	}
 	if (_background) {
 		checkChatBackground();
 	}
@@ -2744,6 +2833,7 @@ int MainWidget::getThirdSectionTop() const {
 }
 
 void MainWidget::hideAll() {
+	if (_navigationRail) _navigationRail->hide();
 	if (_dialogs) {
 		firstColumn()->hide();
 	}
@@ -2903,6 +2993,42 @@ void MainWidget::updateControlsGeometry() {
 		: isOneColumn()
 		? width()
 		: 0;
+	const auto tokens = Custom::DesignTokensForCurrentMode();
+	const auto panels = isOneColumn() ? 1 : _thirdSection ? 3 : 2;
+	const auto split = panels > 1 && tokens.chatListCards;
+	if (_panelCount != panels) {
+		const auto animate = _panelCount && split && !Custom::Animations::by_utf8xbot_58742()
+			&& EnhancedSettings::Get(EnhancedSettings::Option::SmoothInterfaceAnimations);
+		_panelCount = panels;
+		_panelMotion.stop();
+		if (animate) {
+			_panelMotion.start([=] {
+				updateControlsGeometry();
+				update();
+			}, 0., 1., 410, Custom::Frost::by_utf8xbot_81202);
+		}
+	}
+	const auto progress = _panelMotion.value(1.);
+	const auto gap = split ? int(std::round(style::ConvertScale(
+		tokens.cardProfile ? 12 : 6) * progress)) : 0;
+	const auto thirdWidth = _thirdSection ? _thirdColumnWidth : 0;
+	const auto spare = std::max(0, width() - dialogsWidth - thirdWidth - st::columnMinimalWidthMain);
+	_panelGap = std::min(gap, spare / 2);
+	const auto leftGap = std::min(gap, std::max(0, (dialogsWidth - st::columnMinimalWidthLeft) / 2));
+	const auto railSpace = dialogsWidth - st::columnMinimalWidthLeft
+		- 3 * style::ConvertScale(tokens.cardProfile ? 13 : 7);
+	const auto targetRailWidth = (split && height() > style::ConvertScale(260)
+		&& railSpace >= style::ConvertScale(54) && _navigationRail)
+		? style::ConvertScale(tokens.cardProfile && railSpace >= style::ConvertScale(148) ? 148 : 54)
+		: 0;
+	const auto railWidth = int(std::round(targetRailWidth * std::min(progress, 1.)));
+	if (_navigationRail) {
+		const auto railHeight = tokens.cardProfile ? style::ConvertScale(230) : height() - 2 * gap;
+		const auto railX = leftGap + railWidth - targetRailWidth;
+		_navigationRail->setGeometry(rtl() ? width() - railX - targetRailWidth : railX,
+			(height() - railHeight) / 2, targetRailWidth, railHeight);
+		_navigationRail->setVisible(railWidth > 0 && !_showAnimation);
+	}
 	if (isOneColumn()) {
 		if (_callTopBar) {
 			_callTopBar->resizeToWidth(dialogsWidth);
@@ -2939,11 +3065,12 @@ void MainWidget::updateControlsGeometry() {
 		auto thirdSectionWidth = _thirdSection ? _thirdColumnWidth : 0;
 		if (_thirdSection) {
 			auto thirdSectionTop = getThirdSectionTop();
+			const auto inset = std::min(gap, std::max(0, thirdSectionWidth - st::columnMinimalWidthThird));
 			_thirdSection->setGeometry(
 				width() - thirdSectionWidth,
-				thirdSectionTop,
-				thirdSectionWidth,
-				height() - thirdSectionTop);
+				thirdSectionTop + gap,
+				thirdSectionWidth - inset,
+				height() - thirdSectionTop - 2 * gap);
 		}
 		const auto shadowTop = _controller->window().verticalShadowTop();
 		const auto shadowHeight = height() - shadowTop;
@@ -2951,23 +3078,25 @@ void MainWidget::updateControlsGeometry() {
 			accumulate_min(
 				dialogsWidth,
 				width() - st::columnMinimalWidthMain);
-			_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
+			_dialogs->setGeometryToLeft(railWidth ? railWidth + 2 * leftGap : leftGap, gap,
+				dialogsWidth - 2 * leftGap - (railWidth ? railWidth + leftGap : 0), height() - gap * 2);
 		}
 		if (_firstSection) {
-			_firstSection->setGeometryToLeft(0, 0, dialogsWidth, height());
+			_firstSection->setGeometryToLeft(railWidth ? railWidth + 2 * leftGap : leftGap, gap,
+				dialogsWidth - 2 * leftGap - (railWidth ? railWidth + leftGap : 0), height() - gap * 2);
 		}
 		if (_sideShadow) {
 			_sideShadow->setGeometryToLeft(
 				dialogsWidth,
 				shadowTop,
-				st::lineWidth,
+				split ? 0 : st::lineWidth,
 				shadowHeight);
 		}
 		if (_thirdShadow) {
 			_thirdShadow->setGeometryToLeft(
 				width() - thirdSectionWidth - st::lineWidth,
 				shadowTop,
-				st::lineWidth,
+				split ? 0 : st::lineWidth,
 				shadowHeight);
 		}
 		const auto mainSectionWidth = width()
@@ -2988,10 +3117,10 @@ void MainWidget::updateControlsGeometry() {
 				_callTopBarHeight + _exportTopBarHeight);
 		}
 		_history->setGeometryWithTopMoved(QRect(
-			dialogsWidth,
-			mainSectionTop,
-			mainSectionWidth,
-			height() - mainSectionTop
+			dialogsWidth + _panelGap,
+			mainSectionTop + gap,
+			mainSectionWidth - 2 * _panelGap,
+			height() - mainSectionTop - gap * 2
 		), _contentScrollAddToY);
 		if (_hider) {
 			_hider->setGeometryToLeft(
@@ -3002,15 +3131,32 @@ void MainWidget::updateControlsGeometry() {
 		}
 	}
 	if (_mainSection) {
-		const auto mainSectionGeometry = QRect(
-			_history->x(),
-			mainSectionTop,
-			_history->width(),
-			height() - mainSectionTop);
-		_mainSection->setGeometryWithTopMoved(
-			mainSectionGeometry,
-			_contentScrollAddToY);
+		_mainSection->setGeometryWithTopMoved(_history->geometry(), _contentScrollAddToY);
 	}
+	const auto mask = [&](QWidget *widget) {
+		if (!widget) return;
+		const auto radius = split ? style::ConvertScale(tokens.radiusId) : 0;
+		if (!radius) {
+			if (widget->property("extremegramRounded").toBool()) {
+				widget->clearMask();
+				widget->setProperty("extremegramRounded", false);
+			}
+			return;
+		}
+		if (!widget->property("extremegramRounded").toBool()) {
+			widget->setProperty("extremegramRounded", true);
+		}
+		auto path = QPainterPath();
+		path.addRoundedRect(widget->rect(), radius, radius);
+		const auto shape = QRegion(path.toFillPolygon().toPolygon());
+		if (widget->mask() != shape) widget->setMask(shape);
+	};
+	mask(_navigationRail);
+	mask(_dialogs.get());
+	mask(_firstSection.data());
+	mask(_mainSection.data());
+	mask(_history.get());
+	mask(_thirdSection.data());
 	refreshResizeAreas();
 	if (_player) {
 		_player->entity()->updateDropdownsGeometry();
@@ -3034,7 +3180,7 @@ void MainWidget::refreshResizeAreas() {
 	if (!isOneColumn() && _dialogs) {
 		ensureFirstColumnResizeAreaCreated();
 		_firstColumnResizeArea->setGeometryToLeft(
-			_history->x(),
+			_history->x() - _panelGap,
 			0,
 			st::historyResizeWidth,
 			height());
@@ -3045,7 +3191,7 @@ void MainWidget::refreshResizeAreas() {
 	if (isThreeColumn() && _thirdSection) {
 		ensureThirdColumnResizeAreaCreated();
 		_thirdColumnResizeArea->setGeometryToLeft(
-			_thirdSection->x(),
+			_thirdSection->x() - _panelGap / 2,
 			0,
 			st::historyResizeWidth,
 			height());

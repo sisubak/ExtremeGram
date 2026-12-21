@@ -354,3 +354,31 @@ toggles to `Plugins::SetEnabled` or `PythonSetEnabled`.
   the host does not remove items.
 - The settings UI does not render `ui.settings` descriptors yet.
 - `.elyx` archives are not supported.
+
+### Desktop import and Type Flow
+
+Open the plugin manager and choose **Добавить .plugin** or drop a local file.
+The preview reads metadata without running the module. Imports retain the
+original file in the plugins folder. Updating an existing ID replaces its
+file after confirmation. Enable the plugin in the list after reviewing it.
+Removing the file leaves the saved settings in place.
+
+Type Flow 1.7 uses an Android text watcher. ExtremeGram recognizes its ID,
+classes, speed table and style list, then uses a Qt renderer in the chat
+composer, replies and send-files caption field. The adapter reads the
+style labels and durations from the plugin. It does not execute the Android
+module. Desktop controls cover typing, deletion, particles, cursor trail,
+colour and the ordinary chat placeholder. Android dialogs, roulette,
+preset sharing and Java method hooks are unavailable. Other plugins with
+required Android UI imports need their own desktop integration. The import
+check inspects top-level imports in sources up to 4 MiB. It cannot predict
+every runtime dependency.
+
+Run the parser regression test with `python3 Telegram/Tests/plugin_metadata_test.py`.
+An optional path argument checks the Type Flow 1.7 file. The standalone
+Qt test uses the same sources as the client.
+
+```sh
+c++ -std=c++20 -fPIC -ITelegram/SourceFiles Telegram/Tests/frost_flow_test.cpp Telegram/SourceFiles/plugins/components/type_flow.cpp $(pkg-config --cflags --libs Qt6Widgets) -o /tmp/extremegram-flow-test
+QT_QPA_PLATFORM=offscreen /tmp/extremegram-flow-test
+```

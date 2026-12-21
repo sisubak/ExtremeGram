@@ -9,6 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/enhanced_settings.h"
 #include "custom/smooth_animations.h"
+#include "custom/components/frost.h"
+#include "custom/redesign.h"
+#include <QtGui/QPainterPath>
 #include "styles/style_basic.h"
 
 #include <algorithm>
@@ -30,6 +33,28 @@ void SlideAnimation::paintContents(QPainter &p) const {
 		p.drawPixmap(0, 0, _cacheUnder);
 		p.setOpacity(p.opacity() * progress);
 		p.drawPixmap(0, 0, _cacheOver);
+		p.restore();
+		return;
+	}
+	if (_spring) {
+		const auto t = slideLeft ? 1. - progress : progress;
+		const auto eased = Custom::Frost::by_utf8xbot_81202(1., t);
+		const auto &incoming = slideLeft ? _cacheUnder : _cacheOver;
+		const auto &outgoing = slideLeft ? _cacheOver : _cacheUnder;
+		const auto size = incoming.deviceIndependentSize();
+		const auto shift = (slideLeft ? -1. : 1.) * (1. - eased)
+			* std::min(size.width() * .18, double(style::ConvertScale(112)));
+		const auto inset = style::ConvertScale(12) * (1. - std::min(1., eased));
+		p.save();
+		p.drawPixmap(0, 0, outgoing);
+		p.setOpacity(p.opacity() * std::clamp(t * 3.8, 0., 1.));
+		p.translate(shift, 0.);
+		auto path = QPainterPath();
+		const auto radius = 2. * inset;
+		path.addRoundedRect(QRectF(QPointF(), size).adjusted(inset, inset, -inset, -inset),
+			radius, radius);
+		p.setClipPath(path, Qt::IntersectClip);
+		p.drawPixmap(0, 0, incoming);
 		p.restore();
 		return;
 	}
@@ -249,7 +274,12 @@ void SlideAnimation::start() {
 	const auto fromBottom = (_direction == SlideDirection::FromBottom);
 	const auto smooth = EnhancedSettings::Get(
 		EnhancedSettings::Option::SmoothInterfaceAnimations);
-	const auto curve = fromBottom
+	_spring = smooth && !fromBottom && !_withFade && _mask.isNull() && !_topSkip
+		&& !Custom::Animations::by_utf8xbot_58742()
+		&& Custom::DesignTokensForCurrentMode().chatListCards;
+	const auto curve = _spring
+		? anim::transition(anim::linear)
+		: fromBottom
 		? anim::transition(Custom::Animations::CubicSmoothOut)
 		: smooth
 		? (fromLeft
@@ -262,6 +292,8 @@ void SlideAnimation::start() {
 		? (st::slideDuration * 2)
 		: _duration
 		? _duration
+		: _spring
+		? 380
 		: smooth
 		? 180
 		: st::slideDuration;

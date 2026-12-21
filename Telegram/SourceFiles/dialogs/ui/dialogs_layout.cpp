@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/client_badge_detector.h"
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
 #include "components/chat_tools.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
@@ -504,41 +505,29 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, bg);
 	const auto tokens = Custom::DesignTokensForCurrentMode();
-	if (tokens.chatListCards
-		&& tokens.accent.isValid()
-		&& !swipeTranslation) {
-		const auto inset = style::ConvertScaleExact(5.);
-		const auto vInset = style::ConvertScaleExact(2.);
-		const auto radius = style::ConvertScaleExact(tokens.radiusId * 1.);
-		const auto card = QRectF(geometry).adjusted(
-			inset,
-			vInset,
-			-inset,
-			-vInset);
-		auto wash = tokens.accent;
-		wash.setAlpha(tokens.accentWashAlpha);
-		auto border = tokens.accent;
-		border.setAlpha((context.active || context.selected) ? 110 : 60);
-		{
-			auto hq = PainterHighQualityEnabler(p);
-			p.setPen(Qt::NoPen);
-			auto tint = QLinearGradient(card.topLeft(), card.bottomRight());
-			tint.setColorAt(0., wash);
-			wash.setAlpha(wash.alpha() / 4);
-			tint.setColorAt(1., wash);
-			p.setBrush(QBrush(tint));
-			p.drawRoundedRect(card, radius, radius);
-			if (context.active) {
-				const auto bar = QRectF(card.left(), card.top() + card.height() * 0.25,
-					style::ConvertScaleExact(3.), card.height() * 0.5);
-				p.setBrush(tokens.accent);
-				p.drawRoundedRect(bar, bar.width() / 2., bar.width() / 2.);
+	if (!tokens.chatListCards || swipeTranslation) {
+		p.fillRect(geometry, bg);
+	} else {
+		const auto base = st::dialogsBg->c;
+		Custom::by_utf8xbot_81204(p, geometry, base, Custom::Surface::Panel);
+		const auto inset = style::ConvertScale(tokens.cardProfile ? 6 : 4);
+		const auto gap = style::ConvertScale(2);
+		const auto card = geometry.adjusted(inset, gap, -inset, -gap);
+		if (context.active || context.selected) {
+			auto fill = context.active ? st::dialogsBgActive->c : st::dialogsBgOver->c;
+			fill.setAlpha(tokens.cardProfile ? (context.active ? 188 : 140) : 255);
+			Custom::Frost::by_utf8xbot_81203(p, card, fill,
+				style::ConvertScale(tokens.radiusId), true, tokens.minimalProfile);
+		} else {
+			const auto line = base.lightness() < 130
+				? QColor(255, 255, 255, tokens.cardProfile ? 43 : 24)
+				: QColor(0, 0, 0, 30);
+			const auto skip = context.st->nameLeft;
+			if (geometry.width() > skip + inset) {
+				p.fillRect(geometry.x() + (rtl() ? inset : skip), geometry.bottom(),
+					geometry.width() - skip - inset, 1, line);
 			}
-			p.setPen(QPen(border, 1.));
-			p.setBrush(Qt::NoBrush);
-			p.drawRoundedRect(card, radius, radius);
 		}
 	}
 	if (history && !swipeTranslation) {
