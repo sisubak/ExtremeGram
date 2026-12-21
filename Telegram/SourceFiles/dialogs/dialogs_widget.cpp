@@ -5610,13 +5610,6 @@ void Widget::paintEvent(QPaintEvent *e) {
 	auto above = QRect(0, 0, width(), _scroll->y());
 	if (above.intersects(r)) {
 		p.fillRect(above.intersected(r), bg);
-		if (design.chatListCards) {
-			if (!_search->isHidden() && !_searchControls->isHidden()) {
-				const auto bounds = QRect(_search->mapTo(this, QPoint()), _search->size());
-				Custom::by_utf8xbot_81205(p, bounds.adjusted(-2, -2, 2, 2),
-					st::dialogsBg->c, searchHasFocus());
-			}
-		}
 	}
 
 	auto belowTop = _scroll->y() + _scroll->height();

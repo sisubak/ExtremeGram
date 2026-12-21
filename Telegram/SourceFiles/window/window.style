@@ -123,6 +123,10 @@ mainMenuButton: SettingsButton(defaultSettingsButton) {
 	toggleSkip: 19px;
 	iconLeft: 21px;
 }
+mainMenuPanelButton: SettingsButton(mainMenuButton) {
+	padding: margins(56px, 9px, 18px, 7px);
+	iconLeft: 20px;
+}
 mainMenuAddAccountButton: SettingsButton(mainMenuButton) {
 	iconLeft: 23px;
 }

@@ -461,7 +461,7 @@ HistoryWidget::HistoryWidget(
 	st::historyComposeButton)
 , _reportMessages(this, QString(), st::historyComposeButton)
 , _attachToggle(this, st::historyAttach)
-, _tabbedSelectorToggle(this, st::historyAttachEmoji)
+, _tabbedSelectorToggle(this, st::historyPanelEmoji)
 , _botKeyboardShow(this, st::historyBotKeyboardShow)
 , _botKeyboardHide(this, st::historyBotKeyboardHide)
 , _botCommandStart(this, st::historyBotCommandStart)
@@ -473,7 +473,7 @@ HistoryWidget::HistoryWidget(
 , _forwardPanel(std::make_unique<ForwardPanel>([=] { updateField(); }))
 , _field(
 	this,
-	st::historyComposeField,
+	st::historyPanelField,
 	Ui::InputField::Mode::MultiLine,
 	tr::lng_message_ph())
 , _richDraftPreview(std::make_unique<HistoryView::Controls::RichDraftPreview>(
@@ -739,7 +739,7 @@ HistoryWidget::HistoryWidget(
 		showPremiumToast(document);
 		return false;
 	});
-	InitMessageFieldFade(_field, st::historyComposeField.textBg);
+	InitMessageFieldFade(_field, st::historyComposeAreaBg);
 
 	setupFastButtonMode();
 	initAiButton();
@@ -12743,7 +12743,7 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
 	Custom::by_utf8xbot_81204(p, myrtlrect(0, backy, width(), backh),
-		st::historyReplyBg->c, Custom::Surface::Composer);
+		st::historyComposeAreaBg->c, Custom::Surface::Composer);
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
 		? drawMsgText->media()
@@ -13038,15 +13038,15 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			if (!isSearching()) {
 				drawField(p, clip);
 				if (Custom::DesignTokensForCurrentMode().chatListCards && _field->isVisible()) {
-					Custom::by_utf8xbot_81205(p, _field->geometry().adjusted(-3, -2, 3, 2),
-						st::historyReplyBg->c, _field->rawTextEdit()->hasFocus());
+					Custom::by_utf8xbot_81205(p, _field->geometry().adjusted(0, -st::lineWidth * 2, 0, st::lineWidth * 2),
+						st::historyComposeAreaBg->c, _field->rawTextEdit()->hasFocus());
 					for (auto button : { static_cast<QWidget*>(_send.get()),
 							static_cast<QWidget*>(_attachToggle.data()) }) {
 						if (!button || button->isHidden()) continue;
 						const auto side = std::min(button->height(), button->width()) - style::ConvertScale(10);
 						auto bounds = QRect(0, 0, side, side);
 						bounds.moveCenter(button->geometry().center());
-						Custom::by_utf8xbot_81205(p, bounds, st::historyReplyBg->c,
+						Custom::by_utf8xbot_81205(p, bounds, st::historyComposeAreaBg->c,
 							button->underMouse() || (button == _send.get() && !_fieldIsEmpty));
 					}
 				}

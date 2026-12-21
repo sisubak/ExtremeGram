@@ -644,11 +644,12 @@ void MainMenu::setupSetEmojiStatus() {
 }
 
 void MainMenu::parentResized() {
-	resize(st::mainMenuWidth, parentWidget()->height());
+	resize(std::min(st::mainMenuWidth, parentWidget()->width()), parentWidget()->height());
 }
 
 void MainMenu::showFinished() {
 	_showFinished = true;
+	_scroll->scrollToY(0);
 
 	_controller->checkHighlightControl(
 		u"main-menu/emoji-status"_q,
@@ -663,13 +664,15 @@ void MainMenu::setupMenu() {
 	using namespace Settings;
 
 	const auto controller = _controller;
+	const auto &buttonStyle = Custom::DesignTokensForCurrentMode().chatListCards
+		? st::mainMenuPanelButton : st::mainMenuButton;
 	const auto addAction = [&](
 			rpl::producer<QString> text,
 			IconDescriptor &&descriptor) {
 		return AddButtonWithIcon(
 			_menu,
 			std::move(text),
-			st::mainMenuButton,
+			buttonStyle,
 			std::move(descriptor));
 	};
 	const auto addBadgedAction = [&](
@@ -684,12 +687,12 @@ void MainMenu::setupMenu() {
 				CreateButtonWithIcon(
 					_menu,
 					rpl::duplicate(text),
-					st::mainMenuButton,
+					buttonStyle,
 					std::move(descriptor))));
 		Ui::NewBadge::AddAfterButtonText(
 			result->entity(),
 			std::move(text),
-			st::mainMenuButton,
+			buttonStyle,
 			firstPublicReleaseDateWithBadge,
 			badgeExtraDays);
 		result->toggleOn(std::move(shown));
@@ -701,7 +704,7 @@ void MainMenu::setupMenu() {
 			CreateButtonWithIcon(
 				_menu,
 				tr::lng_menu_my_profile(),
-				st::mainMenuButton,
+				buttonStyle,
 				{ &st::menuIconProfile })
 		)->setClickedCallback([=] {
 			controller->showSection(
@@ -847,7 +850,7 @@ void MainMenu::setupMenu() {
 	_showPhoneToggle = addAction(
 		tr::lng_settings_show_phone_number(),
 		{ &st::menuIconPhone }
-	)->toggleOn(rpl::single(EnhancedSettings::Get(EnhancedSettings::Option::ShowPhoneNumber)));
+	)->toggleOn(EnhancedSettings::Watch(EnhancedSettings::Option::ShowPhoneNumber));
 
 	_showPhoneToggle->toggledChanges(
 	) | rpl::filter([=](bool showPhone) {
@@ -861,7 +864,7 @@ void MainMenu::setupMenu() {
 	_screenshotToggle = addAction(
 		tr::lng_settings_screen_shot_mode(),
 		{ &st::menuIconLock }
-	)->toggleOn(rpl::single(EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode)));
+	)->toggleOn(EnhancedSettings::Watch(EnhancedSettings::Option::ScreenshotMode));
 
 	_screenshotToggle->toggledChanges(
 	) | rpl::filter([=](bool screenShotMode) {
@@ -885,6 +888,7 @@ void MainMenu::setupMenu() {
 void MainMenu::resizeEvent(QResizeEvent *e) {
 	_inner->resizeToWidth(width());
 	updateControlsGeometry();
+	moveBadge();
 }
 
 void MainMenu::updateControlsGeometry() {

@@ -1367,6 +1367,10 @@ historyComposeField: InputField(defaultInputField) {
 	borderActive: 0px;
 	duration: 100;
 }
+historyPanelField: InputField(historyComposeField) {
+	textBg: transparent;
+	textBgActive: transparent;
+}
 historyComposeFieldMaxHeight: 224px;
 historyComposeFieldFadeHeight: 6px;
 historySendRight: 2px;
@@ -1459,6 +1463,9 @@ historyAttachEmoji: EmojiButton {
 	bg: historyComposeAreaBg;
 	lineFg: historyEmojiCircleFg;
 	lineFgOver: historyEmojiCircleFgOver;
+}
+historyPanelEmoji: EmojiButton(historyAttachEmoji) {
+	bg: transparent;
 }
 boxAttachEmoji: EmojiButton(historyAttachEmoji) {
 	bg: transparent;
@@ -1777,10 +1784,10 @@ defaultComposeControls: ComposeControls {
 	radius: 0px;
 	padding: margins(historySendRight, historySendPadding, historySendRight, historySendPadding);
 
-	field: historyComposeField;
+	field: historyPanelField;
 	send: historySend;
 	attach: historyAttach;
-	emoji: historyAttachEmoji;
+	emoji: historyPanelEmoji;
 	suggestions: defaultEmojiSuggestions;
 	tabbed: defaultEmojiPan;
 	tabbedHeightMin: emojiPanMinHeight;

@@ -2,6 +2,8 @@
 
 #include <QtGui/QImage>
 #include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <array>
 #include <algorithm>
 #include <cmath>
 
@@ -62,39 +64,47 @@ inline QBrush by_utf8xbot_83601(int width, QColor base, QColor accent, bool ultr
 			blend(base.blue(), shade.blue()));
 	};
 	auto gradient = QLinearGradient(0., 0., std::max(width, 1), 0.);
-	gradient.setColorAt(0., mix(accent, dark ? 12 : 7));
-	gradient.setColorAt(.55, mix(QColor(132, 178, 181), dark ? 17 : 10));
-	gradient.setColorAt(1., mix(QColor(206, 154, 127), dark ? 12 : 7));
+	gradient.setColorAt(0., mix(accent, dark ? 9 : 6));
+	gradient.setColorAt(.6, mix(accent, dark ? 4 : 3));
+	gradient.setColorAt(1., base);
 	return QBrush(gradient);
 }
 
-inline void by_utf8xbot_83602(QPainter &p, QRect bounds, QColor base,
-		QColor accent, int rounding, bool outgoing, bool ultra, bool selected = false) {
-	if (bounds.isEmpty()) return;
-	const auto dark = base.lightness() < 130;
-	const auto radius = std::min({ double(rounding), bounds.width() * .5, bounds.height() * .5 });
+inline QPainterPath by_utf8xbot_83602(QPainter &p, QRect bounds, QColor base,
+		QColor accent, int rounding, bool outgoing, bool ultra, bool selected = false,
+		std::array<bool, 4> joined = {}) {
+	auto path = QPainterPath();
+	if (bounds.width() < 2 || bounds.height() < 2) return path;
 	const auto shape = QRectF(bounds).adjusted(.5, .5, -.5, -.5);
-	const auto ink = dark ? 255 : 0;
+	const auto radius = std::min({ double(rounding), shape.width() * .4, shape.height() * .31 });
+	const auto corner = [&](int index) { return joined[index] ? radius * .32 : radius; };
+	const auto l = shape.left(), r = shape.right(), t = shape.top(), b = shape.bottom();
+	path.moveTo(l + corner(0), t);
+	path.lineTo(r - corner(1), t);
+	path.quadTo(r, t, r, t + corner(1));
+	path.lineTo(r, b - corner(2));
+	path.quadTo(r, b, r - corner(2), b);
+	path.lineTo(l + corner(3), b);
+	path.quadTo(l, b, l, b - corner(3));
+	path.lineTo(l, t + corner(0));
+	path.quadTo(l, t, l + corner(0), t);
+	path.closeSubpath();
+	const auto ink = base.lightness() < 130 ? 255 : 0;
 	auto tint = outgoing ? accent : QColor(ink, ink, ink);
-	tint.setAlpha(selected ? 0 : outgoing ? (ultra ? 36 : 74) : (ultra ? 17 : 32));
+	tint.setAlpha(selected ? 0 : outgoing ? (ultra ? 30 : 53) : (ultra ? 10 : 18));
 	auto fill = QLinearGradient(shape.topLeft(), shape.bottomRight());
 	fill.setColorAt(0., tint);
 	tint.setAlpha(tint.alpha() / 4);
 	fill.setColorAt(1., tint);
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing);
-	p.setPen(Qt::NoPen);
-	p.setBrush(base);
-	p.drawRoundedRect(shape, radius, radius);
-	p.setBrush(fill);
-	p.setPen(QPen(QColor(ink, ink, ink, ultra ? 65 : 42), 1.));
-	p.drawRoundedRect(shape, radius, radius);
-	if (ultra && bounds.height() > 18 && bounds.width() > 12) {
-		const auto x = outgoing ? shape.right() - 3. : shape.left() + 3.;
-		p.setPen(QPen(QColor(ink, ink, ink, outgoing ? 152 : 72), 2., Qt::SolidLine, Qt::RoundCap));
-		p.drawLine(QPointF(x, shape.center().y() - 4.), QPointF(x, shape.center().y() + 4.));
-	}
+	p.fillPath(path, base);
+	p.fillPath(path, QBrush(fill));
+	p.setPen(QPen(QColor(ink, ink, ink, ultra ? 46 : 19), 1.));
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(path);
 	p.restore();
+	return path;
 }
 
 inline void by_utf8xbot_81203(QPainter &p, QRectF area, QColor fill,

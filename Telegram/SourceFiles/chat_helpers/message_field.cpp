@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/message_field.h"
+#include "custom/redesign.h"
 
 #include "base/qt/qt_common_adapters.h"
 #include "base/event_filter.h"
@@ -804,6 +805,22 @@ bool HasSendText(const QString &text) {
 void InitMessageFieldFade(
 		not_null<Ui::InputField*> field,
 		const style::color &bg) {
+	if (!field->st().textBg->c.alpha()) {
+		const auto adjust = [=] {
+			const auto vertical = style::ConvertScale(4) - 4;
+			const auto horizontal = vertical + (Custom::DesignTokensForCurrentMode().chatListCards
+				? style::ConvertScale(8) : 0);
+			field->setAdditionalMargins({ horizontal, vertical, horizontal, vertical });
+			if (const auto parent = field->parentWidget()) parent->update();
+		};
+		adjust();
+		Custom::TokensChanged() | rpl::on_next(adjust, field->lifetime());
+		field->focusedChanges() | rpl::on_next([=] {
+			if (const auto parent = field->parentWidget()) {
+				parent->update(field->geometry().adjusted(0, -4, 0, 4));
+			}
+		}, field->lifetime());
+	}
 	class Fade final : public Ui::RpWidget {
 	public:
 		using Ui::RpWidget::RpWidget;

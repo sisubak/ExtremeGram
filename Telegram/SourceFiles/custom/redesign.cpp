@@ -148,10 +148,12 @@ void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 				brush.drawImage(texture.rect(), source);
 			}
 			auto glow = QLinearGradient(0., 0., 246., 180.);
-			glow.setColorAt(0., QColor(30, 42, 69, 150));
-			glow.setColorAt(.46, QColor(124, 191, 208, 105));
-			glow.setColorAt(.82, QColor(230, 160, 122, 122));
-			glow.setColorAt(1., QColor(88, 59, 85, 130));
+			auto accent = tokens.accent;
+			accent.setAlpha(78);
+			glow.setColorAt(0., accent);
+			accent.setAlpha(14);
+			glow.setColorAt(.65, accent);
+			glow.setColorAt(1., Qt::transparent);
 			brush.setOpacity(1.);
 			brush.fillRect(texture.rect(), glow);
 		}
@@ -167,7 +169,7 @@ void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 	}
 	p.setRenderHint(QPainter::SmoothPixmapTransform);
 	p.drawImage(destination, texture);
-	base.setAlpha(canvas ? 108 : dark ? 182 : 199);
+	base.setAlpha(canvas ? 108 : dark ? 207 : 216);
 	p.fillRect(rect, base);
 	p.restore();
 	if (surface == Surface::Header) {
@@ -182,7 +184,7 @@ void by_utf8xbot_81205(QPainter &p, QRect rect, QColor base, bool active) {
 	if (!tokens.chatListCards) return;
 	const auto dark = base.lightness() < 130;
 	auto fill = active ? tokens.accent : dark ? QColor(8, 12, 19) : QColor(255, 255, 255);
-	fill.setAlpha(active ? 94 : dark ? 80 : 143);
+	fill.setAlpha(active ? (dark ? 54 : 39) : dark ? 72 : 143);
 	Frost::by_utf8xbot_81203(p, rect, fill, tokens.cardProfile
 		? std::min(rect.height() / 2, style::ConvertScale(22))
 		: style::ConvertScale(tokens.radiusId), true, tokens.minimalProfile);

@@ -511,18 +511,21 @@ void PaintRow(
 	} else {
 		const auto base = st::dialogsBg->c;
 		p.fillRect(geometry, context.currentBg);
-		const auto inset = style::ConvertScale(tokens.cardProfile ? 6 : 4);
+		const auto inset = style::ConvertScale(tokens.cardProfile ? 4 : 3);
 		const auto gap = style::ConvertScale(2);
 		const auto card = geometry.adjusted(inset, gap, -inset, -gap);
 		if (context.active || context.selected) {
 			auto fill = context.active ? st::dialogsBgActive->c : st::dialogsBgOver->c;
-			fill.setAlpha(tokens.cardProfile ? (context.active ? 188 : 140) : 255);
+			if (tokens.cardProfile && !context.active) {
+				fill = tokens.accent;
+				fill.setAlpha(base.lightness() < 130 ? 42 : 27);
+			}
 			Custom::Frost::by_utf8xbot_81203(p, card, fill,
-				style::ConvertScale(tokens.radiusId), true, tokens.minimalProfile);
+				style::ConvertScale(std::min(tokens.radiusId, 13)), false, tokens.minimalProfile);
 		} else {
 			const auto line = base.lightness() < 130
-				? QColor(255, 255, 255, tokens.cardProfile ? 43 : 24)
-				: QColor(0, 0, 0, 30);
+				? QColor(255, 255, 255, tokens.cardProfile ? 21 : 18)
+				: QColor(0, 0, 0, 18);
 			const auto skip = context.st->nameLeft;
 			if (geometry.width() > skip + inset) {
 				p.fillRect(geometry.x() + (rtl() ? inset : skip), geometry.bottom(),

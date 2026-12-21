@@ -144,7 +144,7 @@ struct DecodeEnhancedSettingsResult {
 	.id = Enhanced::Id(),
 	.parentId = MainId(),
 	.title = &tr::lng_settings_enhanced,
-	.icon = &st::menuIconManage,
+	.icon = &st::menuIconCustomize,
 }, [](Builder::SectionBuilder &builder) {
 	builder.add(nullptr, [] {
 		return Builder::SearchEntry{

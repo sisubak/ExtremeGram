@@ -2084,9 +2084,11 @@ void TopBarWidget::refreshUnreadBadge() {
 		_back->geometryValue(),
 		_unreadBadge->widthValue()
 	) | rpl::on_next([=](QRect geometry, int width) {
+		const auto inset = Custom::DesignTokensForCurrentMode().chatListCards
+			? style::ConvertScale(2) : st::titleUnreadCounterTop;
 		_unreadBadge->move(
-			geometry.x() + geometry.width() - width,
-			geometry.y() + st::titleUnreadCounterTop);
+			style::RightToLeft() ? geometry.x() : geometry.x() + geometry.width() - width,
+			geometry.y() + inset);
 	}, _unreadBadge->lifetime());
 
 	_unreadBadge->setVisible(!rootChatsListBar());

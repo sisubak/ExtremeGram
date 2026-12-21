@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_contact_status.h"
+#include "custom/redesign.h"
 
 #include "api/api_blocked_peers.h"
 #include "apiwrap.h"
@@ -1388,7 +1389,9 @@ void BusinessBotStatus::Bar::showMenu() {
 
 void BusinessBotStatus::Bar::paintEvent(QPaintEvent *e) {
 	QPainter p(this);
-	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
+	p.setClipRect(e->rect());
+	Custom::by_utf8xbot_81204(p, rect(),
+		st::historyContactStatusButton.bgColor->c, Custom::Surface::Panel);
 }
 
 int BusinessBotStatus::Bar::resizeGetHeight(int newWidth) {
@@ -1408,6 +1411,7 @@ int BusinessBotStatus::Bar::resizeGetHeight(int newWidth) {
 			newWidth);
 		available -= _togglePaused->width();
 	}
+	available = std::max(1, available - style::ConvertScale(6));
 	_name->resizeToWidth(available);
 	_name->moveToLeft(st.namePosition.x(), st.namePosition.y(), newWidth);
 	_status->resizeToWidth(available);
@@ -1585,7 +1589,9 @@ rpl::producer<> PaysStatus::Bar::removeClicks() const {
 
 void PaysStatus::Bar::paintEvent(QPaintEvent *e) {
 	QPainter p(this);
-	p.fillRect(e->rect(), st::historyContactStatusButton.bgColor);
+	p.setClipRect(e->rect());
+	Custom::by_utf8xbot_81204(p, rect(),
+		st::historyContactStatusButton.bgColor->c, Custom::Surface::Panel);
 }
 
 int PaysStatus::Bar::resizeGetHeight(int newWidth) {

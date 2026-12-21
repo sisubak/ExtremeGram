@@ -466,13 +466,13 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 	builder.addSectionButton({
 		.title = rpl::single(u"Yurigram"_q),
 		.targetSection = EnhancedId(),
-		.icon = { &st::menuIconManage },
+		.icon = { &st::menuIconCustomize },
 		.keywords = { u"расширенные"_q, u"yurigram"_q },
 	});
 	builder.addSectionButton({
 		.title = rpl::single(u"AutismGram"_q),
 		.targetSection = AutisticId(),
-		.icon = { &st::menuIconManage },
+		.icon = { &st::menuIconReactions },
 		.keywords = { u"autismgram"_q, u"режим"_q },
 	});
 	builder.addDividerText(rpl::single(u"Ctrl+Shift+K в чате открывает шаблоны, заметки, метки и настройки реакций."_q));
@@ -737,7 +737,7 @@ const auto kMeta = BuildHelper({
 	.id = ExtremeGram::Id(),
 	.parentId = MainId(),
 	.title = &tr::lng_extremegram_settings,
-	.icon = &st::menuIconManage,
+	.icon = &st::menuIconPalette,
 }, BuildExtremeGramSection);
 
 const SectionBuildMethod kExtremeGramSection = kMeta.build;
@@ -750,7 +750,7 @@ ExtremeGram::ExtremeGram(
 }
 
 rpl::producer<QString> ExtremeGram::title() {
-	return TitleWithSettings(u"ExtremeGram"_q);
+	return rpl::single(u"ExtremeGram"_q);
 }
 
 void ExtremeGram::setupContent() {

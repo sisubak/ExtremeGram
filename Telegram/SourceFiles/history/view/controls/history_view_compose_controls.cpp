@@ -3135,10 +3135,11 @@ void ComposeControls::init() {
 	) | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(_wrap.get());
 		paintBackground(p, _wrap->rect(), clip);
-		if (!_field->isHidden() && Custom::DesignTokensForCurrentMode().chatListCards) {
+		if (!_field->isHidden() && !_st.field.textBg->c.alpha()
+			&& Custom::DesignTokensForCurrentMode().chatListCards) {
 			const auto bounds = QRect(_field->mapTo(_wrap.get(), QPoint()), _field->size());
-			Custom::by_utf8xbot_81205(p, bounds.adjusted(-3, -2, 3, 2),
-				st::historyReplyBg->c, _field->rawTextEdit()->hasFocus());
+			Custom::by_utf8xbot_81205(p, bounds.adjusted(0, -2 * st::lineWidth, 0, 2 * st::lineWidth),
+				_st.bg->c, _field->rawTextEdit()->hasFocus());
 		}
 	}, _wrap->lifetime());
 
@@ -3573,7 +3574,7 @@ void ComposeControls::initField() {
 		}
 		return false;
 	});
-	InitMessageFieldFade(_field, _st.field.textBg);
+	InitMessageFieldFade(_field, _st.field.textBg->c.alpha() ? _st.field.textBg : _st.bg);
 	_field->setEditLinkCallback(
 		DefaultEditLinkCallback(_show, _field, &_st.boxField));
 	_field->setEditLanguageCallback(DefaultEditLanguageCallback(_show));
@@ -6189,7 +6190,7 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		p.drawRoundedRect(full, _st.radius, _st.radius);
 	} else {
 		if (Custom::DesignTokensForCurrentMode().chatListCards) {
-			Custom::by_utf8xbot_81204(p, full, st::historyReplyBg->c, Custom::Surface::Composer);
+			Custom::by_utf8xbot_81204(p, full, _st.bg->c, Custom::Surface::Composer);
 		} else {
 			p.fillRect(clip, _st.bg);
 		}

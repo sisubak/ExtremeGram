@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
+#include "custom/redesign.h"
+#include "custom/components/frost.h"
 
 #include "api/api_cloud_password.h"
 #include "api/api_credits.h"
@@ -195,6 +197,18 @@ Cover::Cover(
 , _phone(this, st::defaultFlatLabel, st::popupMenuWithIcons)
 , _username(this, st::infoProfileMegagroupCover.status) {
 	_user->updateFull();
+	paintOn([=](QPainter &p) {
+		const auto design = Custom::DesignTokensForCurrentMode();
+		if (!design.chatListCards) return;
+		const auto side = style::ConvertScale(10);
+		const auto bottom = style::ConvertScale(7);
+		const auto panel = rect().adjusted(side, 0, -side, -bottom);
+		const auto radius = style::ConvertScale(std::min(16, design.radiusId));
+		auto tint = design.accent;
+		tint.setAlpha(design.minimalProfile ? 16 : 29);
+		Custom::Frost::by_utf8xbot_81203(p, panel, tint, radius, false, design.minimalProfile);
+	});
+	Custom::TokensChanged() | rpl::on_next([=] { update(); }, lifetime());
 
 	_name->setSelectable(true);
 	_name->setContextCopyText(tr::lng_profile_copy_fullname(tr::now));
@@ -202,6 +216,7 @@ Cover::Cover(
 	_phone->setSelectable(true);
 	_phone->setContextCopyText(tr::lng_profile_copy_phone(tr::now));
 	const auto hook = [=](Ui::FlatLabel::ContextMenuRequest request) {
+		if (!EnhancedSettings::Get(EnhancedSettings::Option::ShowPhoneNumber)) return;
 		if (request.selection.empty()) {
 			const auto callback = [=] {
 				Info::Profile::CopyPhoneToClipboard(
@@ -257,6 +272,8 @@ Cover::Cover(
 	});
 	_qrButton->show();
 	refreshNameGeometry(width());
+	refreshPhoneGeometry(width());
+	refreshUsernameGeometry(width());
 	refreshQrButtonGeometry(width());
 }
 
@@ -285,17 +302,12 @@ void Cover::initViewers() {
 		refreshNameGeometry(width());
 	}, lifetime());
 
-	Info::Profile::PhoneValue(
-		_user
-	) | rpl::on_next([=](const TextWithEntities &value) {
-		if (EnhancedSettings::Get(EnhancedSettings::Option::ShowPhoneNumber)) {
-			_phoneText = value.text;
-			updatePhoneText();
-		} else {
-			_phoneText = tr::lng_info_mobile_hidden(tr::now);
-			updatePhoneText();
-		}
-		refreshPhoneGeometry(width());
+	rpl::combine(
+		Info::Profile::PhoneValue(_user),
+		EnhancedSettings::Watch(EnhancedSettings::Option::ShowPhoneNumber)
+	) | rpl::on_next([=](const TextWithEntities &value, bool shown) {
+		_phoneText = shown ? value.text : tr::lng_info_mobile_hidden(tr::now);
+		updatePhoneText();
 	}, lifetime());
 
 	_user->session().settings().phoneNumberHiddenValue(
@@ -344,7 +356,7 @@ void Cover::refreshNameGeometry(int newWidth) {
 	if (const auto width = _badge.widget() ? _badge.widget()->width() : 0) {
 		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
 	}
-	_name->resizeToNaturalWidth(nameWidth);
+	_name->resizeToNaturalWidth(std::max(1, nameWidth));
 	_name->moveToLeft(nameLeft, nameTop, newWidth);
 	const auto badgeLeft = nameLeft + _name->width();
 	const auto badgeTop = nameTop;
@@ -365,10 +377,9 @@ void Cover::updatePhoneText() {
 void Cover::refreshPhoneGeometry(int newWidth) {
 	const auto phoneLeft = st::settingsPhoneLeft;
 	const auto phoneTop = st::settingsPhoneTop;
-	const auto phoneWidth = newWidth
-		- phoneLeft
-		- st::infoProfileCover.rightSkip;
-	_phone->resizeToWidth(phoneWidth);
+	const auto phoneWidth = newWidth - phoneLeft - st::infoProfileCover.rightSkip
+		- ((_qrButton && !_qrButton->isHidden()) ? _qrButton->width() : 0);
+	_phone->resizeToNaturalWidth(std::max(1, phoneWidth));
 	_phone->moveToLeft(phoneLeft, phoneTop, newWidth);
 }
 
@@ -376,8 +387,9 @@ void Cover::refreshUsernameGeometry(int newWidth) {
 	const auto usernameLeft = st::settingsUsernameLeft;
 	const auto usernameTop = st::settingsUsernameTop;
 	const auto usernameRight = st::infoProfileCover.rightSkip;
-	const auto usernameWidth = newWidth - usernameLeft - usernameRight;
-	_username->resizeToWidth(usernameWidth);
+	const auto usernameWidth = newWidth - usernameLeft - usernameRight
+		- ((_qrButton && !_qrButton->isHidden()) ? _qrButton->width() : 0);
+	_username->resizeToNaturalWidth(std::max(1, usernameWidth));
 	_username->moveToLeft(usernameLeft, usernameTop, newWidth);
 }
 
@@ -506,24 +518,24 @@ void BuildSectionButtons(SectionBuilder &builder) {
 
 void BuildEnhancedSection(SectionBuilder &builder) {
 	builder.addDivider();
-	builder.addSkip();
+	builder.addSubsectionTitle(rpl::single(u"Расширения клиента"_q));
 
 	builder.addSectionButton({
 		.title = rpl::single(u"Yurigram"_q),
 		.targetSection = EnhancedId(),
-		.icon = { &st::menuIconManage },
+		.icon = { &st::menuIconCustomize },
 		.keywords = { u"enhanced"_q, u"yurigram"_q, u"расширенные"_q },
 	});
 	builder.addSectionButton({
-		.title = TitleWithSettings(u"ExtremeGram"_q),
+		.title = rpl::single(u"ExtremeGram"_q),
 		.targetSection = ExtremeGramId(),
-		.icon = { &st::menuIconManage },
+		.icon = { &st::menuIconPalette },
 		.keywords = { u"extremegram"_q, u"bot"_q, u"mute"_q, u"stats"_q },
 	});
 	builder.addSectionButton({
-		.title = TitleWithSettings(u"Autismgram"_q),
+		.title = rpl::single(u"AutismGram"_q),
 		.targetSection = AutisticId(),
-		.icon = { &st::menuIconManage },
+		.icon = { &st::menuIconReactions },
 		.keywords = { u"autisticgramm"_q, u"autistic"_q, u"режим"_q },
 	});
 	builder.addSectionButton({

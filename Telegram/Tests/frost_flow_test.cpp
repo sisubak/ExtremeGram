@@ -77,7 +77,11 @@ int main(int argc, char **argv) {
 					auto painter = QPainter(&bubble);
 					painter.setClipRect(0, 0, 175, 60);
 					const auto pen = painter.pen();
-					by_utf8xbot_83602(painter, QRect(12, 5, 226, 50), base, accent, 18, outgoing, ultra);
+					const auto bounds = QRect(12, 5, 226, 50);
+					const auto normal = by_utf8xbot_83602(painter, bounds, base, accent, 18, outgoing, ultra);
+					const auto corner = QPointF(outgoing ? 235 : 15, 8);
+					assert(!normal.contains(corner));
+					assert(normal.contains(bounds.center()));
 					assert(painter.pen() == pen);
 					painter.end();
 					assert(row.pixel(80 * scale, 25 * scale) != bubble.pixel(80 * scale, 25 * scale));
@@ -86,6 +90,15 @@ int main(int argc, char **argv) {
 					auto highlight = QPainter(&selected);
 					by_utf8xbot_83602(highlight, QRect(12, 5, 226, 50), base, accent, 18, outgoing, ultra, true);
 					highlight.end();
+					auto series = row.copy();
+					auto group = QPainter(&series);
+					const auto connected = by_utf8xbot_83602(group, bounds, base, accent, 18,
+						outgoing, ultra, false, { !outgoing, outgoing, outgoing, !outgoing });
+					assert(connected.contains(corner));
+					assert(!connected.contains(QPointF(outgoing ? 15 : 235, 8)));
+					assert(connected.boundingRect() == normal.boundingRect());
+					assert(by_utf8xbot_83602(group, QRect(), base, accent, 18, outgoing, ultra).isEmpty());
+					group.end();
 					assert(selected.pixel(80 * scale, 25 * scale) == base.rgb());
 					assert(selected.pixel(0, 0) == row.pixel(0, 0));
 				}

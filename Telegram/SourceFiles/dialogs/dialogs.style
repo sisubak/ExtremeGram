@@ -329,9 +329,9 @@ dialogsFilter: InputField(defaultInputField) {
 	borderFgActive: windowBgRipple;
 	borderFgError: activeLineFgError;
 
-	border: 3px;
+	border: 2px;
 	borderActive: 2px;
-	borderRadius: roundRadiusSmall;
+	borderRadius: 16px;
 	borderDenominator: 2;
 
 	style: defaultTextStyle;

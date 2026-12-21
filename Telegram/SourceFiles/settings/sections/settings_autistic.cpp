@@ -158,7 +158,7 @@ const auto kMeta = BuildHelper({
 	.id = AutisticGramm::Id(),
 	.parentId = MainId(),
 	.title = &tr::lng_extremegram_autistic_title,
-	.icon = &st::menuIconManage,
+	.icon = &st::menuIconReactions,
 }, BuildAutisticSection);
 
 const SectionBuildMethod kAutisticSection = kMeta.build;
@@ -171,7 +171,7 @@ AutisticGramm::AutisticGramm(
 }
 
 rpl::producer<QString> AutisticGramm::title() {
-	return TitleWithSettings(u"Autismgram"_q);
+	return rpl::single(u"AutismGram"_q);
 }
 
 void AutisticGramm::setupContent() {
