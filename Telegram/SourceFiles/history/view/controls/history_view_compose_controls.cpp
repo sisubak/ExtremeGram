@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/controls/history_view_compose_controls.h"
 #include "plugins/components/type_flow.h"
 #include "custom/smooth_animations.h"
+#include "custom/redesign.h"
 
 #include "api/api_chat_participants.h"
 #include "api/api_compose_with_ai.h"
@@ -3134,6 +3135,11 @@ void ComposeControls::init() {
 	) | rpl::on_next([=](QRect clip) {
 		auto p = QPainter(_wrap.get());
 		paintBackground(p, _wrap->rect(), clip);
+		if (!_field->isHidden() && Custom::DesignTokensForCurrentMode().chatListCards) {
+			const auto bounds = QRect(_field->mapTo(_wrap.get(), QPoint()), _field->size());
+			Custom::by_utf8xbot_81205(p, bounds.adjusted(-3, -2, 3, 2),
+				st::historyReplyBg->c, _field->rawTextEdit()->hasFocus());
+		}
 	}, _wrap->lifetime());
 
 
@@ -6182,7 +6188,11 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		}
 		p.drawRoundedRect(full, _st.radius, _st.radius);
 	} else {
-		p.fillRect(clip, _st.bg);
+		if (Custom::DesignTokensForCurrentMode().chatListCards) {
+			Custom::by_utf8xbot_81204(p, full, st::historyReplyBg->c, Custom::Surface::Composer);
+		} else {
+			p.fillRect(clip, _st.bg);
+		}
 	}
 }
 

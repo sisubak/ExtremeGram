@@ -2255,12 +2255,7 @@ void MainWidget::showNewSection(
 		thirdSectionTop,
 		_thirdColumnWidth,
 		height() - thirdSectionTop);
-	const auto mainSectionTop = getMainSectionTop();
-	const auto newMainGeometry = QRect(
-		_history->x(),
-		mainSectionTop,
-		_history->width(),
-		height() - mainSectionTop);
+	const auto newMainGeometry = _history->geometry();
 	const auto third = isThreeColumn() && params.thirdColumn;
 	const auto layerRect = parentWidget()->rect();
 	if (Info::Profile::ShowBotWidgetPageWhenReady(
@@ -2995,7 +2990,7 @@ void MainWidget::updateControlsGeometry() {
 		: 0;
 	const auto tokens = Custom::DesignTokensForCurrentMode();
 	const auto panels = isOneColumn() ? 1 : _thirdSection ? 3 : 2;
-	const auto split = panels > 1 && tokens.chatListCards;
+	const auto split = tokens.chatListCards;
 	if (_panelCount != panels) {
 		const auto animate = _panelCount && split && !Custom::Animations::by_utf8xbot_58742()
 			&& EnhancedSettings::Get(EnhancedSettings::Option::SmoothInterfaceAnimations);
@@ -3010,14 +3005,14 @@ void MainWidget::updateControlsGeometry() {
 	}
 	const auto progress = _panelMotion.value(1.);
 	const auto gap = split ? int(std::round(style::ConvertScale(
-		tokens.cardProfile ? 12 : 6) * progress)) : 0;
+		panels == 1 ? (tokens.cardProfile ? 6 : 4) : (tokens.cardProfile ? 12 : 6)) * progress)) : 0;
 	const auto thirdWidth = _thirdSection ? _thirdColumnWidth : 0;
 	const auto spare = std::max(0, width() - dialogsWidth - thirdWidth - st::columnMinimalWidthMain);
 	_panelGap = std::min(gap, spare / 2);
 	const auto leftGap = std::min(gap, std::max(0, (dialogsWidth - st::columnMinimalWidthLeft) / 2));
 	const auto railSpace = dialogsWidth - st::columnMinimalWidthLeft
 		- 3 * style::ConvertScale(tokens.cardProfile ? 13 : 7);
-	const auto targetRailWidth = (split && height() > style::ConvertScale(260)
+	const auto targetRailWidth = (panels > 1 && split && height() > style::ConvertScale(260)
 		&& railSpace >= style::ConvertScale(54) && _navigationRail)
 		? style::ConvertScale(tokens.cardProfile && railSpace >= style::ConvertScale(148) ? 148 : 54)
 		: 0;
@@ -3042,11 +3037,13 @@ void MainWidget::updateControlsGeometry() {
 			_player->resizeToWidth(dialogsWidth);
 			_player->moveToLeft(0, _callTopBarHeight + _exportTopBarHeight);
 		}
+		const auto mobileInset = std::min(gap, std::max(0,
+			(dialogsWidth - style::ConvertScale(320)) / 2));
 		const auto mainSectionGeometry = QRect(
-			0,
-			mainSectionTop,
-			dialogsWidth,
-			height() - mainSectionTop);
+			mobileInset,
+			mainSectionTop + gap,
+			dialogsWidth - 2 * mobileInset,
+			std::max(0, height() - mainSectionTop - 2 * gap));
 		if (_dialogs) {
 			_dialogs->setGeometryWithTopMoved(
 				mainSectionGeometry,
@@ -3135,7 +3132,8 @@ void MainWidget::updateControlsGeometry() {
 	}
 	const auto mask = [&](QWidget *widget) {
 		if (!widget) return;
-		const auto radius = split ? style::ConvertScale(tokens.radiusId) : 0;
+		const auto radius = split ? style::ConvertScale(
+			panels == 1 ? std::min(tokens.radiusId, 15) : tokens.radiusId) : 0;
 		if (!radius) {
 			if (widget->property("extremegramRounded").toBool()) {
 				widget->clearMask();

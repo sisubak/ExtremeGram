@@ -3091,11 +3091,16 @@ void HistoryWidget::setupShortcuts() {
 		request->check(Command::ChatTools, 1) && request->handle([=] {
 			if (!_peer) return false;
 			const auto id = _peer->id.value;
-			Custom::by_utf8xbot_87214(this, session().userId().bare, id, [=](QString text) {
+			const auto insert = crl::guard(this, [=](QString text) {
 				if (_peer && _peer->id.value == id && canWriteMessage() && _field->isVisible()) {
 					_field->textCursor().insertText(text);
 				}
 			});
+			controller()->uiShow()->show(Box(
+				Custom::by_utf8xbot_87214,
+				session().userId().bare,
+				id,
+				Fn<void(QString)>(insert)));
 			return true;
 		});
 		if (QApplication::focusWidget() == _field->rawTextEdit().get()
@@ -13022,13 +13027,6 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 
 	Painter p(this);
 	const auto clip = e->rect();
-	const auto design = Custom::DesignTokensForCurrentMode();
-	if (design.chatListCards) {
-		p.save();
-		p.setOpacity(design.cardProfile ? .66 : .9);
-		Custom::by_utf8xbot_81204(p, clip, st::historyReplyBg->c, Custom::Surface::Panel);
-		p.restore();
-	}
 	if (_list) {
 		const auto restrictionHidden = fieldOrDisabledShown()
 			|| isRecording();

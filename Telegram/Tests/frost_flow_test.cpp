@@ -34,6 +34,59 @@ int main(int argc, char **argv) {
 		assert(progress >= 0. && progress < 1.05);
 	}
 
+	for (const auto scale : { 1, 2 }) {
+		for (const auto ultra : { false, true }) {
+			for (const auto &base : { QColor(27, 38, 49), QColor(245, 245, 245) }) {
+				const auto accent = QColor(72, 162, 230);
+				const auto brush = by_utf8xbot_83601(320, base, accent, ultra);
+				auto direct = QImage(320 * scale, 240 * scale, QImage::Format_ARGB32_Premultiplied);
+				direct.setDevicePixelRatio(scale);
+				direct.fill(Qt::transparent);
+				{
+					auto painter = QPainter(&direct);
+					painter.translate(0, -37);
+					painter.fillRect(QRect(0, 0, 320, 320), brush);
+				}
+				auto row = QImage(320 * scale, 60 * scale, direct.format());
+				row.setDevicePixelRatio(scale);
+				row.fill(Qt::transparent);
+				{
+					auto painter = QPainter(&row);
+					painter.fillRect(QRect(0, 0, 320, 60), brush);
+				}
+				assert(row == direct.copy(0, 23 * scale, row.width(), row.height()));
+				assert(row == direct.copy(0, 83 * scale, row.width(), row.height()));
+				auto partial = row.copy();
+				{
+					auto painter = QPainter(&partial);
+					painter.setClipRect(27, 12, 72, 27);
+					painter.fillRect(QRect(0, 0, 320, 60), brush);
+				}
+				for (auto y = 0; y != row.height(); ++y) {
+					for (auto x = 0; x != row.width(); ++x) {
+						const auto a = row.pixel(x, y);
+						const auto b = partial.pixel(x, y);
+						assert(std::abs(qRed(a) - qRed(b)) <= 1);
+						assert(std::abs(qGreen(a) - qGreen(b)) <= 1);
+						assert(std::abs(qBlue(a) - qBlue(b)) <= 1);
+						assert(qAlpha(a) == qAlpha(b));
+					}
+				}
+				for (const auto outgoing : { true, false }) {
+					auto bubble = row.copy();
+					auto painter = QPainter(&bubble);
+					painter.setClipRect(0, 0, 175, 60);
+					const auto pen = painter.pen();
+					by_utf8xbot_83602(painter, QRect(12, 5, 226, 50), base, accent, 18, outgoing, ultra);
+					assert(painter.pen() == pen);
+					painter.end();
+					assert(row.pixel(80 * scale, 25 * scale) != bubble.pixel(80 * scale, 25 * scale));
+					assert(row.pixel(182 * scale, 25 * scale) == bubble.pixel(182 * scale, 25 * scale));
+				}
+			}
+		}
+	}
+
 	using namespace Plugins::Flow;
 	{
 		auto field = QTextEdit();

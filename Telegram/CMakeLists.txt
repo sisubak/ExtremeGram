@@ -770,6 +770,7 @@ PRIVATE
     custom/mention_pins.cpp
     custom/mention_pins.h
     components/chat_tools.h
+    components/interface_box.h
     components/voice_timeline.h
     custom/redesign.cpp
     custom/redesign.h

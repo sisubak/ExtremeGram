@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_message.h"
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
 
 #include "api/api_suggest_post.h"
 #include "api/api_transcribes.h"
@@ -2193,7 +2194,13 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 				}
 			}
 		}
-		if (!richPageGaps.empty()) {
+		const auto design = Custom::DesignTokensForCurrentMode();
+		const auto styled = design.chatListCards && !mediaDisplayed && !rich
+			&& !hasCommentsButton() && !keyboard && !_viewButton && mediaSelectionIntervals.empty();
+		if (styled) {
+			Custom::Frost::by_utf8xbot_83602(p, g, stm->msgBg->c, design.accent,
+				style::ConvertScale(design.radiusId), context.outbg, design.minimalProfile, simple.selected);
+		} else if (!richPageGaps.empty()) {
 			if (!rich->tornEdges) {
 				rich->tornEdges = std::make_unique<Ui::TornEdgeCache>();
 			}
@@ -2230,7 +2237,14 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			sweep.setColorAt(0., clear);
 			sweep.setColorAt(0.5, light);
 			sweep.setColorAt(1., clear);
-			p.fillPath(BubbleWashPath(rect, simple.rounding), QBrush(sweep));
+			if (styled) {
+				auto mask = QPainterPath();
+				const auto radius = style::ConvertScale(design.radiusId);
+				mask.addRoundedRect(QRectF(rect).adjusted(.5, .5, -.5, -.5), radius, radius);
+				p.fillPath(mask, QBrush(sweep));
+			} else {
+				p.fillPath(BubbleWashPath(rect, simple.rounding), QBrush(sweep));
+			}
 		}
 
 		auto inner = g;

@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/click_handler_types.h"
 #include "core/file_utilities.h"
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
 #include "core/shortcuts.h"
 #include "core/ui_integration.h"
 #include "data/components/sponsored_messages.h"
@@ -393,6 +394,8 @@ InnerWidget::InnerWidget(
 
 	Custom::TokensChanged(
 	) | rpl::on_next([=] {
+		_rowsScrollCache.clear();
+		_cachedRows.clear();
 		auto changed = _shownList->updateHeights(_narrowRatio);
 		if (communityModeShown()) {
 			const auto was = _communityViewable.height();
@@ -1390,7 +1393,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 							row->userpicView())
 						: std::pair<uint64, uint64>();
 					if (!cached.badge.isEmpty()) {
-						q.fillRect(cached.badge, st::dialogsBg);
+						q.fillRect(cached.badge, context.currentBg);
 					}
 					_cachedRows[cacheKey] = std::move(cached);
 				});
@@ -2199,6 +2202,11 @@ void InnerWidget::paintPeerSearchResult(
 }
 
 QBrush InnerWidget::currentBg() const {
+	const auto design = Custom::DesignTokensForCurrentMode();
+	if (design.chatListCards) {
+		return Custom::Frost::by_utf8xbot_83601(width(), st::dialogsBg->c,
+			design.accent, design.minimalProfile);
+	}
 	return anim::brush(
 		st::dialogsBg,
 		st::dialogsBgOver,
@@ -4017,10 +4025,10 @@ void InnerWidget::paintAnimatedPreview(
 	}
 	if (cached.bandDirty) {
 		cached.bandDirty = false;
-		cached.band.fill(st::dialogsBg->c);
 		auto q = Painter(&cached.band);
 		q.setInactive(p.inactive());
 		q.translate(-geometry.topLeft());
+		q.fillRect(geometry, context.currentBg);
 		view->paint(q, geometry, context);
 	}
 	p.drawImage(geometry.topLeft(), cached.band);

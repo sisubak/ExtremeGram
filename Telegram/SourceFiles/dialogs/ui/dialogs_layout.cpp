@@ -510,7 +510,7 @@ void PaintRow(
 		p.fillRect(geometry, bg);
 	} else {
 		const auto base = st::dialogsBg->c;
-		Custom::by_utf8xbot_81204(p, geometry, base, Custom::Surface::Panel);
+		p.fillRect(geometry, context.currentBg);
 		const auto inset = style::ConvertScale(tokens.cardProfile ? 6 : 4);
 		const auto gap = style::ConvertScale(2);
 		const auto card = geometry.adjusted(inset, gap, -inset, -gap);

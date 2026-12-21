@@ -769,8 +769,9 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 		plugin.error = tr::lng_extremegram_plugin_changed(tr::now);
 		return false;
 	}
+	plugin.settings = ReadJsonObject(SettingsPath(plugin));
 	if (!plugin.flow.isEmpty()) {
-		Flow::by_utf8xbot_82402(plugin.flow, ReadJsonObject(SettingsPath(plugin)));
+		Flow::by_utf8xbot_82402(plugin.flow, plugin.settings);
 		plugin.loaded = true;
 		gRuntime->approvedHashes.insert(plugin.id, digest);
 		return true;

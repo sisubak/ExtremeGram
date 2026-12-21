@@ -78,13 +78,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "components/voice_timeline.h"
 #include <QtCore/QTimer>
 #include <QtCore/QSignalBlocker>
-#include <QtWidgets/QCheckBox>
-#include <QtWidgets/QDialog>
-#include <QtWidgets/QFormLayout>
-#include <QtWidgets/QLabel>
-#include <QtWidgets/QPushButton>
+#include "components/interface_box.h"
+#include "ui/wrap/padding_wrap.h"
 #include <QtWidgets/QSpinBox>
-#include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QHBoxLayout>
 
 namespace HistoryView::Controls {
 namespace {
@@ -810,9 +807,9 @@ struct by_utf8xbot_87934 {
 	}
 };
 
-class by_utf8xbot_62947 final : public QWidget {
+class by_utf8xbot_62947 final : public Ui::FixedHeightWidget {
 public:
-	using QWidget::QWidget;
+	using Ui::FixedHeightWidget::FixedHeightWidget;
 	by_utf8xbot_87934 state;
 	Fn<void()> checkpoint;
 	Fn<void()> changed;
@@ -825,7 +822,7 @@ public:
 	void paintEvent(QPaintEvent*) override {
 		auto p = QPainter(this);
 		p.setRenderHint(QPainter::Antialiasing);
-		const auto color = palette().highlight().color();
+		const auto color = st::windowActiveTextFg->c;
 		auto fill = color;
 		fill.setAlpha(32);
 		p.setPen(Qt::NoPen);
@@ -840,7 +837,7 @@ public:
 			const auto h = 3. + (height() - 12) * std::clamp(int(state.wave[i]), 0, 31) / 31.;
 			p.drawRoundedRect(QRectF(i * step, (height() - h) / 2., step * .7, h), 1.5, 1.5);
 		}
-		p.setPen(QPen(palette().text().color(), 2.));
+		p.setPen(QPen(st::windowFg->c, 2.));
 		const auto x = int(progress * width());
 		p.drawLine(x, 0, x, height());
 	}
@@ -884,6 +881,7 @@ public:
 		const style::RecordBar &st,
 		std::shared_ptr<Ui::SendButton> send,
 		not_null<Main::Session*> session,
+		std::shared_ptr<ChatHelpers::Show> show,
 		not_null<Ui::RoundVideoResult*> data,
 		bool allowTrim,
 		bool video,
@@ -955,6 +953,7 @@ private:
 	const style::RecordBar &_st;
 	const std::shared_ptr<Ui::SendButton> _send;
 	const not_null<Main::Session*> _session;
+	const std::shared_ptr<ChatHelpers::Show> _studioShow;
 	const not_null<DocumentData*> _document;
 	const std::unique_ptr<VoiceData> _voiceData;
 	const std::shared_ptr<Data::DocumentMedia> _mediaView;
@@ -1014,6 +1013,7 @@ ListenWrap::ListenWrap(
 	const style::RecordBar &st,
 	std::shared_ptr<Ui::SendButton> send,
 	not_null<Main::Session*> session,
+	std::shared_ptr<ChatHelpers::Show> show,
 	not_null<Ui::RoundVideoResult*> data,
 	bool allowTrim,
 	bool video,
@@ -1023,6 +1023,7 @@ ListenWrap::ListenWrap(
 , _st(st)
 , _send(send)
 , _session(session)
+, _studioShow(std::move(show))
 , _document(DummyDocument(&session->data()))
 , _voiceData(ProcessCaptureResult(data->waveform))
 , _mediaView(_document->createMediaView())
@@ -2241,260 +2242,288 @@ void ListenWrap::by_utf8xbot_49057() {
 	const auto weak = base::make_weak(this);
 	const auto source = _data->content;
 	const auto duration = _data->duration;
-	auto box = new QDialog(_parent.get());
-	box->setAttribute(Qt::WA_DeleteOnClose);
-	box->setWindowTitle(u"ExtremeGram · Voice Studio"_q);
-	box->resize(580, 400);
-	auto layout = new QVBoxLayout(box);
-	auto status = new QLabel(box);
-	layout->addWidget(status);
-	auto canvas = new by_utf8xbot_62947(box);
-	canvas->setMinimumSize(360, 96);
-	layout->addWidget(canvas);
-	canvas->state.edits.ranges.emplace_back(0, duration);
-	canvas->state.edits.gain = _gainDb;
-	canvas->state.wave = _data->waveform;
-	if (canvas->state.wave.isEmpty()) canvas->state.wave.fill(0, kWaveformSamplesCount);
-	canvas->state.drawn = _waveEdited;
-	const auto original = canvas->state;
-	auto history = std::make_shared<std::vector<by_utf8xbot_87934>>();
-	auto future = std::make_shared<std::vector<by_utf8xbot_87934>>();
-	auto form = new QFormLayout();
-	layout->addLayout(form);
-	const auto spin = [=](QString title, int minimum, int maximum) {
-		auto control = new QSpinBox(box);
-		control->setRange(minimum, maximum);
-		control->setKeyboardTracking(false);
-		form->addRow(title, control);
-		return control;
-	};
-	auto gain = spin(u"Усиление, дБ"_q, -24, 12);
-	auto fadeIn = spin(u"Нарастание, мс"_q, 0, 5000);
-	auto fadeOut = spin(u"Затухание, мс"_q, 0, 5000);
-	auto draw = new QCheckBox(u"Рисовать волну · ПКМ стирает"_q, box);
-	auto loop = new QCheckBox(u"Повторять выделение"_q, box);
-	form->addRow(draw, loop);
-	auto tools = new QHBoxLayout();
-	auto shapes = new QHBoxLayout();
-	auto actions = new QHBoxLayout();
-	layout->addLayout(tools);
-	layout->addLayout(shapes);
-	layout->addLayout(actions);
-	const auto button = [=](QHBoxLayout *row, QString label, Fn<void()> callback) {
-		auto control = new QPushButton(label, box);
-		control->setAutoDefault(false);
-		row->addWidget(control);
-		QObject::connect(control, &QPushButton::clicked, box, [=] { callback(); });
-	};
-	const auto bounds = [=] {
-		const auto length = canvas->state.duration();
-		return std::pair<crl::time, crl::time>{
-			crl::time(std::round(std::min(canvas->start, canvas->end) * length)),
-			crl::time(std::round(std::max(canvas->start, canvas->end) * length)) };
-	};
-	const auto preview = DummyDocument(&_session->data());
-	preview->type = VoiceDocument;
-	const auto view = preview->createMediaView();
-	const auto stop = [=] {
-		const auto state = instance()->getState(AudioMsgId::Type::Voice);
-		if (state.id && state.id.audio() == preview) instance()->stop(AudioMsgId::Type::Voice, true);
-	};
-	auto timer = new QTimer(box);
-	timer->setInterval(40);
-	QObject::connect(timer, &QTimer::timeout, box, [=] {
+	_studioShow->show(Box([=](Custom::Inline::Panel layer) {
 		if (!weak) {
-			box->reject();
+			layer->closeBox();
 			return;
 		}
-		const auto state = instance()->getState(AudioMsgId::Type::Voice);
-		if (!state.id || state.id.audio() != preview) return;
-		if (IsStoppedAtEnd(state.state) && loop->isChecked()) {
-			instance()->play(AudioMsgId{ preview, FullMsgId() });
-		}
-		if (state.length > 0) {
-			canvas->progress = double(state.position) / state.length;
-			canvas->update();
-		}
-	});
-	timer->start();
-	QObject::connect(box, &QDialog::finished, box, [=] { timer->stop(); stop(); });
-	canvas->checkpoint = [=] {
-		if (history->size() == 30) history->erase(history->begin());
-		history->push_back(canvas->state);
-		future->clear();
-	};
-	canvas->changed = [=] {
-		stop();
-		const auto [left, right] = bounds();
-		status->setText(u"Итог  %1 мс     ·     Выделено  %2 – %3 мс"_q
-			.arg(canvas->state.duration()).arg(left).arg(right));
-		canvas->progress = 0.;
-		canvas->update();
-	};
-	const auto sync = [=] {
-		const auto blockGain = QSignalBlocker(gain);
-		const auto blockIn = QSignalBlocker(fadeIn);
-		const auto blockOut = QSignalBlocker(fadeOut);
-		gain->setValue(canvas->state.edits.gain);
-		fadeIn->setValue(canvas->state.edits.fadeIn);
-		fadeOut->setValue(canvas->state.edits.fadeOut);
-		canvas->start = 0.;
-		canvas->end = 1.;
-		canvas->changed();
-	};
-	for (auto control : { gain, fadeIn, fadeOut }) {
-		QObject::connect(control, &QSpinBox::valueChanged, box, [=] {
-			canvas->checkpoint();
-			canvas->state.edits.gain = gain->value();
-			canvas->state.edits.fadeIn = fadeIn->value();
-			canvas->state.edits.fadeOut = fadeOut->value();
-			canvas->changed();
-		});
-	}
-	QObject::connect(draw, &QCheckBox::toggled, box, [=](bool enabled) {
-		canvas->draw = enabled;
-		canvas->setCursor(enabled ? Qt::CrossCursor : Qt::SizeHorCursor);
-	});
-	const auto crop = [=](bool cut) {
-		const auto [left, right] = bounds();
-		const auto length = canvas->state.duration();
-		if (right <= left || (cut ? length - (right - left) : right - left) < 200) {
-			status->setText(u"Выделите участок. Должно остаться хотя бы 200 мс."_q);
-			return;
-		}
-		canvas->checkpoint();
-		auto &state = canvas->state;
-		state.edits.ranges = Custom::by_utf8xbot_81367(state.edits.ranges, left, right, cut);
-		auto parts = std::vector<std::pair<VoiceWaveform, crl::time>>();
-		const auto append = [&](crl::time start, crl::time end) {
-			if (start < end) parts.emplace_back(ResampleWaveformToRange(
-				state.wave, double(start) / length, double(end) / length), end - start);
+		using namespace Custom::Inline;
+		const auto box = layer.get();
+		by_utf8xbot_83603(layer, u"Voice Studio"_q);
+		const auto status = box->addRow(object_ptr<Ui::FlatLabel>(box, QString(), st::boxLabel));
+		const auto canvas = box->addRow(object_ptr<by_utf8xbot_62947>(box, style::ConvertScale(88)));
+		canvas->state.edits.ranges.emplace_back(0, duration);
+		canvas->state.edits.gain = _gainDb;
+		canvas->state.wave = _data->waveform;
+		if (canvas->state.wave.isEmpty()) canvas->state.wave.fill(0, kWaveformSamplesCount);
+		canvas->state.drawn = _waveEdited;
+		const auto original = canvas->state;
+		auto history = std::make_shared<std::vector<by_utf8xbot_87934>>();
+		auto future = std::make_shared<std::vector<by_utf8xbot_87934>>();
+		const auto values = box->addRow(object_ptr<Ui::FixedHeightWidget>(box, style::ConvertScale(36)));
+		const auto form = new QHBoxLayout(values);
+		form->setContentsMargins(0, 0, 0, 0);
+		form->setSpacing(style::ConvertScale(5));
+		const auto spin = [=](QString title, QString suffix, int minimum, int maximum) {
+			auto control = new QSpinBox(values);
+			control->setRange(minimum, maximum);
+			control->setSuffix(suffix);
+			control->setAccessibleName(title);
+			control->setToolTip(title);
+			control->setKeyboardTracking(false);
+			control->setMinimumWidth(0);
+			control->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+			control->setAlignment(Qt::AlignCenter);
+			control->setStyleSheet(u"QSpinBox { background: %1; color: %2; border: 1px solid %1; border-radius: %3px; } QSpinBox:focus { border-color: %4; }"_q.arg(
+				st::windowBgOver->c.name(), st::windowFg->c.name(),
+				QString::number(style::ConvertScale(9)), st::windowActiveTextFg->c.name()));
+			form->addWidget(control, 1);
+			return control;
 		};
-		if (cut) {
-			append(0, left);
-			append(right, length);
-		} else {
-			append(left, right);
-		}
-		state.wave = MergeWaveformsByDuration(parts);
-		sync();
-	};
-	button(tools, u"Оставить"_q, [=] { crop(false); });
-	button(tools, u"Вырезать"_q, [=] { crop(true); });
-	for (const auto redo : { false, true }) {
-		button(tools, redo ? u"Повторить"_q : u"Отменить"_q, [=] {
-			const auto from = redo ? future : history;
-			const auto to = redo ? history : future;
-			if (from->empty()) return;
-			to->push_back(canvas->state);
-			canvas->state = from->back();
-			from->pop_back();
-			sync();
-		});
-	}
-	button(tools, u"Сброс"_q, [=] {
-		canvas->checkpoint();
-		canvas->state = original;
-		sync();
-	});
-	for (auto i = 0; i != 5; ++i) {
-		button(shapes, QStringList{ u"Зеркало"_q, u"Сгладить"_q, u"Синус"_q, u"Ритм"_q, u"Исходная волна"_q }[i], [=] {
-			canvas->checkpoint();
-			auto &wave = canvas->state.wave;
-			const auto before = wave;
-			if (!i) {
-				std::reverse(wave.begin(), wave.end());
-			} else if (i == 4) {
-				auto parts = std::vector<std::pair<VoiceWaveform, crl::time>>();
-				for (const auto &[start, end] : canvas->state.edits.ranges) {
-					parts.emplace_back(ResampleWaveformToRange(original.wave,
-						double(start) / duration, double(end) / duration), end - start);
-				}
-				wave = MergeWaveformsByDuration(parts);
-			} else {
-				for (auto j = 0; j < int(wave.size()); ++j) {
-					wave[j] = i == 1 ? (before[std::max(0, j - 1)] + before[j]
-						+ before[std::min(j + 1, int(wave.size()) - 1)]) / 3
-						: i == 2 ? int(16 + 15 * std::sin(j * .31)) : 30 - 3 * (j % 9);
-				}
-			}
-			canvas->state.drawn = i != 4 || original.drawn;
-			canvas->changed();
-		});
-	}
-	const auto render = [=](bool save) {
-		if (!weak) return;
-		stop();
-		auto state = canvas->state;
-		if (!save && loop->isChecked()) {
-			const auto [left, right] = bounds();
-			if (right - left < 200) {
-				status->setText(u"Для повтора выделите хотя бы 200 мс."_q);
+		const auto gain = spin(u"Усиление"_q, u" дБ"_q, -24, 12);
+		const auto fadeIn = spin(u"Нарастание"_q, u" мс"_q, 0, 5000);
+		const auto fadeOut = spin(u"Затухание"_q, u" мс"_q, 0, 5000);
+		const auto list = box->verticalLayout();
+		by_utf8xbot_83605(list, u"Усиление · Нарастание · Затухание"_q);
+		const auto draw = box->lifetime().make_state<rpl::variable<bool>>(false);
+		const auto loop = box->lifetime().make_state<rpl::variable<bool>>(false);
+		by_utf8xbot_83608(layer, u"Рисовать волну · ПКМ стирает"_q, draw);
+		by_utf8xbot_83608(layer, u"Повторять выделение"_q, loop);
+		using Actions = std::vector<std::pair<QString, Fn<void()>>>;
+		auto tools = Actions();
+		auto shapes = Actions();
+		const auto button = [](Actions &row, QString label, Fn<void()> callback) {
+			row.emplace_back(std::move(label), std::move(callback));
+		};
+		const auto bounds = [=] {
+			const auto length = canvas->state.duration();
+			return std::pair<crl::time, crl::time>{
+				crl::time(std::round(std::min(canvas->start, canvas->end) * length)),
+				crl::time(std::round(std::max(canvas->start, canvas->end) * length)) };
+		};
+		const auto preview = DummyDocument(&_session->data());
+		preview->type = VoiceDocument;
+		const auto view = preview->createMediaView();
+		const auto stop = [=] {
+			const auto state = instance()->getState(AudioMsgId::Type::Voice);
+			if (state.id && state.id.audio() == preview) instance()->stop(AudioMsgId::Type::Voice, true);
+		};
+		auto timer = new QTimer(box);
+		timer->setInterval(40);
+		QObject::connect(timer, &QTimer::timeout, box, [=] {
+			if (!weak) {
+				box->closeBox();
 				return;
 			}
-			state.edits.ranges = Custom::by_utf8xbot_81367(state.edits.ranges, left, right, false);
-		}
-		box->setEnabled(false);
-		status->setText(u"Обработка звука…"_q);
-		const auto guard = QPointer<QDialog>(box);
-		crl::async([=] {
-			auto result = ::Media::AudioEditResult();
-			if (state.edits.ranges.size() == 1 && state.edits.ranges.front().first == 0
-				&& state.edits.ranges.front().second == duration && !state.edits.gain
-				&& !state.edits.fadeIn && !state.edits.fadeOut) {
-				result = { source, original.wave, duration };
-			} else {
-				result = ::Media::ConvertFileToVoice({}, source, state.edits);
+			const auto state = instance()->getState(AudioMsgId::Type::Voice);
+			if (!state.id || state.id.audio() != preview) return;
+			if (IsStoppedAtEnd(state.state) && loop->current()) {
+				instance()->play(AudioMsgId{ preview, FullMsgId() });
 			}
-			crl::on_main(weak, [=, audio = std::move(result)]() mutable {
-				if (!guard || !guard->isVisible()) return;
-				box->setEnabled(true);
-				canvas->changed();
-				if (audio.content.isEmpty() || audio.duration < 200) {
-					status->setText(u"Не удалось обработать запись. Исходник сохранён."_q);
-					return;
-				}
-				if (!save) {
-					view->setBytes(audio.content);
-					preview->size = audio.content.size();
-					instance()->play(AudioMsgId{ preview, FullMsgId() });
-					return;
-				}
-				if (isInPlayer()) instance()->stop(AudioMsgId::Type::Voice, true);
-				_data->content = std::move(audio.content);
-				_data->duration = audio.duration;
-				_data->waveform = state.drawn ? state.wave : audio.waveform;
-				_studioApplied = true;
-				_waveEdited = state.drawn;
-				_voiceData->waveform = _data->waveform;
-				_voiceData->wavemax = _data->waveform.empty() ? 0 : *ranges::max_element(_data->waveform);
-				_mediaView->setBytes(_data->content);
-				_document->size = _data->content.size();
-				_gainDb = 0;
-				_removeRange = false;
-				_trimLeftProgress = 0.;
-				_trimRightProgress = 1.;
-				_playProgress = anim::value();
-				updateDurationText();
-				_waveformFgRect = computeWaveformRect(_waveformBgFinalCenterRect);
-				updateTrimGeometry();
-				updateControlGeometry();
-				_parent->update();
-				box->accept();
-			});
+			if (state.length > 0) {
+				canvas->progress = double(state.position) / state.length;
+				canvas->update();
+			}
 		});
-	};
-	button(actions, u"Прослушать"_q, [=] { render(false); });
-	button(actions, u"Стоп"_q, stop);
-	button(actions, u"Закрыть"_q, [=] { box->reject(); });
-	button(actions, u"Применить"_q, [=] { render(true); });
-	sync();
-	if (const auto range = selectedTrimRange()) {
-		canvas->start = double(range->from) / duration;
-		canvas->end = double(range->till) / duration;
-		crop(_removeRange);
-	}
-	box->open();
+		timer->start();
+		box->boxClosing() | rpl::on_next([=] {
+			timer->stop();
+			stop();
+		}, box->lifetime());
+		canvas->checkpoint = [=] {
+			if (history->size() == 30) history->erase(history->begin());
+			history->push_back(canvas->state);
+			future->clear();
+		};
+		canvas->changed = [=] {
+			stop();
+			const auto [left, right] = bounds();
+			status->setText(u"Итог  %1 мс     ·     Выделено  %2 – %3 мс"_q
+				.arg(canvas->state.duration()).arg(left).arg(right));
+			canvas->progress = 0.;
+			canvas->update();
+		};
+		const auto sync = [=] {
+			const auto blockGain = QSignalBlocker(gain);
+			const auto blockIn = QSignalBlocker(fadeIn);
+			const auto blockOut = QSignalBlocker(fadeOut);
+			gain->setValue(canvas->state.edits.gain);
+			fadeIn->setValue(canvas->state.edits.fadeIn);
+			fadeOut->setValue(canvas->state.edits.fadeOut);
+			canvas->start = 0.;
+			canvas->end = 1.;
+			canvas->changed();
+		};
+		for (auto control : { gain, fadeIn, fadeOut }) {
+			QObject::connect(control, &QSpinBox::valueChanged, box, [=] {
+				canvas->checkpoint();
+				canvas->state.edits.gain = gain->value();
+				canvas->state.edits.fadeIn = fadeIn->value();
+				canvas->state.edits.fadeOut = fadeOut->value();
+				canvas->changed();
+			});
+		}
+		draw->changes() | rpl::on_next([=](bool enabled) {
+			canvas->draw = enabled;
+			canvas->setCursor(enabled ? Qt::CrossCursor : Qt::SizeHorCursor);
+		}, box->lifetime());
+		const auto crop = [=](bool cut) {
+			const auto [left, right] = bounds();
+			const auto length = canvas->state.duration();
+			if (right <= left || (cut ? length - (right - left) : right - left) < 200) {
+				status->setText(u"Выделите участок. Должно остаться хотя бы 200 мс."_q);
+				return;
+			}
+			canvas->checkpoint();
+			auto &state = canvas->state;
+			state.edits.ranges = Custom::by_utf8xbot_81367(state.edits.ranges, left, right, cut);
+			auto parts = std::vector<std::pair<VoiceWaveform, crl::time>>();
+			const auto append = [&](crl::time start, crl::time end) {
+				if (start < end) parts.emplace_back(ResampleWaveformToRange(
+					state.wave, double(start) / length, double(end) / length), end - start);
+			};
+			if (cut) {
+				append(0, left);
+				append(right, length);
+			} else {
+				append(left, right);
+			}
+			state.wave = MergeWaveformsByDuration(parts);
+			sync();
+		};
+		button(tools, u"Оставить"_q, [=] { crop(false); });
+		button(tools, u"Вырезать"_q, [=] { crop(true); });
+		for (const auto redo : { false, true }) {
+			button(tools, redo ? u"Повторить"_q : u"Отменить"_q, [=] {
+				const auto from = redo ? future : history;
+				const auto to = redo ? history : future;
+				if (from->empty()) return;
+				to->push_back(canvas->state);
+				canvas->state = from->back();
+				from->pop_back();
+				sync();
+			});
+		}
+		button(tools, u"Сброс"_q, [=] {
+			canvas->checkpoint();
+			canvas->state = original;
+			sync();
+		});
+		for (auto i = 0; i != 5; ++i) {
+			button(shapes, QStringList{ u"Зеркало"_q, u"Сгладить"_q, u"Синус"_q, u"Ритм"_q, u"Исходная волна"_q }[i], [=] {
+				canvas->checkpoint();
+				auto &wave = canvas->state.wave;
+				const auto before = wave;
+				if (!i) {
+					std::reverse(wave.begin(), wave.end());
+				} else if (i == 4) {
+					auto parts = std::vector<std::pair<VoiceWaveform, crl::time>>();
+					for (const auto &[start, end] : canvas->state.edits.ranges) {
+						parts.emplace_back(ResampleWaveformToRange(original.wave,
+							double(start) / duration, double(end) / duration), end - start);
+					}
+					wave = MergeWaveformsByDuration(parts);
+				} else {
+					for (auto j = 0; j < int(wave.size()); ++j) {
+						wave[j] = i == 1 ? (before[std::max(0, j - 1)] + before[j]
+							+ before[std::min(j + 1, int(wave.size()) - 1)]) / 3
+							: i == 2 ? int(16 + 15 * std::sin(j * .31)) : 30 - 3 * (j % 9);
+					}
+				}
+				canvas->state.drawn = i != 4 || original.drawn;
+				canvas->changed();
+			});
+		}
+		const auto render = [=](bool save) {
+			if (!weak || !box->isEnabled()) return;
+			stop();
+			auto state = canvas->state;
+			if (!save && loop->current()) {
+				const auto [left, right] = bounds();
+				if (right - left < 200) {
+					status->setText(u"Для повтора выделите хотя бы 200 мс."_q);
+					return;
+				}
+				state.edits.ranges = Custom::by_utf8xbot_81367(state.edits.ranges, left, right, false);
+			}
+			box->setEnabled(false);
+			status->setText(u"Обработка звука…"_q);
+			const auto guard = QPointer<Ui::GenericBox>(box);
+			crl::async([=] {
+				auto result = ::Media::AudioEditResult();
+				if (state.edits.ranges.size() == 1 && state.edits.ranges.front().first == 0
+					&& state.edits.ranges.front().second == duration && !state.edits.gain
+					&& !state.edits.fadeIn && !state.edits.fadeOut) {
+					result = { source, original.wave, duration };
+				} else {
+					result = ::Media::ConvertFileToVoice({}, source, state.edits);
+				}
+				crl::on_main(weak, [=, audio = std::move(result)]() mutable {
+					if (!guard || !guard->isBoxShown()) return;
+					box->setEnabled(true);
+					canvas->changed();
+					if (audio.content.isEmpty() || audio.duration < 200) {
+						status->setText(u"Не удалось обработать запись. Исходник сохранён."_q);
+						return;
+					}
+					if (!save) {
+						view->setBytes(audio.content);
+						preview->size = audio.content.size();
+						instance()->play(AudioMsgId{ preview, FullMsgId() });
+						return;
+					}
+					if (isInPlayer()) instance()->stop(AudioMsgId::Type::Voice, true);
+					_data->content = std::move(audio.content);
+					_data->duration = audio.duration;
+					_data->waveform = state.drawn ? state.wave : audio.waveform;
+					_studioApplied = true;
+					_waveEdited = state.drawn;
+					_voiceData->waveform = _data->waveform;
+					_voiceData->wavemax = _data->waveform.empty() ? 0 : *ranges::max_element(_data->waveform);
+					_mediaView->setBytes(_data->content);
+					_document->size = _data->content.size();
+					_gainDb = 0;
+					_removeRange = false;
+					_trimLeftProgress = 0.;
+					_trimRightProgress = 1.;
+					_playProgress = anim::value();
+					updateDurationText();
+					_waveformFgRect = computeWaveformRect(_waveformBgFinalCenterRect);
+					updateTrimGeometry();
+					updateControlGeometry();
+					_parent->update();
+					box->closeBox();
+				});
+			});
+		};
+		by_utf8xbot_83604(list, u"Прослушать"_q, nullptr, [=] { render(false); });
+		by_utf8xbot_83604(list, u"Остановить"_q, nullptr, stop);
+		const auto actions = [=](QString title, Actions items) {
+			by_utf8xbot_83604(list, title, nullptr, [=] {
+				box->getDelegate()->show(Box([=](Custom::Inline::Panel menu) {
+					by_utf8xbot_83603(menu, title);
+					for (const auto &[name, run] : items) {
+						by_utf8xbot_83604(menu->verticalLayout(), name, nullptr,
+							crl::guard(box, [=, execute = run] {
+								if (weak) execute();
+								menu->closeBox();
+							}));
+					}
+					menu->addButton(tr::lng_cancel(), [=] { menu->closeBox(); });
+				}));
+			});
+		};
+		actions(u"Монтаж и история"_q, std::move(tools));
+		actions(u"Форма волны"_q, std::move(shapes));
+		box->addButton(rpl::single(u"Применить"_q), [=] { render(true); });
+		box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+		sync();
+		if (const auto range = selectedTrimRange()) {
+			canvas->start = double(range->from) / duration;
+			canvas->end = double(range->till) / duration;
+			crop(_removeRange);
+		}
+	}));
 }
 
 void ListenWrap::playPause() {
@@ -3634,6 +3663,7 @@ bool VoiceRecordBar::showImportedVoice(::Media::AudioEditResult &&voice) {
 		_st,
 		_send,
 		&_show->session(),
+		_show,
 		&_data,
 		true,
 		false,
@@ -4094,6 +4124,7 @@ void VoiceRecordBar::stopRecording(StopType type, bool ttlBeforeHide) {
 						_st,
 						_send,
 						&_show->session(),
+						_show,
 						&_data,
 						true,
 						true,
@@ -4138,6 +4169,7 @@ void VoiceRecordBar::stopRecording(StopType type, bool ttlBeforeHide) {
 					_st,
 					_send,
 					&_show->session(),
+					_show,
 					&_data,
 					true,
 					_recordingVideo,

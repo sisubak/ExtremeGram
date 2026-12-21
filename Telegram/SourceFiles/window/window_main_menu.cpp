@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_main_menu.h"
+#include "custom/redesign.h"
 
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
@@ -447,9 +448,9 @@ MainMenu::MainMenu(
 				snow->setPaused(!shown);
 			}, snowRaw->lifetime());
 			snowRaw->paintRequest(
-			) | rpl::on_next([=](const QRect &r) {
+			) | rpl::on_next([=] {
 				auto p = Painter(snowRaw);
-				p.fillRect(r, st::mainMenuBg);
+				Custom::by_utf8xbot_81204(p, snowRaw->rect(), st::mainMenuBg->c, Custom::Surface::Header);
 				drawName(p);
 				snow->paint(p, snowRaw->rect());
 			}, snowRaw->lifetime());
@@ -972,6 +973,7 @@ void MainMenu::paintEvent(QPaintEvent *e) {
 
 	p.fillRect(clip, st::mainMenuBg);
 	if (cover.intersects(clip)) {
+		Custom::by_utf8xbot_81204(p, cover, st::mainMenuBg->c, Custom::Surface::Header);
 		drawName(p);
 	}
 }

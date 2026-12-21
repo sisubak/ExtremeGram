@@ -778,8 +778,7 @@ qint64 ActiveChatPeerId() {
 namespace Plugins {
 
 void ShowManager(not_null<Window::SessionController*> controller) {
-	const auto dialog = new PluginLibrary(controller->widget());
-	dialog->open();
+	controller->uiShow()->show(Box(by_utf8xbot_83611));
 }
 
 } // namespace Plugins

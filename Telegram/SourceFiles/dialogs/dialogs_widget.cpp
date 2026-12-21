@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
 #include "custom/redesign.h"
+#include "custom/components/frost.h"
 
 #include "api/api_authorizations.h"
 #include "api/api_chat_filters.h"
@@ -5588,21 +5589,19 @@ void Widget::paintEvent(QPaintEvent *e) {
 		_showAnimation->paintContents(p);
 		return;
 	}
-	const auto bg = anim::brush(
-		st::dialogsBg,
-		st::dialogsBgOver,
-		_childListShown.current());
+	const auto design = Custom::DesignTokensForCurrentMode();
+	const auto bg = design.chatListCards
+		? Custom::Frost::by_utf8xbot_83601(width(), st::dialogsBg->c, design.accent, design.minimalProfile)
+		: anim::brush(st::dialogsBg, st::dialogsBgOver, _childListShown.current());
 	auto above = QRect(0, 0, width(), _scroll->y());
 	if (above.intersects(r)) {
-		if (Custom::DesignTokensForCurrentMode().chatListCards) {
-			Custom::by_utf8xbot_81204(p, above, st::dialogsBg->c, Custom::Surface::Panel);
+		p.fillRect(above.intersected(r), bg);
+		if (design.chatListCards) {
 			if (!_search->isHidden() && !_searchControls->isHidden()) {
 				const auto bounds = QRect(_search->mapTo(this, QPoint()), _search->size());
 				Custom::by_utf8xbot_81205(p, bounds.adjusted(-2, -2, 2, 2),
 					st::dialogsBg->c, searchHasFocus());
 			}
-		} else {
-			p.fillRect(above.intersected(r), bg);
 		}
 	}
 

@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/section_widget.h"
+#include "custom/redesign.h"
+#include "styles/style_chat.h"
 
 #include "boxes/premium_preview_box.h"
 #include "core/application.h"
@@ -370,6 +372,13 @@ void SectionWidget::PaintBackground(
 		controller->content()->backgroundFromY(),
 		clip,
 		controller->isGifPausedAtLeastFor(GifPauseReason::Any));
+	const auto design = Custom::DesignTokensForCurrentMode();
+	if (design.chatListCards && !clip.isEmpty()) {
+		auto p = QPainter(widget);
+		p.setClipRect(clip);
+		p.setOpacity(design.cardProfile ? .74 : .93);
+		Custom::by_utf8xbot_81204(p, widget->rect(), st::historyReplyBg->c, Custom::Surface::Panel);
+	}
 }
 
 void SectionWidget::PaintBackground(
