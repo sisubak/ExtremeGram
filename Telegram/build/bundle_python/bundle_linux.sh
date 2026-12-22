@@ -40,6 +40,16 @@ for dir in "$runtime_prefix/lib/python$version" "$runtime_prefix/lib64/python$ve
         found=1
     fi
 done
-[ "$found" = 1 ] || exit 0
+[ "$found" = 1 ] || exit 1
+
+for module in "$destination"/lib*/python"$version"/lib-dynload/*.so; do
+    [ -f "$module" ] || continue
+    for dependency in $(ldd "$module" | awk '$1 ~ /^lib(crypto|ssl|ffi|mpdec|nsl|readline)\.so/ && $3 ~ /^\// {print $3}'); do
+        target="$destination/lib/$(basename "$dependency")"
+        [ -e "$target" ] || cp -L "$dependency" "$target"
+    done
+done
+PYTHONHOME="$destination" LD_LIBRARY_PATH="$destination/lib:$destination/lib64:${LD_LIBRARY_PATH:-}" \
+    "$runtime_prefix/bin/python$version" -sB -c 'import encodings, importlib.abc, ast, inspect, json, hashlib, ssl'
 
 echo "Bundled Python $version runtime from $runtime into $destination"

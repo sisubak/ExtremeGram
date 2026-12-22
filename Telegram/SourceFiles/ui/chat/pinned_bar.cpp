@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/pinned_bar.h"
+#include "custom/redesign.h"
 
 #include "styles/palette.h"
 #include "ui/chat/message_bar.h"
@@ -39,8 +40,10 @@ PinnedBar::PinnedBar(
 	}));
 
 	_wrap.entity()->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
+	) | rpl::on_next([=](QRect) {
+		auto painter = QPainter(_wrap.entity());
+		Custom::by_utf8xbot_81204(painter, _wrap.entity()->rect(),
+			st::historyPinnedBg->c, Custom::Surface::Toolbar);
 	}, lifetime());
 	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
 

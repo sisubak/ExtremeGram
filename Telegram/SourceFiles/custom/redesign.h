@@ -22,7 +22,7 @@ class SessionController;
 
 namespace Custom {
 
-enum class Surface { Canvas, Panel, Header, Composer };
+enum class Surface { Canvas, Panel, Header, Composer, Toolbar };
 
 inline constexpr auto kBackdropAtom = "extremegramBackdropAtom";
 [[nodiscard]] bool by_utf8xbot_83614(const QWidget *widget);

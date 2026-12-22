@@ -79,7 +79,7 @@ void AddSaveDocumentAction(
 				DocumentSaveClickHandler::SaveAndTrack(contextId, document,
 					DocumentSaveClickHandler::Mode::ToFile, started);
 			}
-		}), &st::menuIconBot);
+		}), &st::menuIconEgAddons);
 	}
 	const auto saveAs = base::fn_delayed(duration, controller, [=] {
 		DocumentSaveClickHandler::SaveAndTrack(

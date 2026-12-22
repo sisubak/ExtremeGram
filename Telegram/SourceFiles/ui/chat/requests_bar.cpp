@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/chat/requests_bar.h"
+#include "custom/redesign.h"
 
 #include "lang/lang_keys.h"
 #include "styles/palette.h"
@@ -36,8 +37,10 @@ RequestsBar::RequestsBar(
 	_shadow->hide();
 
 	_wrap.entity()->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
+	) | rpl::on_next([=](QRect) {
+		auto painter = QPainter(_wrap.entity());
+		Custom::by_utf8xbot_81204(painter, _wrap.entity()->rect(),
+			st::historyPinnedBg->c, Custom::Surface::Toolbar);
 	}, lifetime());
 	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
 
@@ -136,7 +139,7 @@ void RequestsBar::setupInner() {
 }
 
 void RequestsBar::paint(Painter &p) {
-	p.fillRect(_inner->rect(), st::historyComposeAreaBg);
+	Custom::by_utf8xbot_81204(p, _inner->rect(), st::historyComposeAreaBg->c, Custom::Surface::Toolbar);
 
 	const auto userpicsSize = st::historyRequestsUserpics.size;
 	const auto userpicsTop = st::lineWidth + (st::historyRequestsHeight

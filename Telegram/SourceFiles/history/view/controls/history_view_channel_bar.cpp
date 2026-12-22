@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_channel_bar.h"
+#include "custom/redesign.h"
 
 #include "api/api_news_feed.h"
 #include "apiwrap.h"
@@ -256,7 +257,8 @@ void ChannelBarButton::paintEvent(QPaintEvent *e) {
 
 	const auto over = isOver();
 	const auto inner = QRect(0, height() - _st.height, width(), _st.height);
-	p.fillRect(inner, over ? _st.overBgColor : _st.bgColor);
+	Custom::by_utf8xbot_81204(p, inner, (over ? _st.overBgColor : _st.bgColor)->c,
+		Custom::Surface::Toolbar);
 
 	paintRipple(p, 0, 0);
 

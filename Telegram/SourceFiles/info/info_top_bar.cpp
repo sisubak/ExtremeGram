@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/info_top_bar.h"
+#include "custom/redesign.h"
+#include <QtGui/QPainterPath>
 
 #include "boxes/delete_messages_box.h"
 #include "boxes/peer_list_controllers.h"
@@ -503,16 +505,23 @@ void TopBar::updateStoriesGeometry(int newWidth) {
 	_storiesWrap->move(wrapLeft, 0);
 }
 
-void TopBar::paintEvent(QPaintEvent *e) {
+void TopBar::paintEvent(QPaintEvent *) {
 	auto p = QPainter(this);
 
 	if (!_roundRect) {
-		p.fillRect(e->rect(), _st.bg);
+		Custom::by_utf8xbot_81204(p, rect(), _st.bg->c, Custom::Surface::Toolbar);
 	} else {
 		_roundRect->paintSomeRounded(
 			p,
 			rect(),
 			RectPart::TopLeft | RectPart::TopRight);
+		if (Custom::DesignTokensForCurrentMode().chatListCards) {
+			auto shape = QPainterPath();
+			shape.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, _st.radius),
+				_st.radius, _st.radius);
+			p.setClipPath(shape, Qt::IntersectClip);
+			Custom::by_utf8xbot_81204(p, rect(), _st.bg->c, Custom::Surface::Toolbar);
+		}
 	}
 }
 

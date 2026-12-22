@@ -524,33 +524,33 @@ void BuildEnhancedSection(SectionBuilder &builder) {
 	builder.addSectionButton({
 		.title = rpl::single(u"Yurigram"_q),
 		.targetSection = EnhancedId(),
-		.icon = { &st::menuIconCustomize },
+		.icon = { &st::menuIconEgYuri },
 		.keywords = { u"enhanced"_q, u"yurigram"_q, u"расширенные"_q },
 	});
 	builder.addSectionButton({
 		.title = rpl::single(u"ExtremeGram"_q),
 		.targetSection = ExtremeGramId(),
-		.icon = { &st::menuIconPalette },
+		.icon = { &st::menuIconEgExtreme },
 		.keywords = { u"extremegram"_q, u"bot"_q, u"mute"_q, u"stats"_q },
 	});
 	const auto controller = builder.controller();
 	builder.addButton({
 		.id = u"main/plugins"_q,
 		.title = tr::lng_extremegram_plugins(),
-		.icon = { &st::menuIconBot },
+		.icon = { &st::menuIconEgAddons },
 		.onClick = [=] { if (controller) Plugins::ShowManager(controller); },
 		.keywords = { u"plugin"_q, u"exteragram"_q, u"плагины"_q },
 	});
 	builder.addSectionButton({
 		.title = rpl::single(u"AutismGram"_q),
 		.targetSection = AutisticId(),
-		.icon = { &st::menuIconReactions },
+		.icon = { &st::menuIconEgAutism },
 		.keywords = { u"autisticgramm"_q, u"autistic"_q, u"режим"_q },
 	});
 	builder.addSectionButton({
 		.title = tr::lng_bot_use_settings(),
 		.targetSection = BotUseSettingsId(),
-		.icon = { &st::menuIconBot },
+		.icon = { &st::menuIconEgBotuse },
 		.keywords = { u"bot"_q, u"bot use"_q, u"api"_q },
 	});
 }

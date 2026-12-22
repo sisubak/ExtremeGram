@@ -2385,7 +2385,7 @@ void FillContextMenuItems(
 	if (item && item->isRegular() && !hasSelection
 		&& !list->hasCopyMediaRestriction(item) && !ItemHasTtl(item)) {
 		for (auto &entry : Plugins::by_utf8xbot_86244(item)) {
-			result->addAction(entry.label, std::move(entry.invoke), &st::menuIconBot);
+			result->addAction(entry.label, std::move(entry.invoke), &st::menuIconEgAddons);
 		}
 	}
 	if (item) {

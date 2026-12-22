@@ -25,6 +25,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/scroll_area.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
+#include "custom/redesign.h"
+#include "custom/components/frost.h"
 #include "ui/rect.h"
 #include "ui/search_field_controller.h"
 
@@ -469,12 +471,49 @@ void AddButtonIcon(
 	}, icon->widget.lifetime());
 }
 
+class by_utf8xbot_62471 final : public Ui::SettingsButton {
+public:
+	using Ui::SettingsButton::SettingsButton;
+
+protected:
+	void paintEvent(QPaintEvent *event) override {
+		const auto design = Custom::DesignTokensForCurrentMode();
+		if (!design.chatListCards) {
+			Ui::SettingsButton::paintEvent(event);
+			return;
+		}
+		auto p = Painter(this);
+		const auto over = (isOver() || isDown()) && !isDisabled();
+		const auto side = style::ConvertScale(design.cardProfile ? 8 : 6);
+		const auto gap = style::ConvertScale(2);
+		const auto card = rect().adjusted(side, gap, -side, -gap);
+		const auto radius = style::ConvertScale(std::min(design.radiusId, design.cardProfile ? 14 : 8));
+		paintBg(p, rect(), false);
+		if (!card.isEmpty()) {
+			const auto dark = st().textBg->c.lightness() < 130;
+			const auto ink = dark ? 255 : 0;
+			auto fill = design.cardProfile ? design.accent : QColor(ink, ink, ink);
+			fill.setAlpha(over ? (isDown() ? 55 : 38) : (design.cardProfile ? 14 : 10));
+			p.save();
+			p.setRenderHint(QPainter::Antialiasing);
+			auto path = QPainterPath();
+			path.addRoundedRect(QRectF(card), radius, radius);
+			p.fillPath(path, fill);
+			p.setClipPath(path, Qt::IntersectClip);
+			paintRipple(p, 0, 0);
+			p.restore();
+		}
+		paintText(p, over, width());
+		paintToggle(p, width());
+	}
+};
+
 object_ptr<Button> CreateButtonWithIcon(
 		not_null<QWidget*> parent,
 		rpl::producer<QString> text,
 		const style::SettingsButton &st,
 		IconDescriptor &&descriptor) {
-	auto result = object_ptr<Button>(parent, std::move(text), st);
+	auto result = object_ptr<Button>::fromRaw(new by_utf8xbot_62471(parent, std::move(text), st));
 	const auto button = result.data();
 	button->setAllowTextLines();
 	if (descriptor) {

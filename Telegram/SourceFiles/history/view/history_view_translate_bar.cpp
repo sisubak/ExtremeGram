@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_translate_bar.h"
+#include "custom/redesign.h"
 
 #include "boxes/translate_box.h"
 #include "chat_helpers/stickers_lottie.h"
@@ -279,8 +280,10 @@ void TranslateBar::setup(not_null<History*> history) {
 	button->setAttribute(Qt::WA_OpaquePaintEvent);
 
 	button->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter(button).fillRect(clip, st::historyComposeButtonBg);
+	) | rpl::on_next([=](QRect) {
+		auto painter = QPainter(button);
+		Custom::by_utf8xbot_81204(painter, button->rect(),
+			st::historyComposeButtonBg->c, Custom::Surface::Toolbar);
 	}, button->lifetime());
 
 	button->setClickedCallback([=] {

@@ -3813,7 +3813,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 		}
 		if (item->isRegular() && !hasCopyMediaRestriction(item) && !HistoryView::ItemHasTtl(item)) {
 			for (auto &entry : Plugins::by_utf8xbot_86244(item)) {
-				_menu->addAction(entry.label, std::move(entry.invoke), &st::menuIconBot);
+				_menu->addAction(entry.label, std::move(entry.invoke), &st::menuIconEgAddons);
 			}
 		}
 		const auto canSendReply = CanSendReply(item);

@@ -122,6 +122,18 @@ void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 	const auto dark = base.lightness() < 130;
 	const auto ink = dark ? 250 : 21;
 	const auto neutral = dark ? 46 : 246;
+	if (surface == Surface::Toolbar) {
+		p.fillRect(rect, base);
+		const auto inset = style::ConvertScale(tokens.cardProfile ? 6 : 4);
+		const auto gap = style::ConvertScale(2);
+		const auto card = rect.adjusted(inset, gap, -inset, -gap);
+		auto tint = tokens.cardProfile ? tokens.accent : QColor(ink, ink, ink);
+		tint.setAlpha(tokens.cardProfile ? (dark ? 36 : 22) : (dark ? 16 : 12));
+		Frost::by_utf8xbot_81203(p, card, tint,
+			style::ConvertScale(std::min(tokens.radiusId, tokens.cardProfile ? 15 : 8)),
+			false, tokens.minimalProfile);
+		return;
+	}
 	if (tokens.minimalProfile) {
 		const auto tone = canvas ? ink : neutral;
 		p.fillRect(rect, QColor(tone, tone, tone + (canvas ? 0 : 2)));

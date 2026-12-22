@@ -12731,12 +12731,13 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 		+ typingH;
 	auto hasForward = readyToForward();
 	auto drawMsgText = (_editMsgId || _replyTo) ? _replyEditMsg : _kbReplyTo;
-	if (_editMsgId
+	const auto header = _editMsgId
 		|| _replyTo
 		|| hasForward
 		|| _kbReplyTo
 		|| _previewDrawPreview
-		|| _suggestOptions) {
+		|| _suggestOptions;
+	if (header) {
 		backy -= st::historyReplyHeight;
 		backh += st::historyReplyHeight;
 	}
@@ -12744,6 +12745,10 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
 	Custom::by_utf8xbot_81204(p, myrtlrect(0, backy, width(), backh),
 		st::historyComposeAreaBg->c, Custom::Surface::Composer);
+	if (header && Custom::DesignTokensForCurrentMode().chatListCards) {
+		Custom::by_utf8xbot_81204(p, myrtlrect(0, backy, width(), st::historyReplyHeight),
+			st::historyComposeAreaBg->c, Custom::Surface::Toolbar);
+	}
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
 		? drawMsgText->media()

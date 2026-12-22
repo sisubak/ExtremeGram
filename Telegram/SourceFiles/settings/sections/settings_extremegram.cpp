@@ -466,13 +466,13 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 	builder.addSectionButton({
 		.title = rpl::single(u"Yurigram"_q),
 		.targetSection = EnhancedId(),
-		.icon = { &st::menuIconCustomize },
+		.icon = { &st::menuIconEgYuri },
 		.keywords = { u"расширенные"_q, u"yurigram"_q },
 	});
 	builder.addSectionButton({
 		.title = rpl::single(u"AutismGram"_q),
 		.targetSection = AutisticId(),
-		.icon = { &st::menuIconReactions },
+		.icon = { &st::menuIconEgAutism },
 		.keywords = { u"autismgram"_q, u"режим"_q },
 	});
 	builder.addDividerText(rpl::single(u"Ctrl+Shift+K в чате открывает шаблоны, заметки, метки и настройки реакций."_q));
@@ -708,7 +708,7 @@ void BuildExtremeGramSection(SectionBuilder &builder) {
 	builder.addButton({
 		.id = u"extremegram/plugins-manager"_q,
 		.title = tr::lng_extremegram_plugins(),
-		.icon = { &st::menuIconSettings },
+		.icon = { &st::menuIconEgAddons },
 		.onClick = [=] {
 			if (controller) {
 				Plugins::ShowManager(

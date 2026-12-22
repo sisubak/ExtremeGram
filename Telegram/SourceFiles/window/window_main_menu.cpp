@@ -819,7 +819,7 @@ void MainMenu::setupMenu() {
 	});
 
 	for (auto &entry : Plugins::by_utf8xbot_86244()) {
-		addAction(rpl::single(entry.label), { &st::menuIconBot }
+		addAction(rpl::single(entry.label), { &st::menuIconEgAddons }
 		)->setClickedCallback(std::move(entry.invoke));
 	}
 

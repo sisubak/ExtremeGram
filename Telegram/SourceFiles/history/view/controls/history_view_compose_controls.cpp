@@ -438,7 +438,7 @@ void FieldHeader::init() {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
 		_repaintScheduled = false;
-		p.fillRect(rect(), st::historyComposeAreaBg);
+		Custom::by_utf8xbot_81204(p, rect(), st::historyComposeAreaBg->c, Custom::Surface::Toolbar);
 
 		const auto offset = height() - _shownHeight;
 		if (offset > 0) {

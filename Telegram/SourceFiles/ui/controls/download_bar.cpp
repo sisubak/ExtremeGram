@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/controls/download_bar.h"
+#include "custom/redesign.h"
 
 #include "lang/lang_keys.h"
 #include "ui/image/image_prepare.h"
@@ -183,7 +184,7 @@ void DownloadBar::paint(Painter &p, QRect clip) {
 	const auto outerw = button->width();
 	const auto over = button->isOver() || button->isDown();
 	const auto &icon = over ? st::downloadArrowOver : st::downloadArrow;
-	p.fillRect(clip, st::windowBg);
+	Custom::by_utf8xbot_81204(p, button->rect(), st::windowBg->c, Custom::Surface::Toolbar);
 	button->paintRipple(p, 0, 0);
 
 	const auto finished = _finishedAnimation.value(_finished ? 1. : 0.);

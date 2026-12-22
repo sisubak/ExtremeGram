@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QFile>
@@ -684,17 +685,61 @@ bool InitializeInterpreter() {
 	if (gInterpreterReady) {
 		return true;
 	}
-	Py_Initialize();
-	if (!Py_IsInitialized()) {
-		return false;
+	static auto failed = false;
+	if (failed) return false;
+	failed = true;
+	auto config = PyConfig();
+	PyConfig_InitIsolatedConfig(&config);
+	config.install_signal_handlers = 0;
+	config.write_bytecode = 0;
+	config.site_import = 0;
+	[[maybe_unused]] const auto directory = QCoreApplication::applicationDirPath();
+	[[maybe_unused]] const auto version = QString::number(PY_MAJOR_VERSION) + u"."_q + QString::number(PY_MINOR_VERSION);
+	auto paths = QStringList();
+#ifdef Q_OS_LINUX
+	const auto root = QDir::cleanPath(directory + u"/.."_q) + u"/"_q;
+	for (const auto &lib : { u"lib64"_q, u"lib"_q }) {
+		const auto base = root + lib + u"/python"_q + version;
+		if (QFileInfo::exists(base + u"/encodings/__init__.py"_q)) {
+			paths.push_back(base);
+		}
+		if (QFileInfo::exists(base + u"/lib-dynload"_q)) {
+			paths.push_back(base + u"/lib-dynload"_q);
+		}
 	}
-	if (!RegisterHostModule() || !RunBootstrap()) {
-		gLastError = TakePythonError();
-		return false;
+#elif defined(Q_OS_WIN)
+	const auto zip = directory + u"/python"_q + QString::number(PY_MAJOR_VERSION)
+		+ QString::number(PY_MINOR_VERSION) + u".zip"_q;
+	if (QFileInfo::exists(zip)) {
+		paths << zip << (directory + u"/DLLs"_q) << directory;
 	}
-	gMainThreadState = PyEval_SaveThread();
-	gInterpreterReady = true;
-	return true;
+#endif
+	const auto initialize = [&]() -> PyStatus {
+		auto status = PyConfig_SetString(&config, &config.program_name,
+			QCoreApplication::applicationFilePath().toStdWString().c_str());
+		if (PyStatus_Exception(status)) return status;
+		for (const auto &path : paths) {
+			status = PyWideStringList_Append(&config.module_search_paths,
+				QDir::toNativeSeparators(path).toStdWString().c_str());
+			if (PyStatus_Exception(status)) return status;
+		}
+		config.module_search_paths_set = !paths.isEmpty();
+		return Py_InitializeFromConfig(&config);
+	};
+	const auto status = initialize();
+	if (PyStatus_Exception(status)) {
+		gLastError = QString::fromUtf8(status.err_msg ? status.err_msg : "Python initialization failed");
+	}
+	PyConfig_Clear(&config);
+	if (!PyStatus_Exception(status)) {
+		gInterpreterReady = RegisterHostModule() && RunBootstrap();
+		if (!gInterpreterReady) gLastError = TakePythonError();
+		gMainThreadState = PyEval_SaveThread();
+	}
+	if (!gInterpreterReady) {
+		LOG(("Python initialization failed: %1").arg(gLastError));
+	}
+	return gInterpreterReady;
 }
 
 void LoadState() {
@@ -1072,7 +1117,9 @@ PythonPluginInfo by_utf8xbot_82407(const QString &path) {
 		return result;
 	}
 #endif
-	result.error = u"Модуль Python недоступен"_q;
+	result.error = gLastError.isEmpty()
+		? u"Модуль Python недоступен"_q
+		: u"Ошибка запуска Python. %1"_q.arg(gLastError);
 	return result;
 }
 

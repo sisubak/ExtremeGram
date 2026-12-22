@@ -273,7 +273,8 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 			const auto status = !info.error.isEmpty() ? u"Ошибка"_q
 				: info.loaded ? u"Активен"_q : u"Выкл"_q;
 			const auto row = Settings::AddButtonWithLabel(rows, rpl::single(name),
-				rpl::single(status), st::settingsButton, { &st::menuIconBot });
+				rpl::single(status), st::settingsButton, {
+					!info.flow.isEmpty() ? &st::menuIconEgFlow : &st::menuIconEgAddons });
 			row->setAllowTextLines(2);
 			row->setClickedCallback([=] {
 				box->getDelegate()->show(Box(by_utf8xbot_83610, info, Fn<void()>(crl::guard(box, [=] {
@@ -302,7 +303,7 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 		if (!importPath.isEmpty()) {
 			crl::on_main(box, [=] { by_utf8xbot_82410(box, importPath, imported); });
 		}
-		by_utf8xbot_83604(layout, u"Добавить файл .plugin"_q, &st::menuIconAdd, [=] {
+		by_utf8xbot_83604(layout, u"Добавить файл .plugin"_q, &st::menuIconAddToFolder, [=] {
 			FileDialog::GetOpenPath(box.get(), tr::lng_extremegram_plugin_import(tr::now),
 				u"exteraGram (*.plugin)"_q, crl::guard(box, [=](FileDialog::OpenResult &&result) {
 					if (!result.paths.isEmpty()) by_utf8xbot_82410(box, result.paths.front(), imported);
@@ -325,7 +326,7 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 		});
 	}
 	box->addRow(std::move(content), style::margins());
-	by_utf8xbot_83604(layout, u"exteraStore"_q, &st::menuIconLink,
+	by_utf8xbot_83604(layout, u"exteraStore"_q, &st::menuIconEgStore,
 		[] { File::OpenUrl(u"https://exterastore.app/"_q); });
 	by_utf8xbot_83604(layout, u"Папка плагинов"_q, &st::menuIconShowInFolder,
 		[] { File::Launch(Directory()); });
