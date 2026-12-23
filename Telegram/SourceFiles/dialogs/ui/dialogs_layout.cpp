@@ -13,7 +13,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/client_badge_detector.h"
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
-#include "custom/components/frost.h"
 #include "components/chat_tools.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_channel.h"
@@ -41,6 +40,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "storage/localstorage.h"
 #include "support/support_helper.h"
+#include "ui/effects/animations.h"
+#include "ui/effects/ripple_animation.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
@@ -52,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge_paint.h"
 #include "ui/unread_counter_format.h"
 
+#include "styles/style_chat_helpers.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_dialogs_layout.h"
 #include "styles/style_widgets.h"
@@ -456,6 +458,96 @@ void PaintDialogDate(
 	PaintRowTopRight(p, resolved.text, rectForName, context, resolved.width);
 }
 
+struct RowCard {
+	QRect bounds;
+	int radius = 0;
+};
+
+[[nodiscard]] RowCard ComputeRowCard(
+		QRect area,
+		const Custom::DesignTokens &design) {
+	const auto inset = style::ConvertScale(design.cardProfile ? 5 : 3);
+	const auto gap = style::ConvertScale(design.denseChatList ? 1 : 2);
+	const auto bounds = area.adjusted(inset, gap, -inset, -gap);
+	const auto radius = std::min({
+		style::ConvertScale(design.radiusId),
+		bounds.height() / 3,
+		bounds.width() / 2,
+	});
+	return { bounds, radius };
+}
+
+void DrawRowCard(
+		QPainter &p,
+		QRect bounds,
+		int radius,
+		QColor fill,
+		QColor stroke) {
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setBrush(fill);
+	p.setPen(QPen(stroke, 1.));
+	p.drawRoundedRect(
+		QRectF(bounds).adjusted(.5, .5, -.5, -.5),
+		radius,
+		radius);
+	p.restore();
+}
+
+void PaintIdleCard(
+		QPainter &p,
+		QRect area,
+		RowCard card,
+		const QBrush &background,
+		QColor fill,
+		QColor stroke) {
+	struct CardKey {
+		QSize size;
+		int ratio = 0;
+		QBrush background;
+		QRect bounds;
+		int radius = 0;
+		QColor fill;
+		QColor stroke;
+
+		bool operator==(const CardKey &) const = default;
+	};
+	struct CachedCard {
+		CardKey key;
+		QImage image;
+	};
+	static auto cards = std::array<CachedCard, 4>();
+	static auto next = size_t(0);
+	const auto ratio = style::DevicePixelRatio();
+	const auto key = CardKey{
+		area.size() * ratio,
+		ratio,
+		background,
+		card.bounds.translated(-area.topLeft()),
+		card.radius,
+		fill,
+		stroke,
+	};
+	for (const auto &cached : cards) {
+		if (cached.key == key) {
+			p.drawImage(area.topLeft(), cached.image);
+			return;
+		}
+	}
+	auto &cached = cards[next];
+	next = (next + 1) % cards.size();
+	cached.key = key;
+	cached.image = QImage(key.size, QImage::Format_ARGB32_Premultiplied);
+	cached.image.setDevicePixelRatio(ratio);
+	cached.image.fill(Qt::transparent);
+	{
+		auto q = QPainter(&cached.image);
+		q.fillRect(QRect(QPoint(), area.size()), background);
+		DrawRowCard(q, key.bounds, card.radius, fill, stroke);
+	}
+	p.drawImage(area.topLeft(), cached.image);
+}
+
 template <typename PaintItemCallback>
 void PaintRow(
 		Painter &p,
@@ -486,11 +578,6 @@ void PaintRow(
 	const auto thread = entry->asThread();
 	const auto sublist = entry->asSublist();
 
-	auto bg = context.active
-		? st::dialogsBgActive
-		: context.selected
-		? st::dialogsBgOver
-		: context.currentBg;
 	auto swipeTranslation = 0.;
 	auto swipeMirrored = false;
 	if (history
@@ -505,38 +592,9 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	const auto tokens = Custom::DesignTokensForCurrentMode();
-	if (!tokens.chatListCards) {
-		p.fillRect(geometry, bg);
-	} else {
-		const auto base = st::dialogsBg->c;
-		if (swipeTranslation) {
-			p.fillRect(geometry, base);
-		} else {
-			p.fillRect(geometry, context.currentBg);
-		}
-		const auto inset = style::ConvertScale(tokens.cardProfile ? 4 : 3);
-		const auto gap = style::ConvertScale(2);
-		const auto card = geometry.adjusted(inset, gap, -inset, -gap);
-		if (context.active || context.selected) {
-			auto fill = context.active ? st::dialogsBgActive->c : st::dialogsBgOver->c;
-			if (tokens.cardProfile && !context.active) {
-				fill = tokens.accent;
-				fill.setAlpha(base.lightness() < 130 ? 42 : 27);
-			}
-			Custom::Frost::by_utf8xbot_81203(p, card, fill,
-				style::ConvertScale(std::min(tokens.radiusId, 13)), false, tokens.minimalProfile);
-		} else {
-			const auto line = base.lightness() < 130
-				? QColor(255, 255, 255, tokens.cardProfile ? 21 : 18)
-				: QColor(0, 0, 0, 18);
-			const auto skip = context.st->nameLeft;
-			if (geometry.width() > skip + inset) {
-				p.fillRect(geometry.x() + (rtl() ? inset : skip), geometry.bottom(),
-					geometry.width() - skip - inset, 1, line);
-			}
-		}
-	}
+	PaintRowBackground(p, geometry, context, swipeTranslation
+		? RowBackground::Swiped
+		: RowBackground::Regular);
 	if (history && !swipeTranslation) {
 		const auto index = Core::App().settings().readPref<int>(
 			Custom::by_utf8xbot_74015(entry->session().userId().bare, history->peer->id.value) + "/color");
@@ -1215,6 +1273,95 @@ void PaintRow(
 
 } // namespace
 
+void PaintRowBackground(
+		QPainter &p,
+		QRect area,
+		const PaintContext &context,
+		RowBackground type) {
+	const auto design = Custom::DesignTokensForCurrentMode();
+	const auto over = (type == RowBackground::Hashtag)
+		? st::mentionBgOver
+		: st::dialogsBgOver;
+	if (!design.chatListCards) {
+		p.fillRect(area, context.active
+			? st::dialogsBgActive
+			: context.selected
+			? over
+			: context.currentBg);
+		return;
+	}
+	const auto base = st::dialogsBg->c;
+	const auto collapsed = (type == RowBackground::Collapsed);
+	const auto highlighted = context.active || context.selected;
+	const auto card = ComputeRowCard(area, design);
+	const auto cached = design.cardProfile
+		&& !highlighted
+		&& (type == RowBackground::Regular || type == RowBackground::Hashtag)
+		&& !card.bounds.isEmpty();
+	if (type == RowBackground::Swiped) {
+		p.fillRect(area, base);
+	} else if (!cached) {
+		p.fillRect(area, context.currentBg);
+	}
+	if (card.bounds.isEmpty()) {
+		return;
+	}
+	auto stroke = st::dialogsNameFg->c;
+	if (design.minimalProfile && !highlighted && !collapsed) {
+		const auto skip = context.st->nameLeft;
+		const auto length = card.bounds.right() - area.x() + 1 - skip;
+		if (length > 0 && type != RowBackground::Hashtag) {
+			stroke.setAlpha(24);
+			p.fillRect(
+				rtl() ? card.bounds.left() : area.x() + skip,
+				area.bottom(),
+				length,
+				1,
+				stroke);
+		}
+		return;
+	}
+	const auto dark = (base.lightness() < 130);
+	auto fill = base;
+	if (context.active) {
+		fill = st::dialogsBgActive->c;
+		stroke = st::dialogsNameFgActive->c;
+		stroke.setAlpha(40);
+	} else if (context.selected) {
+		fill = over->c;
+		stroke = design.accent;
+		stroke.setAlpha(dark ? 152 : 120);
+	} else if (collapsed) {
+		fill = anim::color(base, design.accent, dark ? .16 : .10);
+		stroke = design.accent;
+		stroke.setAlpha(65);
+	} else {
+		if (dark) {
+			fill = anim::color(base, stroke, .035);
+		}
+		fill.setAlphaF(design.cardAlpha);
+		stroke.setAlpha(dark ? 27 : 21);
+	}
+	if (cached) {
+		PaintIdleCard(p, area, card, context.currentBg, fill, stroke);
+	} else {
+		DrawRowCard(p, card.bounds, card.radius, fill, stroke);
+	}
+}
+
+QImage RowRippleMask(QSize size) {
+	const auto design = Custom::DesignTokensForCurrentMode();
+	if (!design.chatListCards) {
+		return RippleAnimation::RectMask(size);
+	}
+	const auto card = ComputeRowCard(QRect(QPoint(), size), design);
+	return RippleAnimation::MaskByDrawer(size, false, [=](QPainter &p) {
+		if (!card.bounds.isEmpty()) {
+			p.drawRoundedRect(card.bounds, card.radius, card.radius);
+		}
+	});
+}
+
 const style::icon *ChatTypeIcon(not_null<PeerData*> peer) {
 	return ChatTypeIcon(peer, {
 		.st = &st::defaultDialogRow,
@@ -1562,18 +1709,7 @@ void PaintCollapsedRow(
 		int unread,
 		const PaintContext &context) {
 	const auto area = QRect(0, 0, context.width, st::dialogsImportantBarHeight);
-	const auto design = Custom::DesignTokensForCurrentMode();
-	if (design.chatListCards) {
-		p.fillRect(area, context.currentBg);
-		const auto inset = style::ConvertScale(design.cardProfile ? 4 : 3);
-		const auto gap = style::ConvertScale(2);
-		auto tint = design.accent;
-		tint.setAlpha(context.selected ? 45 : 18);
-		Custom::Frost::by_utf8xbot_81203(p, area.adjusted(inset, gap, -inset, -gap),
-			tint, style::ConvertScale(std::min(design.radiusId, 13)), false, design.minimalProfile);
-	} else {
-		p.fillRect(area, context.selected ? st::dialogsBgOver : context.currentBg);
-	}
+	PaintRowBackground(p, area, context, RowBackground::Collapsed);
 
 	row.paintRipple(p, 0, 0, context.width);
 

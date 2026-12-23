@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/timer.h"
 #include "base/flat_map.h"
 #include "base/flat_set.h"
+#include "custom/autistic/autistic_ignore_command.h"
 #include "data/data_peer_id.h"
 #include "mtproto/sender.h"
 #include "ui/rp_widget.h"
@@ -85,7 +86,8 @@ public:
 		not_null<History*> history,
 		const QString &text,
 		FullMsgId replyToId,
-		Window::SessionController *controller = nullptr);
+		FullMsgId explicitReplyToId,
+		Window::SessionController *controller);
 
 	[[nodiscard]] rpl::producer<StatsProgressSnapshot> progressUpdates(
 		PeerId peerId) const;
@@ -138,11 +140,10 @@ private:
 		PeerData *targetPeer);
 	bool handleIgnoreCommand(
 		not_null<History*> history,
-		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
 		bool unignore,
-		PeerData *targetPeer);
+		PeerId target);
 
 	void requestBatch(PeerId peerId);
 	void scheduleRetry(PeerId peerId, int seconds, Fn<void()> retryFn);
@@ -166,6 +167,7 @@ private:
 
 	const not_null<Main::Session*> _session;
 	MTP::Sender _api;
+	Autistic::IgnoreCommandOrder _ignoreOrder;
 	base::flat_map<QString, mtpRequestId> _ignoreRequests;
 
 	base::flat_map<PeerId, std::unique_ptr<ScanJob>> _jobs;

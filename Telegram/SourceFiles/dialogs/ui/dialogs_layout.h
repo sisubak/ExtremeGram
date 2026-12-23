@@ -108,6 +108,20 @@ public:
 		bool textUpdated);
 };
 
+enum class RowBackground {
+	Regular,
+	Swiped,
+	Collapsed,
+	Hashtag,
+};
+
+void PaintRowBackground(
+	QPainter &p,
+	QRect area,
+	const PaintContext &context,
+	RowBackground type = RowBackground::Regular);
+[[nodiscard]] QImage RowRippleMask(QSize size);
+
 [[nodiscard]] int CollapsedRowTextBaseline();
 
 void PaintCollapsedRow(

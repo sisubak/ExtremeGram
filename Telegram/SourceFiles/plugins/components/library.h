@@ -78,21 +78,16 @@ void by_utf8xbot_82411(Panel box, PluginInfo info) {
 void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 	const auto file = QFileInfo(path);
 	if (!file.isFile() || file.isSymLink() || file.suffix().toLower() != u"plugin"_q
-		|| file.size() <= 0 || file.size() > 64 * 1024 * 1024) {
+		|| file.size() <= 0 || file.size() > Files::kMaxSourceBytes) {
 		box->showToast(u"Выберите файл .plugin размером до 64 МБ."_q);
 		return;
 	}
-	auto source = QFile(path);
-	if (!source.open(QIODevice::ReadOnly)) {
-		box->showToast(source.errorString());
+	const auto bytes = Files::ReadSource(path);
+	if (bytes.isEmpty()) {
+		box->showToast(tr::lng_extremegram_plugin_read_failed(tr::now));
 		return;
 	}
-	const auto bytes = source.read(64 * 1024 * 1024 + 1);
-	if (bytes.size() != file.size() || !source.atEnd()) {
-		box->showToast(u"Файл изменился. Откройте его ещё раз."_q);
-		return;
-	}
-	const auto info = by_utf8xbot_82407(path);
+	const auto info = InspectPythonPlugin(path, bytes);
 	if (!info.error.isEmpty() || info.id.isEmpty() || info.id.startsWith(u"."_q) || info.id != SanitizeId(info.id)) {
 		box->showToast(info.error.isEmpty() ? u"Недопустимый ID плагина."_q : info.error.left(240));
 		return;
@@ -104,7 +99,8 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 		box->showToast(u"Этот ID занят библиотекой."_q);
 		return;
 	}
-	const auto dest = update ? existing->path : QDir(Directory()).filePath(info.id + u".plugin"_q);
+	const auto previous = update ? *existing : PluginInfo();
+	const auto dest = update ? previous.path : QDir(Directory()).filePath(info.id + u".plugin"_q);
 	if ((!update && QFileInfo::exists(dest)) || QFileInfo(dest).isSymLink()) {
 		box->showToast(u"Имя файла уже занято."_q);
 		return;
@@ -117,20 +113,24 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 		+ u"\n\n"_q + info.description.left(560);
 	by_utf8xbot_83609(box, info.name.isEmpty() ? info.id : info.name,
 		details, update ? u"Обновить"_q : u"Добавить"_q, [=] {
-			auto verify = QFile(path);
-			if (!verify.open(QIODevice::ReadOnly) || verify.read(bytes.size() + 1) != bytes
+			if (Files::ReadSource(path) != bytes
 				|| QFileInfo(dest).isSymLink() || (!update && QFileInfo::exists(dest))) {
 				box->showToast(u"Файл изменился. Повторите импорт."_q);
 				return;
 			}
-			verify.close();
 			auto output = QSaveFile(dest);
-			if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size()
-				|| !output.commit()) {
+			if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size()) {
 				box->showToast(output.errorString());
 				return;
 			}
-			if (update) SetEnabled(info.id, false);
+			if (update && !SetEnabled(previous, false)) {
+				box->showToast(tr::lng_extremegram_plugin_failed(tr::now));
+				return;
+			}
+			if (!output.commit()) {
+				box->showToast(output.errorString());
+				return;
+			}
 			Reload();
 			imported(info.id);
 		});
@@ -192,19 +192,36 @@ void by_utf8xbot_83612(Panel box, PluginInfo info) {
 
 void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	const auto list = box->verticalLayout();
+	if (!info.python && !info.enabled) {
+		const auto digest = Files::LibraryDigest(info.path);
+		if (!info.digest.isEmpty() && info.digest != digest) {
+			const auto path = info.path;
+			info = PluginInfo();
+			info.path = path;
+			info.name = QFileInfo(path).fileName();
+			info.error = tr::lng_extremegram_plugin_changed(tr::now);
+		}
+		info.digest = digest;
+		if (digest.isEmpty()) {
+			info.error = tr::lng_extremegram_plugin_read_failed(tr::now);
+		}
+	}
 	by_utf8xbot_83603(box, info.name.isEmpty() ? info.id : info.name);
 	auto meta = QStringList{ !info.flow.isEmpty() ? u"exteraGram · Qt"_q
 		: info.python ? u"Python"_q : QFileInfo(info.path).suffix().toUpper(),
 		info.version, info.author };
 	meta.removeAll(QString());
 	by_utf8xbot_83605(list, meta.join(u" · "_q));
-	if (info.android.isEmpty()) {
+	if (!info.python && info.id.isEmpty()) {
+		by_utf8xbot_83605(list, tr::lng_extremegram_plugin_unverified(tr::now));
+	}
+	if (info.android.isEmpty() && !info.digest.isEmpty()) {
 		const auto button = Settings::AddButtonWithIcon(list,
-			rpl::single(u"Включить плагин"_q), st::settingsButtonNoIcon);
+			tr::lng_extremegram_plugin_enable(), st::settingsButtonNoIcon);
 		button->toggleOn(rpl::single(info.enabled), true);
 		button->setClickedCallback([=] {
 			const auto change = [=] {
-				if (!SetEnabled(info.id, !info.enabled)) {
+				if (!SetEnabled(info, !info.enabled)) {
 					box->showToast(tr::lng_extremegram_plugin_failed(tr::now));
 				}
 				refresh();
@@ -213,8 +230,10 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 			if (info.enabled || !info.flow.isEmpty()) {
 				change();
 			} else {
-				by_utf8xbot_83609(box, u"Включить плагин?"_q,
-					u"Плагин выполняется с правами клиента, может читать и отправлять сообщения и добавлять кнопки в меню. Включайте только плагины из доверенных источников."_q,
+				by_utf8xbot_83609(box, tr::lng_extremegram_plugin_enable(tr::now),
+					tr::lng_extremegram_plugin_trust(tr::now)
+						+ u"\n\n"_q + QFileInfo(info.path).fileName()
+						+ u"\nSHA-256\n"_q + info.digest,
 					u"Включить"_q, change);
 			}
 		});
@@ -223,7 +242,7 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	by_utf8xbot_83605(list, !info.flow.isEmpty()
 		? u"Набор и стирание текста, частицы, курсор и подсказка. Эффекты можно настроить здесь."_q
 		: info.description);
-	if (info.android.isEmpty()) {
+	if (info.android.isEmpty() && !info.id.isEmpty()) {
 		by_utf8xbot_83604(list, u"Настройки"_q, &st::menuIconSettings, [=] {
 			if (!info.flow.isEmpty()) {
 				box->getDelegate()->show(Box(by_utf8xbot_82411, info));
@@ -232,13 +251,15 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 			}
 		});
 	}
-	by_utf8xbot_83605(list, info.id + u"\n"_q + info.path);
+	by_utf8xbot_83605(list, info.id.isEmpty()
+		? info.path
+		: info.id + u"\n"_q + info.path);
 	if (info.python) {
 		by_utf8xbot_83604(list, u"Удалить плагин"_q, &st::menuIconDelete, [=] {
 			by_utf8xbot_83609(box, u"Удалить плагин?"_q,
 				u"Файл %1 будет удалён. Настройки сохранятся."_q.arg(QFileInfo(info.path).fileName()),
 				u"Удалить"_q, [=] {
-					if (!SetEnabled(info.id, false) || !QFile::remove(info.path)) {
+					if (!SetEnabled(info, false) || !QFile::remove(info.path)) {
 						box->showToast(u"Не удалось удалить файл."_q);
 					}
 					Reload();

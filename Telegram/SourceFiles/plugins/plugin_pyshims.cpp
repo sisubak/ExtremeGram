@@ -226,6 +226,15 @@ def _dispatch_message(event, data):
 
 
 def dispatch(event, data_json):
+    previous = plugin_id()
+    try:
+        return _dispatch(event, data_json)
+    finally:
+        if plugin_id() != previous:
+            bind_plugin(previous)
+
+
+def _dispatch(event, data_json):
     import traceback
 
     data = json.loads(data_json) if data_json else {}
@@ -1256,7 +1265,6 @@ def _plugin_id_from_location(location):
 const char kExteraUtilsMetadataParserModule[] = R"PY(
 import ast
 import io
-import os
 import tokenize
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -1309,12 +1317,14 @@ def _metadata_statements(source):
         line_start = False
 
 
-def get_metadata(file_path):
+def get_metadata(file_path, data=None):
     metadata = {}
-    if os.path.getsize(file_path) > MAX_SOURCE_BYTES:
+    if data is None:
+        with open(file_path, "rb") as source_file:
+            data = source_file.read(MAX_SOURCE_BYTES + 1)
+    if len(data) > MAX_SOURCE_BYTES:
         raise ValueError("Plugin file is too large")
-    with open(file_path, "r", encoding="utf-8") as source_file:
-        source = source_file.read()
+    source = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     for statement in _metadata_statements(source):
         try:
             tree = ast.parse(statement, filename=file_path)

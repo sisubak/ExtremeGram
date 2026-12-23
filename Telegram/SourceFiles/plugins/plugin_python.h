@@ -45,24 +45,18 @@ struct PythonPluginInfo {
 	QJsonObject flow;
 	QString android;
 	QString path;
-	bool enabled = true;
+	QString digest;
+	bool enabled = false;
 	bool loaded = false;
 	QString error;
 };
 
-PythonPluginInfo by_utf8xbot_82407(const QString &path);
+PythonPluginInfo InspectPythonPlugin(const QString &path, const QByteArray &source);
 bool PythonAvailable();
 QStringList PythonShimModules();
 bool PythonStart(const QString &directory);
 void PythonFinish();
 void PythonReload(const QString &directory);
-bool PythonLoadPlugin(
-	const QString &id,
-	const QString &path,
-	const QString &directory,
-	QString *error);
-void PythonUnloadPlugin(const QString &id);
-bool PythonPluginLoaded(const QString &id);
 bool PythonSetEnabled(const QString &id, bool enabled);
 std::vector<PythonPluginInfo> PythonList();
 PluginPythonResult PythonDispatch(

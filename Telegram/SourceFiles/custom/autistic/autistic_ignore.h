@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #pragma once
 
 #include "base/basic_types.h"
+#include "data/data_peer_id.h"
 
 class HistoryItem;
 class PeerData;
@@ -21,8 +22,10 @@ namespace Autistic {
 
 // Local ignore list: persisted per session, empty after the peer is removed.
 [[nodiscard]] bool IsIgnored(not_null<PeerData*> peer);
-void IgnorePeer(not_null<PeerData*> peer);
-void UnignorePeer(not_null<PeerData*> peer);
+[[nodiscard]] bool SetIgnored(
+	not_null<Main::Session*> session,
+	UserId userId,
+	bool ignored);
 
 // Human-readable list for the !ignore command reply.
 [[nodiscard]] QString IgnoredListText(not_null<Main::Session*> session);

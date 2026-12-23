@@ -32,7 +32,8 @@ struct PluginInfo {
 	QJsonObject flow;
 	QString android;
 	QString path;
-	bool enabled = true;
+	QString digest;
+	bool enabled = false;
 	bool loaded = false;
 	bool python = false;
 	QString error;
@@ -42,7 +43,7 @@ void Start();
 void Finish();
 void Reload();
 const std::vector<PluginInfo> &List();
-bool SetEnabled(const QString &id, bool enabled);
+bool SetEnabled(const PluginInfo &plugin, bool enabled);
 QString Directory();
 
 bool SendText(const QString &text);

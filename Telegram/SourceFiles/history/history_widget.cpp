@@ -6595,6 +6595,7 @@ void HistoryWidget::send(Api::SendOptions options) {
 				_history,
 				candidate.text,
 				replyTo().messageId,
+				_replyTo.messageId,
 				controller())) {
 			clearFieldText();
 			cancelFieldAreaState();
@@ -6766,6 +6767,7 @@ void HistoryWidget::sendTextWithTags(
 			_history,
 			textWithTags.text,
 			message.action.replyTo.messageId,
+			_replyTo.messageId,
 			controller())) {
 		clearFieldText();
 		saveDraftWithTextNow();

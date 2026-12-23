@@ -101,6 +101,12 @@ defaultDialogRow: DialogRow {
 	textLeft: 68px;
 	textTop: 34px;
 }
+compactDialogRow: DialogRow(defaultDialogRow) {
+	height: 56px;
+	padding: margins(10px, 5px, 10px, 5px);
+	nameTop: 7px;
+	textTop: 31px;
+}
 communityRequestableListItem: PeerListItem(defaultPeerListItem) {
 	height: dialogsRowHeight;            // == st::defaultDialogRow.height (62px)
 	photoSize: 46px;                     // == st::defaultDialogRow.photoSize
@@ -129,6 +135,11 @@ taggedForumDialogRow: DialogRow(forumDialogRow) {
 }
 communityInfoDialogRow: DialogRow(defaultDialogRow) {
 	padding: margins(22px, 8px, 18px, 8px);
+	nameLeft: 80px;
+	textLeft: 80px;
+}
+communityInfoCompactDialogRow: DialogRow(compactDialogRow) {
+	padding: margins(22px, 5px, 18px, 5px);
 	nameLeft: 80px;
 	textLeft: 80px;
 }

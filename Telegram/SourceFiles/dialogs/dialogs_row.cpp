@@ -362,19 +362,9 @@ void BasicRow::addRipple(
 		QSize size,
 		Fn<void()> updateCallback) {
 	if (!_ripple) {
-		const auto design = Custom::DesignTokensForCurrentMode();
-		auto mask = design.chatListCards
-			? Ui::RippleAnimation::MaskByDrawer(size, false, [=](QPainter &p) {
-				const auto inset = style::ConvertScale(design.cardProfile ? 4 : 3);
-				const auto gap = style::ConvertScale(2);
-				const auto radius = style::ConvertScale(std::min(design.radiusId, 13));
-				const auto card = QRect(QPoint(), size).adjusted(inset, gap, -inset, -gap);
-				if (!card.isEmpty()) p.drawRoundedRect(card, radius, radius);
-			})
-			: Ui::RippleAnimation::RectMask(size);
 		addRippleWithMask(
 			origin,
-			std::move(mask),
+			Ui::RowRippleMask(size),
 			std::move(updateCallback));
 	} else {
 		_ripple->add(origin);
@@ -457,7 +447,7 @@ const style::DialogRow &Row::ComputeSt(
 void Row::recountHeight(float64 narrowRatio, FilterId filterId) {
 	const auto &st = ComputeSt(_id.entry(), filterId);
 	const auto base = Custom::DesignTokensForCurrentMode().denseChatList
-		? style::ConvertScale(56)
+		? st::compactDialogRow.height
 		: st::defaultDialogRow.height;
 	_height = ((&st == &st::defaultDialogRow) || !_id.history())
 		? base

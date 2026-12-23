@@ -411,8 +411,8 @@ const std::vector<std::pair<QString, QString>>
 	static const auto value = std::vector<std::pair<QString, QString>>{
 		{ u"account"_q, u"данные автора ответа: ID и регистрация"_q },
 		{ u"vxod"_q, u"дата входа автора ответа в группу"_q },
-		{ u"ignore"_q, u"игнор-лист: добавить автора / @user, без аргументов — показать список"_q },
-		{ u"unignore"_q, u"убрать автора ответа / @user из игнор-листа"_q },
+		{ u"ignore"_q, u"добавить в игнор-лист по ответу, @username или ID. Без аргументов — показать список"_q },
+		{ u"unignore"_q, u"убрать из игнор-листа по ответу, @username или ID"_q },
 		{ u"bot"_q, u"включить бот-команды (!mute, !stats, !stop)"_q },
 		{ u"stopbot"_q, u"выключить бот-команды"_q },
 		{ u"whois"_q, u"полный профиль автора ответа"_q },
@@ -428,13 +428,13 @@ bool BotModeManager::interceptCommand(
 		not_null<History*> history,
 		const QString &text,
 		FullMsgId replyToId,
+		FullMsgId explicitReplyToId,
 		Window::SessionController *controller) {
 	auto trimmed = text.trimmed();
 	if (!trimmed.startsWith(QChar('!'))) {
 		return false;
 	}
-	static const auto whitespace = QRegularExpression(u"\\s+"_q);
-	trimmed.replace(whitespace, u" "_q);
+	trimmed = trimmed.simplified();
 	const auto isMute = (trimmed.compare(u"!mute"_q, Qt::CaseInsensitive) == 0)
 		|| trimmed.startsWith(u"!mute "_q, Qt::CaseInsensitive)
 		|| trimmed.startsWith(u"!mute@"_q, Qt::CaseInsensitive);
@@ -504,12 +504,27 @@ bool BotModeManager::interceptCommand(
 		static const auto separator = QRegularExpression(u"[ @]"_q);
 		const auto offset = trimmed.indexOf(separator);
 		const auto args = (offset < 0) ? QString() : trimmed.mid(offset).trimmed();
+		const auto changing = isIgnore || isUnignore;
+		using Reply = Autistic::CommandReply;
+		const auto reply = !explicitReplyToId
+			? Reply::None
+			: (explicitReplyToId == replyToId)
+			? Reply::Matched
+			: Reply::Mismatched;
 		const auto weak = base::make_weak(controller);
-		const auto dispatch = [=, chatId = history->peer->id](PeerData *target) {
+		const auto apply = changing
+			? Fn<bool(quint64)>(_ignoreOrder.start())
+			: Fn<bool(quint64)>();
+		const auto dispatch = [=, chatId = history->peer->id](PeerId id) {
 			const auto chat = _session->data().history(chatId);
-			if (isIgnore || isUnignore) {
-				handleIgnoreCommand(chat, args, replyToId, weak.get(), isUnignore, target);
-			} else if (isMute) {
+			if (changing) {
+				if (!id || apply(id.value)) {
+					handleIgnoreCommand(chat, replyToId, weak.get(), isUnignore, id);
+				}
+				return;
+			}
+			const auto target = id ? _session->data().peer(id).get() : nullptr;
+			if (isMute) {
 				handleMuteCommand(chat, args, replyToId, weak.get(), target);
 			} else {
 				handleWhoisCommand(chat, replyToId, weak.get(), isWhois
@@ -517,9 +532,50 @@ bool BotModeManager::interceptCommand(
 					: isAccount ? WhoisStyle::Account : WhoisStyle::Vxod, target);
 			}
 		};
+		if (changing) {
+			using Kind = Autistic::IgnoreTarget::Kind;
+			const auto target = Autistic::ParseIgnoreTarget(
+				args,
+				isUnignore,
+				reply,
+				PeerId::kChatTypeMask);
+			switch (target.kind) {
+			case Kind::List:
+				if (controller) {
+					controller->show(Ui::MakeInformBox(
+						Autistic::IgnoredListText(_session)));
+				}
+				return true;
+			case Kind::Invalid:
+				dispatch({});
+				return true;
+			case Kind::UserId:
+				dispatch(peerFromUser(UserId(target.userId)));
+				return true;
+			case Kind::Reply:
+			case Kind::Username:
+				break;
+			}
+		}
 		if (!args.startsWith(QChar('@'))) {
-			const auto item = replyToId ? _session->data().message(replyToId) : nullptr;
-			dispatch(item ? item->from().get() : nullptr);
+			const auto item = (reply == Reply::Matched)
+				? _session->data().message(replyToId)
+				: nullptr;
+			if (changing
+				&& !item
+				&& reply == Reply::Matched
+				&& replyToId.peer
+				&& IsServerMsgId(replyToId.msg)) {
+				_session->api().requestMessageData(
+					_session->data().peer(replyToId.peer),
+					replyToId.msg,
+					crl::guard(_session, [=] {
+						const auto loaded = _session->data().message(replyToId);
+						dispatch(loaded ? loaded->from()->id : PeerId());
+					}));
+			} else {
+				dispatch(item ? item->from()->id : PeerId());
+			}
 			return true;
 		}
 		const auto username = args.section(QChar(' '), 0, 0).mid(1).toLower();
@@ -530,7 +586,6 @@ bool BotModeManager::interceptCommand(
 			}
 			return true;
 		}
-		const auto changing = isIgnore || isUnignore;
 		if (changing) {
 			if (const auto i = _ignoreRequests.find(username); i != end(_ignoreRequests)) {
 				_api.request(i->second).cancel();
@@ -549,7 +604,7 @@ bool BotModeManager::interceptCommand(
 				_session->data().processUsers(data.vusers());
 				_session->data().processChats(data.vchats());
 				if (const auto id = peerFromMTP(data.vpeer())) {
-					dispatch(_session->data().peer(id).get());
+					dispatch(id);
 				}
 			});
 		}).fail([=](const MTP::Error &error) {
@@ -848,20 +903,11 @@ bool BotModeManager::handleWhoisCommand(
 
 bool BotModeManager::handleIgnoreCommand(
 		not_null<History*> history,
-		const QString &argsText,
 		FullMsgId replyToId,
 		Window::SessionController *controller,
 		bool unignore,
-		PeerData *targetPeer) {
-	if (!targetPeer) {
-		if (argsText.isEmpty() && !replyToId) {
-			// No target at all: show the current list.
-			sendWithRetry(
-				history->peer,
-				Autistic::IgnoredListText(_session),
-				FullMsgId());
-			return true;
-		}
+		PeerId target) {
+	if (!target) {
 		if (controller) {
 			controller->showToast(unignore
 				? tr::lng_extremegram_bot_mode_unignore_need_target(tr::now)
@@ -869,26 +915,32 @@ bool BotModeManager::handleIgnoreCommand(
 		}
 		return true;
 	}
-	const auto user = targetPeer->asUser();
-	if (!user) {
+	const auto userId = peerToUser(target);
+	if (!userId) {
 		sendWithRetry(
 			history->peer,
 			tr::lng_extremegram_bot_mode_ignore_only_users(tr::now),
 			replyToId);
 		return true;
 	}
-	if (unignore) {
-		Autistic::UnignorePeer(user);
-		sendWithRetry(
-			history->peer,
-			tr::lng_extremegram_bot_mode_unignored(tr::now, lt_name, user->name()),
-			replyToId);
-	} else {
-		Autistic::IgnorePeer(user);
-		sendWithRetry(
-			history->peer,
-			tr::lng_extremegram_bot_mode_ignored(tr::now, lt_name, user->name()),
-			replyToId);
+	const auto user = _session->data().userLoaded(userId);
+	const auto named = user && !user->name().isEmpty();
+	const auto name = named ? user->name() : QString::number(userId.bare);
+	if (!Autistic::SetIgnored(_session, userId, !unignore)) {
+		if (controller) {
+			controller->showToast(unignore
+				? tr::lng_extremegram_bot_mode_not_ignored(tr::now, lt_name, name)
+				: tr::lng_extremegram_bot_mode_already_ignored(tr::now, lt_name, name));
+		}
+		return true;
+	}
+	const auto text = unignore
+		? tr::lng_extremegram_bot_mode_unignored(tr::now, lt_name, name)
+		: tr::lng_extremegram_bot_mode_ignored(tr::now, lt_name, name);
+	if (named) {
+		sendWithRetry(history->peer, text, replyToId);
+	} else if (controller) {
+		controller->showToast(text);
 	}
 	return true;
 }

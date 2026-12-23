@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include "plugins/plugin_manager.h"
+#include "plugins/components/plugin_files.h"
 #include "plugins/components/type_flow.h"
 #include "plugins/plugin_pyshims.h"
 
@@ -28,7 +29,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QDir>
-#include <QtCore/QCryptographicHash>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
@@ -100,15 +100,15 @@ std::vector<PythonPluginInfo> ScanPluginFiles(const QString &directory) {
 	auto seen = QSet<QString>();
 	const auto entries = QDir(directory).entryInfoList(
 		QStringList{ u"*.plugin"_q },
-		QDir::Files | QDir::Readable,
+		QDir::Files | QDir::Readable | QDir::NoSymLinks,
 		QDir::Name);
 	for (const auto &entry : entries) {
 		auto info = PythonPluginInfo();
 		info.path = entry.absoluteFilePath();
 		info.id = entry.completeBaseName();
-		auto file = QFile(info.path);
-		if (file.open(QIODevice::ReadOnly)) {
-			const auto source = QString::fromUtf8(file.readAll());
+		info.error = gLastError;
+		const auto source = QString::fromUtf8(Files::ReadSource(info.path));
+		if (!source.isEmpty()) {
 			const auto id = MetadataValue(source, u"id"_q);
 			if (!id.isEmpty()) {
 				info.id = id;
@@ -141,7 +141,7 @@ struct PythonPlugin {
 	QJsonObject settings;
 	PyObject *module = nullptr;
 	PyObject *instance = nullptr;
-	bool enabled = true;
+	QString digest;
 	bool loaded = false;
 	QString error;
 };
@@ -153,6 +153,7 @@ struct PythonRuntime {
 	QSet<Main::Session*> sessions;
 	rpl::lifetime lifetime;
 	int generation = 0;
+	int active = 0;
 	bool started = false;
 	bool inSend = false;
 };
@@ -301,24 +302,6 @@ void SetAttribute(PyObject *object, const char *name, const QString &value) {
 	Py_DECREF(converted);
 }
 
-void AddSysPath(const QString &path) {
-	const auto sys = PyImport_ImportModule("sys");
-	if (!sys) {
-		PyErr_Clear();
-		return;
-	}
-	const auto list = PyObject_GetAttrString(sys, "path");
-	if (list) {
-		const auto value = ToPyPath(path);
-		PyList_Insert(list, 0, value);
-		Py_DECREF(value);
-		Py_DECREF(list);
-	} else {
-		PyErr_Clear();
-	}
-	Py_DECREF(sys);
-}
-
 PyObject *HostLog(PyObject *, PyObject *args) {
 	const char *message = nullptr;
 	if (!PyArg_ParseTuple(args, "z", &message)) {
@@ -333,7 +316,7 @@ PyObject *HostBindPlugin(PyObject *, PyObject *args) {
 	if (!PyArg_ParseTuple(args, "z", &pluginId)) {
 		return nullptr;
 	}
-	gCurrentPlugin = ResolvePlugin(pluginId);
+	gCurrentPlugin = (pluginId && *pluginId) ? ResolvePlugin(pluginId) : nullptr;
 	Py_RETURN_NONE;
 }
 
@@ -742,29 +725,26 @@ bool InitializeInterpreter() {
 	return gInterpreterReady;
 }
 
-void LoadState() {
-	const auto object = ReadJsonObject(
-		gRuntime->directory + u"/python_state.json"_q);
-	gRuntime->approvedHashes = object.value(u"approved"_q).toObject();
+QString ApprovalPath() {
+	return gRuntime->directory + u"/python_state.json"_q;
 }
 
-void SaveState() {
-	auto object = QJsonObject();
-	object.insert(u"version"_q, 2);
-	object.insert(u"approved"_q, gRuntime->approvedHashes);
-	WriteJsonObject(gRuntime->directory + u"/python_state.json"_q, object);
-}
-
-void ReadMetadata(PythonPlugin &plugin) {
+void ReadMetadata(PythonPlugin &plugin, const QByteArray &source) {
+	if (source.isEmpty()) {
+		plugin.error = tr::lng_extremegram_plugin_read_failed(tr::now);
+		return;
+	}
 	const auto parser = PyImport_ImportModule("extera_utils.metadata_parser");
 	if (!parser) {
 		plugin.error = TakePythonError();
 		return;
 	}
 	const auto path = ToPyPath(plugin.path);
-	const auto metadata = path
-		? PyObject_CallMethod(parser, "get_metadata", "O", path)
+	const auto bytes = PyBytes_FromStringAndSize(source.constData(), source.size());
+	const auto metadata = (path && bytes)
+		? PyObject_CallMethod(parser, "get_metadata", "OO", path, bytes)
 		: nullptr;
+	Py_XDECREF(bytes);
 	Py_XDECREF(path);
 	Py_DECREF(parser);
 	if (!metadata) {
@@ -788,44 +768,61 @@ void ReadMetadata(PythonPlugin &plugin) {
 		plugin.android = read("android");
 		if (!plugin.android.isEmpty()) {
 			plugin.error = u"Требуется Android · %1"_q.arg(plugin.android);
+		} else {
+			plugin.digest = Files::Digest(source);
 		}
 	}
 	Py_DECREF(metadata);
 }
 
-bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
+bool CallPluginRuntime(const char *method, const QString &id) {
+	const auto runtime = PyImport_ImportModule("_eg_runtime");
+	const auto owner = runtime ? ToPyString(id) : nullptr;
+	const auto result = owner
+		? PyObject_CallMethod(runtime, method, "O", owner)
+		: nullptr;
+	Py_XDECREF(owner);
+	Py_XDECREF(runtime);
+	if (!result) {
+		return false;
+	}
+	Py_DECREF(result);
+	return true;
+}
+
+void RestorePlugin(PythonPlugin *previous) {
+	if (!CallPluginRuntime("bind_plugin", previous ? previous->id : QString())) {
+		PyErr_Clear();
+	}
+	gCurrentPlugin = previous;
+}
+
+bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 	if (plugin.loaded) {
 		return true;
 	}
-	if (!plugin.android.isEmpty()) return false;
+	if (plugin.digest.isEmpty() || source.isEmpty()) {
+		return false;
+	}
 	plugin.error.clear();
-	auto file = QFile(plugin.path);
-	if (!file.open(QIODevice::ReadOnly)) {
-		plugin.error = file.errorString();
-		return false;
-	}
-	const auto source = file.readAll();
-	if (source.isEmpty() || file.error() != QFileDevice::NoError) {
-		plugin.error = u"Plugin file is empty or unreadable"_q;
-		return false;
-	}
-	const auto digest = QString::fromLatin1(
-		QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex());
-	if (!approve && gRuntime->approvedHashes.value(plugin.id).toString() != digest) {
-		plugin.error = tr::lng_extremegram_plugin_changed(tr::now);
-		return false;
-	}
 	plugin.settings = ReadJsonObject(SettingsPath(plugin));
 	if (!plugin.flow.isEmpty()) {
 		Flow::by_utf8xbot_82402(plugin.flow, plugin.settings);
 		plugin.loaded = true;
-		gRuntime->approvedHashes.insert(plugin.id, digest);
 		return true;
 	}
-	const auto directory = QFileInfo(plugin.path).absolutePath();
-	AddSysPath(directory);
-
 	const auto moduleName = plugin.id.toUtf8();
+	if (moduleName.contains('\0')
+		|| PyDict_GetItemString(PyImport_GetModuleDict(), moduleName.constData())) {
+		plugin.error = tr::lng_extremegram_plugin_duplicate(tr::now);
+		return false;
+	}
+	const auto previous = gCurrentPlugin;
+	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
+	if (!CallPluginRuntime("bind_plugin", plugin.id)) {
+		plugin.error = TakePythonError();
+		return false;
+	}
 	const auto module = PyModule_New(moduleName.constData());
 	if (!module) {
 		plugin.error = TakePythonError();
@@ -833,16 +830,18 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 	}
 	const auto dict = PyModule_GetDict(module);
 	const auto pathObject = ToPyPath(plugin.path);
-	if (pathObject) {
-		PyDict_SetItemString(dict, "__file__", pathObject);
-		Py_DECREF(pathObject);
+	const auto registered = pathObject
+		&& PyDict_SetItemString(dict, "__file__", pathObject) == 0
+		&& PyDict_SetItemString(
+			PyImport_GetModuleDict(),
+			moduleName.constData(),
+			module) == 0;
+	Py_XDECREF(pathObject);
+	if (!registered) {
+		plugin.error = TakePythonError();
+		Py_DECREF(module);
+		return false;
 	}
-	PyDict_SetItemString(
-		PyImport_GetModuleDict(),
-		moduleName.constData(),
-		module);
-
-	gCurrentPlugin = &plugin;
 
 	auto failed = false;
 	PyObject *code = nullptr;
@@ -878,6 +877,8 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 			: nullptr;
 		Py_XDECREF(baseClass);
 		if (!pluginClass || pluginClass == Py_None) {
+			Py_XDECREF(pluginClass);
+			PyErr_Clear();
 			failed = true;
 			plugin.error = u"Could not find a BasePlugin subclass"_q;
 		} else {
@@ -908,6 +909,7 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 		Py_XDECREF(load);
 	}
 	if (failed) {
+		CallPluginRuntime("unregister_hooks", plugin.id);
 		Py_XDECREF(instance);
 		PyDict_DelItemString(PyImport_GetModuleDict(), moduleName.constData());
 		PyErr_Clear();
@@ -917,30 +919,24 @@ bool LoadPluginModule(PythonPlugin &plugin, bool approve = false) {
 	plugin.instance = instance;
 	plugin.module = module;
 	plugin.loaded = true;
-	gRuntime->approvedHashes.insert(plugin.id, digest);
+	++gRuntime->active;
 	return true;
 }
 
 void UnloadPluginModule(PythonPlugin &plugin) {
+	if (!plugin.loaded) {
+		return;
+	}
 	if (!plugin.flow.isEmpty()) {
-		if (plugin.loaded) Flow::by_utf8xbot_82402({}, {});
+		Flow::by_utf8xbot_82402({}, {});
 		plugin.loaded = false;
 		return;
 	}
-	if (gCurrentPlugin == &plugin) {
-		gCurrentPlugin = nullptr;
+	const auto previous = (gCurrentPlugin == &plugin) ? nullptr : gCurrentPlugin;
+	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
+	if (!CallPluginRuntime("bind_plugin", plugin.id)) {
+		PyErr_Clear();
 	}
-	const auto runtime = PyImport_ImportModule("_eg_runtime");
-	if (runtime) {
-		const auto id = ToPyString(plugin.id);
-		const auto result = id
-			? PyObject_CallMethod(runtime, "unregister_hooks", "O", id)
-			: nullptr;
-		Py_XDECREF(result);
-		Py_XDECREF(id);
-		Py_DECREF(runtime);
-	}
-	PyErr_Clear();
 	if (plugin.instance) {
 		const auto unload = PyObject_GetAttrString(
 			plugin.instance,
@@ -957,7 +953,10 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 		Py_DECREF(plugin.instance);
 		plugin.instance = nullptr;
 	}
+	CallPluginRuntime("unregister_hooks", plugin.id);
+	PyErr_Clear();
 	if (plugin.module) {
+		--gRuntime->active;
 		const auto moduleName = plugin.id.toUtf8();
 		PyDict_DelItemString(
 			PyImport_GetModuleDict(),
@@ -972,20 +971,28 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 void Scan() {
 	const auto entries = QDir(gRuntime->directory).entryInfoList(
 		QStringList{ u"*.plugin"_q },
-		QDir::Files | QDir::Readable,
+		QDir::Files | QDir::Readable | QDir::NoSymLinks,
 		QDir::Name);
 	for (const auto &entry : entries) {
 		auto plugin = std::make_unique<PythonPlugin>();
 		plugin->path = entry.absoluteFilePath();
 		plugin->id = entry.completeBaseName();
-		ReadMetadata(*plugin);
-		if (gRuntime->plugins.find(plugin->id) != gRuntime->plugins.end()) {
+		const auto source = Files::ReadSource(plugin->path);
+		ReadMetadata(*plugin, source);
+		const auto id = plugin->id;
+		const auto [i, inserted] = gRuntime->plugins.emplace(id, std::move(plugin));
+		if (!inserted) {
 			continue;
 		}
-		plugin->enabled = plugin->error.isEmpty() && gRuntime->approvedHashes.contains(plugin->id)
-			&& LoadPluginModule(*plugin);
-		const auto id = plugin->id;
-		gRuntime->plugins[id] = std::move(plugin);
+		auto &current = *i->second;
+		const auto approved = gRuntime->approvedHashes.value(id).toString();
+		if (!approved.isEmpty() && current.error.isEmpty()) {
+			if (approved == current.digest) {
+				LoadPluginModule(current, source);
+			} else {
+				current.error = tr::lng_extremegram_plugin_changed(tr::now);
+			}
+		}
 	}
 }
 
@@ -1002,7 +1009,7 @@ int AccountIndex(Main::Session *session) {
 }
 
 void DispatchItem(Main::Session *session, not_null<HistoryItem*> item) {
-	if (!gRuntime || !gRuntime->started || item->isService()) {
+	if (!gRuntime || !gRuntime->started || !gRuntime->active || item->isService()) {
 		return;
 	}
 	auto data = PluginPythonEvent();
@@ -1043,13 +1050,11 @@ void AttachSession(Main::Session *session) {
 	}
 	gRuntime->sessions.insert(session);
 	const auto generation = gRuntime->generation;
-	session->lifetime().add([=] {
-		if (gRuntime && gRuntime->generation == generation) {
-			gRuntime->sessions.remove(session);
-		}
-	});
 	session->data().newItemAdded()
-		| rpl::on_next([=](not_null<HistoryItem*> item) {
+		| rpl::on_next_done([=](not_null<HistoryItem*> item) {
+			if (!gRuntime || !gRuntime->active || gRuntime->generation != generation) {
+				return;
+			}
 			if (item->out()) {
 				DispatchItem(session, item);
 				return;
@@ -1065,7 +1070,11 @@ void AttachSession(Main::Session *session) {
 					DispatchItem(session, not_null<HistoryItem*>(item));
 				}
 			});
-		}, session->lifetime());
+		}, [=] {
+			if (gRuntime && gRuntime->generation == generation) {
+				gRuntime->sessions.remove(session);
+			}
+		}, gRuntime->lifetime);
 }
 
 void AttachKnownSessions() {
@@ -1095,7 +1104,7 @@ void AttachSessions() {
 
 } // namespace
 
-PythonPluginInfo by_utf8xbot_82407(const QString &path) {
+PythonPluginInfo InspectPythonPlugin(const QString &path, const QByteArray &source) {
 	auto result = PythonPluginInfo();
 	result.path = path;
 	result.enabled = false;
@@ -1105,7 +1114,7 @@ PythonPluginInfo by_utf8xbot_82407(const QString &path) {
 		auto plugin = PythonPlugin();
 		plugin.path = path;
 		plugin.id = QFileInfo(path).completeBaseName();
-		ReadMetadata(plugin);
+		ReadMetadata(plugin, source);
 		result.id = plugin.id;
 		result.name = plugin.name;
 		result.version = plugin.version;
@@ -1113,9 +1122,12 @@ PythonPluginInfo by_utf8xbot_82407(const QString &path) {
 		result.description = plugin.description;
 		result.flow = plugin.flow;
 		result.android = plugin.android;
+		result.digest = plugin.digest;
 		result.error = plugin.error;
 		return result;
 	}
+#else
+	Q_UNUSED(source);
 #endif
 	result.error = gLastError.isEmpty()
 		? u"Модуль Python недоступен"_q
@@ -1151,7 +1163,7 @@ bool PythonStart(const QString &directory) {
 	gRuntime->generation = ++gNextGeneration;
 	QDir().mkpath(directory);
 	QDir().mkpath(directory + u"/settings"_q);
-	LoadState();
+	gRuntime->approvedHashes = Files::ReadApprovals(ApprovalPath());
 	AttachSessions();
 	Scan();
 	gRuntime->started = true;
@@ -1200,74 +1212,6 @@ void PythonReload(const QString &directory) {
 #endif
 }
 
-bool PythonLoadPlugin(
-		const QString &id,
-		const QString &path,
-		const QString &directory,
-		QString *error) {
-#if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime && !PythonStart(directory)) {
-		if (error) {
-			*error = u"Python runtime is not available"_q;
-		}
-		return false;
-	}
-	const auto lock = GilLock();
-	auto &plugin = gRuntime->plugins[id];
-	if (!plugin) {
-		plugin = std::make_unique<PythonPlugin>();
-		plugin->id = id;
-		plugin->path = path;
-		ReadMetadata(*plugin);
-	} else if (!path.isEmpty()) {
-		plugin->path = path;
-	}
-	plugin->enabled = true;
-	const auto result = LoadPluginModule(*plugin);
-	plugin->enabled = result;
-	if (!result && error) {
-		*error = plugin->error;
-	}
-	return result;
-#else
-	Q_UNUSED(id);
-	Q_UNUSED(path);
-	Q_UNUSED(directory);
-	if (error) {
-		*error = u"Python plugins are not available in this build"_q;
-	}
-	return false;
-#endif
-}
-
-void PythonUnloadPlugin(const QString &id) {
-#if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime) {
-		return;
-	}
-	const auto lock = GilLock();
-	const auto i = gRuntime->plugins.find(id);
-	if (i != gRuntime->plugins.end()) {
-		UnloadPluginModule(*i->second);
-	}
-#else
-	Q_UNUSED(id);
-#endif
-}
-
-bool PythonPluginLoaded(const QString &id) {
-#if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime) {
-		return false;
-	}
-	const auto i = gRuntime->plugins.find(id);
-	return (i != gRuntime->plugins.end()) && i->second->loaded;
-#else
-	Q_UNUSED(id);
-	return false;
-#endif
-}
-
 bool PythonSetEnabled(const QString &id, bool enabled) {
 #if TDESKTOP_USE_PYTHON_PLUGINS
 	if (!gRuntime) {
@@ -1278,17 +1222,36 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 		return false;
 	}
 	const auto lock = GilLock();
-	i->second->enabled = enabled;
+	auto &plugin = *i->second;
+	if (plugin.loaded == enabled) {
+		return true;
+	}
+	auto approved = gRuntime->approvedHashes;
 	if (enabled) {
-		if (!LoadPluginModule(*i->second, true)) {
-			i->second->enabled = false;
+		const auto source = Files::ReadSource(plugin.path);
+		if (plugin.digest.isEmpty() || Files::Digest(source) != plugin.digest) {
+			plugin.error = tr::lng_extremegram_plugin_changed(tr::now);
 			return false;
 		}
+		if (!LoadPluginModule(plugin, source)) {
+			return false;
+		}
+		approved.insert(id, plugin.digest);
 	} else {
-		UnloadPluginModule(*i->second);
-		gRuntime->approvedHashes.remove(id);
+		approved.remove(id);
 	}
-	SaveState();
+	if (!Files::SaveApprovals(ApprovalPath(), approved)) {
+		if (enabled) {
+			UnloadPluginModule(plugin);
+		}
+		plugin.error = tr::lng_extremegram_plugin_failed(tr::now);
+		return false;
+	}
+	gRuntime->approvedHashes = std::move(approved);
+	if (!enabled) {
+		UnloadPluginModule(plugin);
+	}
+	plugin.error.clear();
 	return true;
 #else
 	Q_UNUSED(id);
@@ -1312,7 +1275,8 @@ std::vector<PythonPluginInfo> PythonList() {
 			info.flow = plugin->flow;
 			info.android = plugin->android;
 			info.path = plugin->path;
-			info.enabled = plugin->enabled;
+			info.digest = plugin->digest;
+			info.enabled = plugin->loaded;
 			info.loaded = plugin->loaded;
 			info.error = plugin->error;
 			result.push_back(std::move(info));
@@ -1330,7 +1294,7 @@ PluginPythonResult PythonDispatch(
 	result.text = data.text;
 	result.peerId = data.peerId;
 #if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime || !gRuntime->started) {
+	if (!gRuntime || !gRuntime->started || !gRuntime->active) {
 		return result;
 	}
 	const auto lock = GilLock();
@@ -1389,7 +1353,7 @@ void PythonNotifyItem(not_null<HistoryItem*> item) {
 std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item) {
 	auto result = std::vector<DesktopMenuItem>();
 #if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime || !gRuntime->started || gRuntime->plugins.empty()) return result;
+	if (!gRuntime || !gRuntime->started || !gRuntime->active) return result;
 	const auto lock = GilLock();
 	const auto message = (item != nullptr);
 	const auto call = [=](PyObject *instance, QByteArray token, QByteArray context) {

@@ -2660,6 +2660,7 @@ void ChatWidget::send(Api::SendOptions options) {
 				_history,
 				candidate.text,
 				replyTo().messageId,
+				_composeControls->replyingToMessage().messageId,
 				controller())) {
 			_composeControls->clear();
 			return;
@@ -2920,6 +2921,7 @@ void ChatWidget::sendTextWithTags(
 			_history,
 			textWithTags.text,
 			message.action.replyTo.messageId,
+			_composeControls->replyingToMessage().messageId,
 			controller())) {
 		_composeControls->clear();
 		if (done) {

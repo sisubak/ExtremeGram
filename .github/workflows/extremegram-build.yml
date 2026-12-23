@@ -60,12 +60,33 @@ jobs:
           API_ID: ${{ secrets.TDESKTOP_API_ID }}
           API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
         run: |
+          jobs=$(nproc)
+          memory_jobs=$(awk '/^MemAvailable:/ { print int($2 / (3584 * 1024)) }' /proc/meminfo)
+          if (( jobs > memory_jobs )); then jobs=$memory_jobs; fi
+          if (( jobs > 4 )); then jobs=4; fi
+          if (( jobs < 1 )); then jobs=1; fi
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$PWD:/usr/src/tdesktop" -v "$PWD/.ccache:/ccache" \
             -e CONFIG=Release -e KEEP_GOING=1 \
             -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=3G -e CCACHE_COMPRESS=true \
-            -e CMAKE_BUILD_PARALLEL_LEVEL=2 -e API_ID -e API_HASH "$IMAGE" \
-            bash -c 'exec env -u CCACHE_DISABLE /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+            -e CMAKE_BUILD_PARALLEL_LEVEL="$jobs" -e API_ID -e API_HASH "$IMAGE" \
+            bash -c 'unset CCACHE_DISABLE
+              group=/sys/fs/cgroup
+              if [[ -r $group/memory.max && -r $group/memory.current ]] &&
+                 read -r limit < "$group/memory.max" && [[ $limit =~ ^[0-9]+$ ]] &&
+                 read -r used < "$group/memory.current" && [[ $used =~ ^[0-9]+$ ]]; then
+                available=$(( (limit - used) / (3584 * 1024 * 1024) ))
+                if (( available < 1 )); then available=1; fi
+                if (( available < CMAKE_BUILD_PARALLEL_LEVEL )); then
+                  CMAKE_BUILD_PARALLEL_LEVEL=$available
+                fi
+              fi
+              echo "Building with $CMAKE_BUILD_PARALLEL_LEVEL parallel jobs"
+              if ccache --zero-stats; then
+                trap "ccache --show-stats" EXIT
+              fi
+              /usr/src/tdesktop/Telegram/build/docker/centos_env/build.sh \
+              -D CMAKE_CONFIGURATION_TYPES=Release \
               -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
               -D DESKTOP_APP_USE_PANGO=OFF \
               -D TDESKTOP_API_ID="$API_ID" -D TDESKTOP_API_HASH="$API_HASH"'
@@ -217,6 +238,7 @@ jobs:
           win.bat skip-debug skip-dump-syms silent
       # Drop intermediates so the caches stay below the 10 GB limit.
       - name: Prune libraries for cache
+        if: steps.libs.outputs.cache-hit != 'true' || steps.qt.outputs.cache-hit != 'true'
         shell: bash
         run: |
           LIBS="$GITHUB_WORKSPACE/TBuild/Libraries/win64"
@@ -269,7 +291,7 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           cd /d "%GITHUB_WORKSPACE%\TBuild\ExtremeGram\Telegram"
-          configure.bat -G "Ninja Multi-Config" -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+          configure.bat -G "Ninja Multi-Config" -D CMAKE_CONFIGURATION_TYPES=Release -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
       - name: Compile
         shell: cmd
         run: |

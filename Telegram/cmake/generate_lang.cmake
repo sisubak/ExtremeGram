@@ -54,6 +54,7 @@ function(generate_lang target_name lang_file src_loc)
         add_custom_command(
         OUTPUT
             ${subsets_timestamp}
+        BYPRODUCTS
             ${subset_headers}
         COMMAND
             codegen_lang
@@ -70,6 +71,23 @@ function(generate_lang target_name lang_file src_loc)
             ${lang_sources}
         )
         add_custom_target(${target_name}_lang_subsets DEPENDS ${subsets_timestamp})
+        if (CMAKE_GENERATOR MATCHES "Makefiles")
+            set(check_subsets ${CMAKE_CURRENT_BINARY_DIR}/${target_name}_check_lang_subsets.cmake)
+            file(CONFIGURE OUTPUT ${check_subsets} CONTENT [[
+set(headers "@subset_headers@")
+foreach (header IN LISTS headers)
+    if (NOT EXISTS "${header}")
+        file(REMOVE "@subsets_timestamp@")
+        break()
+    endif()
+endforeach()
+]] @ONLY)
+            add_custom_target(${target_name}_check_lang_subsets
+                COMMAND ${CMAKE_COMMAND} -P ${check_subsets}
+                VERBATIM
+            )
+            add_dependencies(${target_name}_lang_subsets ${target_name}_check_lang_subsets)
+        endif()
         init_target_folder(${target_name}_lang_subsets "(gen)")
         add_dependencies(${target_name}_lang_subsets ${target_name}_lang)
         add_dependencies(${target_name} ${target_name}_lang_subsets)

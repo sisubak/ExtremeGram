@@ -108,6 +108,7 @@ if (DESKTOP_APP_TEST_APPS OR TDESKTOP_BUILD_UPDATE_TESTS)
 endif()
 include(cmake/test_calls_broadcast.cmake)
 include(cmake/test_core_settings.cmake)
+include(cmake/test_extremegram.cmake)
 include(cmake/test_export_formats.cmake)
 include(cmake/test_iv_editor_state.cmake)
 include(cmake/test_iv_editor_table_grid.cmake)
@@ -740,6 +741,7 @@ PRIVATE
     plugins/plugin_anti_ad.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/components/plugin_files.h
     plugins/components/type_flow.h
     plugins/components/library.h
     plugins/components/type_flow.cpp
@@ -749,6 +751,7 @@ PRIVATE
     plugins/plugin_python.h
     custom/autistic/autistic_ignore.cpp
     custom/autistic/autistic_ignore.h
+    custom/autistic/autistic_ignore_command.h
     custom/autistic/autistic_antiayu.cpp
     custom/autistic/autistic_antiayu.h
     custom/autistic/autistic_mode.cpp

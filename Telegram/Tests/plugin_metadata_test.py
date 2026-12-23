@@ -15,6 +15,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert read(path)["android"] == "android.animation"
     path.write_text('from android_utils import run_on_ui_thread\n__id__ = "demo"\n')
     assert read(path) == {"id": "demo"}
+    preview = path.read_bytes().replace(b"\n", b"\r\n")
+    path.write_text('__id__ = "other"\n')
+    assert read(path, preview) == {"id": "demo"}
+    assert read(path) == {"id": "other"}
     path.write_text('from android.animation import Animator\n__id__ = "type_flow_exteraflow"\n')
     assert "flow" not in read(path)
     path.write_text(path.read_text() + """
@@ -34,6 +38,16 @@ plugin = api.BasePlugin()
 plugin.id = "demo"
 events = []
 runtime.bind_plugin("previous")
+runtime.register_hook("message_incoming", lambda message: events.append(runtime.plugin_id()), plugin="demo")
+runtime.register_hook("message_incoming", lambda message: events.append(runtime.plugin_id()), plugin="second")
+runtime.dispatch("message_incoming", "{}")
+assert events == ["demo", "second"] and runtime.plugin_id() == "previous"
+runtime.unregister_hooks("demo")
+runtime.dispatch("message_incoming", "{}")
+assert events == ["demo", "second", "second"] and runtime.plugin_id() == "previous"
+runtime.unregister_hooks("second")
+assert not runtime.hooks("message_incoming")
+events.clear()
 item = api.MenuItemData(api.MenuItemType.MESSAGE_CONTEXT_MENU, "Demo", events.append, "demo", priority=3)
 assert plugin.add_menu_item(item) == "demo"
 listing = json.loads(plugin.by_utf8xbot_86243(1, "", ""))

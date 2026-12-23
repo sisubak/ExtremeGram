@@ -1265,7 +1265,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			}
 		}
 
-		context.st = (forum || monoforum) ? &st::forumDialogRow : _st.get();
+		context.st = (row->height() == st::compactDialogRow.height
+			&& _st.get() == &st::defaultDialogRow)
+			? &st::compactDialogRow
+			: (forum || monoforum)
+			? &st::forumDialogRow
+			: _st.get();
 
 		const auto videoUserpic = validateVideoUserpic(row);
 		const auto cacheRatio = style::DevicePixelRatio();
@@ -1413,7 +1418,16 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 						q.setCompositionMode(QPainter::CompositionMode_Clear);
 						q.fillRect(cached.preview, Qt::transparent);
 						q.fillRect(cached.badge, Qt::transparent);
-					} else if (!cached.badge.isEmpty()) {
+					}
+					if ((!cached.badge.isEmpty() || !cached.preview.isEmpty())
+						&& Custom::DesignTokensForCurrentMode().cardProfile) {
+						q.setCompositionMode(QPainter::CompositionMode_SourceOver);
+						q.setClipRegion(QRegion(cached.badge) + cached.preview);
+						Ui::PaintRowBackground(
+							q,
+							QRect(0, 0, fullWidth, row->height()),
+							context);
+					} else if (!backdrop && !cached.badge.isEmpty()) {
 						q.fillRect(cached.badge, context.currentBg);
 					}
 					_cachedRows[cacheKey] = std::move(cached);
@@ -1668,7 +1682,12 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				for (; from < to; ++from) {
 					const auto &result = _hashtagResults[from];
 					bool selected = (from == (isPressed() ? _hashtagPressed : _hashtagSelected));
-					p.fillRect(0, 0, fullWidth, st::mentionHeight, selected ? st::mentionBgOver : currentBg());
+					Ui::PaintRowBackground(p, QRect(0, 0, fullWidth, st::mentionHeight), {
+						.st = _st,
+						.currentBg = context.currentBg,
+						.width = fullWidth,
+						.selected = selected,
+					}, Ui::RowBackground::Hashtag);
 					result->row.paintRipple(p, 0, 0, fullWidth);
 					const auto &tag = result->tag;
 					if (selected) {
@@ -2106,14 +2125,10 @@ void InnerWidget::paintPeerSearchResult(
 		Painter &p,
 		not_null<const PeerSearchResult*> result,
 		const Ui::PaintContext &context) {
-	QRect fullRect(0, 0, context.width, st::dialogsRowHeight);
-	p.fillRect(
-		fullRect,
-		(context.active
-			? st::dialogsBgActive
-			: context.selected
-			? st::dialogsBgOver
-			: currentBg()));
+	Ui::PaintRowBackground(
+		p,
+		QRect(0, 0, context.width, st::dialogsRowHeight),
+		context);
 	if (!context.active) {
 		result->row.paintRipple(p, 0, 0, context.width);
 	}
@@ -3811,7 +3826,11 @@ void InnerWidget::updateDialogRow(
 	}
 	const auto updateRow = [&](int rowTop, int rowHeight) {
 		if (!updateRect.isEmpty()) {
-			rtlupdate(updateRect.translated(0, rowTop));
+			const auto extra = (rowHeight == st::compactDialogRow.height)
+				? (st::defaultDialogRow.padding.top()
+					- st::compactDialogRow.padding.top())
+				: 0;
+			rtlupdate(updateRect.adjusted(0, -extra, 0, 0).translated(0, rowTop));
 		} else {
 			rtlupdate(0, rowTop, width(), rowHeight);
 		}
@@ -4042,8 +4061,10 @@ void InnerWidget::paintAnimatedPreview(
 	if (size.isEmpty()) {
 		return;
 	}
+	const auto transparent = _backdrop
+		|| Custom::DesignTokensForCurrentMode().cardProfile;
 	if (cached.band.size() != size || cached.band.devicePixelRatio() != ratio) {
-		cached.band = QImage(size, _backdrop
+		cached.band = QImage(size, transparent
 			? QImage::Format_ARGB32_Premultiplied
 			: QImage::Format_RGB32);
 		cached.band.setDevicePixelRatio(ratio);
@@ -4051,13 +4072,15 @@ void InnerWidget::paintAnimatedPreview(
 	}
 	if (cached.bandDirty) {
 		cached.bandDirty = false;
-		if (_backdrop) {
+		if (transparent) {
 			cached.band.fill(Qt::transparent);
 		}
 		auto q = Painter(&cached.band);
 		q.setInactive(p.inactive());
 		q.translate(-geometry.topLeft());
-		q.fillRect(geometry, context.currentBg);
+		if (!transparent) {
+			q.fillRect(geometry, context.currentBg);
+		}
 		view->paint(q, geometry, context);
 	}
 	p.drawImage(geometry.topLeft(), cached.band);
@@ -6398,7 +6421,9 @@ bool InnerWidget::isCommunityBadgePressOnNarrow() const {
 	return _selected->lookupIsInCommunityBadge(
 		local.x(),
 		local.y() - dialogsOffset() - _selected->top(),
-		*_st);
+		(_selected->height() == st::compactDialogRow.height)
+			? st::compactDialogRow
+			: *_st);
 }
 
 bool InnerWidget::isClientBadgePress() const {

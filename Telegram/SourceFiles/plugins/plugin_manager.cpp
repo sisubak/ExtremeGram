@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "plugins/plugin_manager.h"
+#include "plugins/components/plugin_files.h"
 #include "plugins/components/type_flow.h"
 #include "mainwindow.h"
 
@@ -36,7 +37,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonObject>
 #include <QtCore/QLibrary>
 #include <QtCore/QRegularExpression>
-#include <QtCore/QSet>
 #include <QtCore/QStringList>
 #include <QtCore/QThread>
 
@@ -48,6 +48,7 @@ namespace Plugins {
 namespace {
 
 struct LoadedPlugin {
+	QTemporaryDir stage{ Directory() + u"/.loaded-XXXXXX"_q };
 	QLibrary library;
 	QString id;
 	QString settingsPath;
@@ -59,12 +60,11 @@ struct LoadedPlugin {
 	EGPluginFinishFunction finish = nullptr;
 	EGPluginEventFunction event = nullptr;
 	bool initialized = false;
-	bool python = false;
 };
 
 std::vector<PluginInfo> gPlugins;
 std::vector<std::unique_ptr<LoadedPlugin>> gLoaded;
-QSet<QString> gDisabled;
+QJsonObject gApprovedLibraries;
 bool gStarted = false;
 
 QString SettingsDirectory() {
@@ -72,7 +72,7 @@ QString SettingsDirectory() {
 }
 
 QString StateFilePath() {
-	return Directory() + u"/state.json"_q;
+	return cWorkingDir() + u"tdata/native_plugins.json"_q;
 }
 
 QString SanitizeId(const QString &id) {
@@ -118,28 +118,6 @@ bool OnMainThread() {
 
 void SavePluginSettings(LoadedPlugin &plugin) {
 	WriteJsonObject(plugin.settingsPath, plugin.settings);
-}
-
-void LoadState() {
-	gDisabled.clear();
-	const auto object = ReadJsonObject(StateFilePath());
-	for (const auto &value : object.value(u"disabled"_q).toArray()) {
-		const auto id = value.toString();
-		if (!id.isEmpty()) {
-			gDisabled.insert(id);
-		}
-	}
-}
-
-void SaveState() {
-	auto disabled = QJsonArray();
-	for (const auto &id : gDisabled) {
-		disabled.append(id);
-	}
-	auto object = QJsonObject();
-	object.insert(u"version"_q, 1);
-	object.insert(u"disabled"_q, disabled);
-	WriteJsonObject(StateFilePath(), object);
 }
 
 Window::SessionController *ActiveController() {
@@ -344,115 +322,75 @@ Function ResolveFunction(QLibrary &library, const char *name) {
 	return reinterpret_cast<Function>(library.resolve(name));
 }
 
-bool ProbePlugin(const QString &path, PluginInfo &info) {
-	auto library = QLibrary(path);
-	if (!library.load()) {
-		info.error = library.errorString();
-		return false;
-	}
+bool ReadLibraryInfo(QLibrary &library, PluginInfo &info) {
 	const auto infoFunction = ResolveFunction<EGPluginInfoFunction>(
 		library,
 		"eg_plugin_info");
 	const auto metadata = infoFunction ? infoFunction() : nullptr;
 	if (!metadata) {
 		info.error = u"eg_plugin_info is missing"_q;
-		library.unload();
 		return false;
 	}
 	if (metadata->api_version != EG_PLUGIN_API_VERSION) {
 		info.error = u"Unsupported plugin API version: %1"_q.arg(
 			metadata->api_version);
-		library.unload();
 		return false;
 	}
-	info.id = CopyString(metadata->id);
+	const auto id = CopyString(metadata->id);
+	if (id.isEmpty()) {
+		info.error = u"Plugin id is empty"_q;
+		return false;
+	}
+	for (const auto &other : gPlugins) {
+		if (other.path != info.path && other.id == id) {
+			info.error = tr::lng_extremegram_plugin_duplicate(tr::now);
+			return false;
+		}
+	}
+	info.id = id;
 	info.name = CopyString(metadata->name);
 	info.version = CopyString(metadata->version);
 	info.author = CopyString(metadata->author);
 	info.description = CopyString(metadata->description);
-	library.unload();
-	if (info.id.isEmpty()) {
-		info.error = u"Plugin id is empty"_q;
-		return false;
-	}
 	return true;
 }
 
-LoadedPlugin *LoadedById(const QString &id) {
-	for (const auto &plugin : gLoaded) {
-		if (plugin->id == id) {
-			return plugin.get();
-		}
-	}
-	return nullptr;
-}
-
-void UnloadPlugin(const QString &id) {
-	const auto index = [&]() -> int {
-		for (auto i = 0; i != int(gLoaded.size()); ++i) {
-			if (gLoaded[i]->id == id) {
-				return i;
-			}
-		}
-		return -1;
-	}();
-	if (index < 0) {
+void UnloadLibrary(const QString &id) {
+	const auto i = std::find_if(gLoaded.begin(), gLoaded.end(), [&](const auto &plugin) {
+		return plugin->id == id;
+	});
+	if (i == gLoaded.end()) {
 		return;
 	}
-	const auto &plugin = gLoaded[index];
-	if (plugin->python) {
-		PythonUnloadPlugin(id);
-	} else {
-		if (plugin->initialized && plugin->finish) {
-			plugin->finish();
-		}
-		plugin->library.unload();
+	auto plugin = std::move(*i);
+	gLoaded.erase(i);
+	if (plugin->initialized && plugin->finish) {
+		plugin->finish();
 	}
-	gLoaded.erase(gLoaded.begin() + index);
+	plugin->library.unload();
 }
 
-bool LoadPlugin(PluginInfo &info) {
-	if (LoadedById(info.id)) {
-		info.loaded = true;
-		info.error.clear();
-		return true;
-	}
-	if (info.python) {
-		if (PythonPluginLoaded(info.id)) {
-			auto loaded = std::make_unique<LoadedPlugin>();
-			loaded->id = info.id;
-			loaded->python = true;
-			gLoaded.push_back(std::move(loaded));
-			info.loaded = true;
-			info.error.clear();
-			return true;
-		}
-		auto error = QString();
-		if (!PythonLoadPlugin(info.id, info.path, Directory(), &error)) {
-			info.loaded = false;
-			info.error = error;
-			return false;
-		}
-		auto loaded = std::make_unique<LoadedPlugin>();
-		loaded->id = info.id;
-		loaded->python = true;
-		gLoaded.push_back(std::move(loaded));
-		info.loaded = true;
-		info.error.clear();
-		return true;
-	}
+bool LoadLibraryPlugin(PluginInfo &info, const QString &digest) {
 	auto loaded = std::make_unique<LoadedPlugin>();
+	const auto path = Files::StageLibrary(info.path, digest, loaded->stage);
+	if (path.isEmpty()) {
+		info.error = tr::lng_extremegram_plugin_changed(tr::now);
+		return false;
+	}
+	loaded->library.setFileName(path);
+	if (!loaded->library.load()) {
+		info.error = loaded->library.errorString();
+		return false;
+	}
+	if (!ReadLibraryInfo(loaded->library, info)) {
+		loaded->library.unload();
+		return false;
+	}
 	loaded->id = info.id;
 	loaded->idUtf8 = info.id.toUtf8();
 	loaded->directoryUtf8 = Directory().toUtf8();
 	loaded->settingsPath = SettingsPath(info.id);
 	loaded->settings = ReadJsonObject(loaded->settingsPath);
-	loaded->library.setFileName(info.path);
-	if (!loaded->library.load()) {
-		info.loaded = false;
-		info.error = loaded->library.errorString();
-		return false;
-	}
 	loaded->init = ResolveFunction<EGPluginInitFunction>(
 		loaded->library,
 		"eg_plugin_init");
@@ -476,6 +414,7 @@ bool LoadPlugin(PluginInfo &info) {
 		return false;
 	}
 	loaded->initialized = true;
+	info.digest = digest;
 	info.loaded = true;
 	info.error.clear();
 	gLoaded.push_back(std::move(loaded));
@@ -484,42 +423,8 @@ bool LoadPlugin(PluginInfo &info) {
 
 void Scan() {
 	gPlugins.clear();
-	auto seen = QSet<QString>();
-	const auto directory = QDir(Directory());
-	const auto entries = directory.entryInfoList(
-		QDir::Files | QDir::Readable,
-		QDir::Name);
-	static const auto suffixes = QStringList{ u"so"_q, u"dll"_q, u"dylib"_q };
-	for (const auto &entry : entries) {
-		if (!suffixes.contains(entry.suffix().toLower())) {
-			continue;
-		}
-		auto info = PluginInfo();
-		info.path = entry.absoluteFilePath();
-		if (!ProbePlugin(info.path, info)) {
-			if (info.id.isEmpty()) {
-				info.id = entry.completeBaseName();
-			}
-			info.enabled = !gDisabled.contains(info.id);
-			if (!seen.contains(info.id)) {
-				seen.insert(info.id);
-				gPlugins.push_back(std::move(info));
-			}
-			continue;
-		}
-		if (seen.contains(info.id)) {
-			continue;
-		}
-		seen.insert(info.id);
-		info.enabled = !gDisabled.contains(info.id);
-		gPlugins.push_back(std::move(info));
-	}
 	if (PythonAvailable()) {
 		for (auto &python : PythonList()) {
-			if (seen.contains(python.id)) {
-				continue;
-			}
-			seen.insert(python.id);
 			auto info = PluginInfo();
 			info.id = python.id;
 			info.name = python.name;
@@ -529,6 +434,7 @@ void Scan() {
 			info.flow = python.flow;
 			info.android = python.android;
 			info.path = python.path;
+			info.digest = python.digest;
 			info.enabled = python.enabled;
 			info.loaded = python.loaded;
 			info.python = true;
@@ -536,10 +442,21 @@ void Scan() {
 			gPlugins.push_back(std::move(info));
 		}
 	}
-	for (auto &info : gPlugins) {
-		if (info.enabled) {
-			LoadPlugin(info);
+	const auto entries = QDir(Directory()).entryInfoList(
+		QDir::Files | QDir::Readable | QDir::NoSymLinks,
+		QDir::Name);
+	for (const auto &entry : entries) {
+		if (!QLibrary::isLibrary(entry.fileName())) {
+			continue;
 		}
+		auto info = PluginInfo();
+		info.path = entry.absoluteFilePath();
+		info.name = entry.fileName();
+		const auto digest = gApprovedLibraries.value(info.name).toString();
+		if (!digest.isEmpty()) {
+			info.enabled = LoadLibraryPlugin(info, digest);
+		}
+		gPlugins.push_back(std::move(info));
 	}
 }
 
@@ -624,16 +541,18 @@ void Start() {
 	gStarted = true;
 	QDir().mkpath(Directory());
 	QDir().mkpath(SettingsDirectory());
-	LoadState();
+	gApprovedLibraries = Files::ReadApprovals(StateFilePath());
 	if (PythonAvailable()
 		&& !QDir(Directory()).entryList(
 			QStringList{ u"*.plugin"_q },
-			QDir::Files).isEmpty()) {
+			QDir::Files | QDir::NoSymLinks).isEmpty()) {
 		PythonStart(Directory());
 	}
 	Scan();
 	LOG(("Plugins: loaded %1 of %2").arg(
-		int(gLoaded.size())
+		int(std::count_if(gPlugins.begin(), gPlugins.end(), [](const auto &info) {
+			return info.loaded;
+		}))
 	).arg(int(gPlugins.size())));
 }
 
@@ -660,40 +579,51 @@ const std::vector<PluginInfo> &List() {
 	return gPlugins;
 }
 
-bool SetEnabled(const QString &id, bool enabled) {
+bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 	for (auto &info : gPlugins) {
-		if (info.id != id) {
+		if (info.path != plugin.path || info.python != plugin.python) {
 			continue;
 		}
 		if (info.enabled == enabled) {
 			return true;
 		}
 		if (info.python) {
-			if (!PythonSetEnabled(id, enabled)) {
+			if (info.id != plugin.id || info.digest != plugin.digest) {
+				return false;
+			}
+			if (!PythonSetEnabled(info.id, enabled)) {
 				for (const auto &current : PythonList()) {
-					if (current.id == id) info.error = current.error;
+					if (current.id == info.id) info.error = current.error;
 				}
 				return false;
 			}
-			info.enabled = enabled;
-			info.loaded = enabled;
-			info.error.clear();
-			return true;
-		}
-		if (enabled && !LoadPlugin(info)) {
-			return false;
+		} else {
+			const auto fileName = QFileInfo(info.path).fileName();
+			auto approved = gApprovedLibraries;
+			if (enabled) {
+				if (!LoadLibraryPlugin(info, plugin.digest)) {
+					return false;
+				}
+				approved.insert(fileName, plugin.digest);
+			} else {
+				approved.remove(fileName);
+			}
+			if (!Files::SaveApprovals(StateFilePath(), approved)) {
+				if (enabled) {
+					UnloadLibrary(info.id);
+					info.loaded = false;
+				}
+				info.error = tr::lng_extremegram_plugin_failed(tr::now);
+				return false;
+			}
+			gApprovedLibraries = std::move(approved);
+			if (!enabled) {
+				UnloadLibrary(info.id);
+			}
 		}
 		info.enabled = enabled;
-		if (enabled) {
-			gDisabled.remove(id);
-		} else {
-			gDisabled.insert(id);
-		}
-		SaveState();
-		if (!enabled) {
-			UnloadPlugin(id);
-			info.loaded = false;
-		}
+		info.loaded = enabled;
+		info.error.clear();
 		return true;
 	}
 	return false;

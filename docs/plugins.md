@@ -11,6 +11,29 @@ The Python backend embeds the system CPython when the build finds its
 development headers (`TDESKTOP_PLUGINS_PYTHON`). See
 [PLUGIN_PORT.md](PLUGIN_PORT.md) for the ported SDK surface and its limits.
 
+## Enabling a plugin
+
+Open the plugin manager and refresh the list after copying a file. New
+plugins start disabled. Before enabling executable code, check the filename
+and compare the SHA-256 digest in the confirmation dialog with a trusted
+copy from the author. A different digest requires a new confirmation.
+Approving a plugin grants it the same access to your files and messages
+as the client. Plugins run in the client process without a sandbox.
+
+The client lists native libraries by filename until you approve them.
+Reading their metadata would require executing code. Existing native
+libraries need one confirmation after upgrading from the old list of
+disabled plugins. The client stores approvals in `tdata/native_plugins.json`
+and loads a verified copy from a private temporary directory. Package each
+library so that it can run from that directory. Use `plugin_directory` to
+locate the plugin folder.
+
+Python approvals in `tdata/plugins/python_state.json` remain valid for
+unchanged files. The embedded interpreter no longer adds the plugin folder
+to `sys.path`. Keep custom Python code in the approved `.plugin` file.
+Files must be regular files. Symbolic links are skipped, and Python
+sources must be nonempty, contain no NUL bytes and fit within 64 MiB.
+
 ## Native plugins
 
 ExtremeGram loads native plugins from the `tdata/plugins` directory inside the
@@ -145,7 +168,8 @@ cmake -S plugins/examples/echo_plugin -B build/echo_plugin
 cmake --build build/echo_plugin
 ```
 
-Copy `libecho_plugin.so` (or the platform equivalent) into `tdata/plugins`.
+Copy `libecho_plugin.so` (or the platform equivalent) into `tdata/plugins`,
+refresh the list and enable it in the plugin manager.
 
 ## exteraGram plugins
 

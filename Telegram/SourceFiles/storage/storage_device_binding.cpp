@@ -91,6 +91,7 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 			&length) > 0)
 		&& (length == size_t(size));
 	if (!ok) {
+		OPENSSL_cleanse(result.data(), result.size());
 		return QByteArray();
 	}
 	return result;
@@ -105,12 +106,19 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 
 [[nodiscard]] QByteArray ReadSecretFile(const QString &path) {
 	auto file = QFile(path);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return QByteArray();
-	} else if (file.size() > 4096) {
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
 		return QByteArray();
 	}
-	return file.readAll();
+	const auto size = file.size();
+	if (size <= 0 || size > 4096) {
+		return QByteArray();
+	}
+	auto result = QByteArray(int(size), Qt::Uninitialized);
+	if (file.read(result.data(), size) != size || !file.atEnd()) {
+		OPENSSL_cleanse(result.data(), result.size());
+		return QByteArray();
+	}
+	return result;
 }
 
 [[nodiscard]] bool WriteSecretFile(
@@ -125,7 +133,10 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 		return false;
 	}
 #ifndef Q_OS_WIN
-	file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+	if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+		file.cancelWriting();
+		return false;
+	}
 #endif // !Q_OS_WIN
 	if (file.write(bytes) != bytes.size()) {
 		file.cancelWriting();
@@ -136,7 +147,7 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 
 #ifdef Q_OS_WIN
 [[nodiscard]] DATA_BLOB DeviceSecretEntropy() {
-	constexpr char kEntropy[] = "ExtremeGram device secret v1";
+	static constexpr char kEntropy[] = "ExtremeGram device secret v1";
 	return DATA_BLOB{
 		DWORD(sizeof(kEntropy) - 1),
 		reinterpret_cast<BYTE*>(const_cast<char*>(kEntropy)),
@@ -169,7 +180,11 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 	auto result = QByteArray(
 		reinterpret_cast<const char*>(out.pbData),
 		int(out.cbData));
+	OPENSSL_cleanse(out.pbData, out.cbData);
 	LocalFree(out.pbData);
+#else // Q_OS_WIN
+	auto result = ReadSecretFile(path);
+#endif // Q_OS_WIN
 	if (result.size() != kDeviceSecretSize) {
 		OPENSSL_cleanse(result.data(), result.size());
 		return QByteArray();
@@ -185,17 +200,6 @@ constexpr auto kDeviceFileInfo = "eg-device-file-v1";
 		kDeviceSecretSize);
 	OPENSSL_cleanse(result.data(), result.size());
 	return mixed;
-#else // Q_OS_WIN
-	const auto raw = ReadSecretFile(path);
-	if (raw.size() != kDeviceSecretSize) {
-		return QByteArray();
-	}
-	const auto machine = QSysInfo::machineUniqueId();
-	if (machine.isEmpty()) {
-		return raw;
-	}
-	return HkdfSha256(raw, machine, kDeviceFileInfo, kDeviceSecretSize);
-#endif // Q_OS_WIN
 }
 
 [[nodiscard]] bool PlatformStoreSecret(
@@ -272,9 +276,9 @@ MTP::AuthKeyPtr MixDeviceWrapKey(
 		return nullptr;
 	}
 	const auto passcode = passcodeKey->data();
-	const auto mixed = HkdfSha256(
+	auto mixed = HkdfSha256(
 		secret,
-		QByteArray(
+		QByteArray::fromRawData(
 			reinterpret_cast<const char*>(passcode.data()),
 			int(passcode.size())),
 		kDeviceWrapInfo,
@@ -284,6 +288,10 @@ MTP::AuthKeyPtr MixDeviceWrapKey(
 	}
 	auto data = MTP::AuthKey::Data();
 	std::memcpy(data.data(), mixed.constData(), MTP::AuthKey::kSize);
+	OPENSSL_cleanse(mixed.data(), mixed.size());
+	const auto guard = gsl::finally([&] {
+		OPENSSL_cleanse(data.data(), data.size());
+	});
 	return std::make_shared<MTP::AuthKey>(data);
 }
 

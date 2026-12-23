@@ -17,12 +17,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_account.h"
 #include "base/openssl_help.h"
 #include "base/random.h"
-#include "core/version.h"
-#include "main/main_account.h"
-#include "main/main_domain.h"
-#include "mtproto/mtproto_config.h"
-#include "storage/details/storage_file_utilities.h"
-#include "storage/serialize_common.h"
 #include "tgw/tgw_storage.h"
 
 namespace Storage {
@@ -476,6 +470,7 @@ void Domain::generateLocalKey() {
 	base::RandomFill(pass.data(), pass.size());
 	const auto salt = RandomSalt();
 	_localKey = CreateLocalKey(pass, salt);
+	OPENSSL_cleanse(pass.data(), pass.size());
 
 	installOpenWrap(*_keyData);
 }
@@ -1217,12 +1212,10 @@ SetPasscodeResult Domain::installPasscode(
 	_keyDataDirty = false;
 	if (!freshSecret.isEmpty()) {
 		clearDeviceSecret();
-		_deviceSecret = freshSecret;
+		_deviceSecret.swap(freshSecret);
 		Custom::SelfDefense::LockMemory(
 			_deviceSecret.data(),
 			_deviceSecret.size());
-		OPENSSL_cleanse(freshSecret.data(), freshSecret.size());
-		freshSecret.clear();
 	}
 
 	_verificationNonce = 0;
@@ -1361,12 +1354,10 @@ SetPasscodeResult Domain::enableDeviceBinding(
 	*_keyData = std::move(updated);
 	_keyDataDirty = false;
 	clearDeviceSecret();
-	_deviceSecret = secret;
+	_deviceSecret.swap(secret);
 	Custom::SelfDefense::LockMemory(
 		_deviceSecret.data(),
 		_deviceSecret.size());
-	OPENSSL_cleanse(secret.data(), secret.size());
-	secret.clear();
 	_verificationNonce = 0;
 	_passcodeKeyChanged.fire({});
 	return SetPasscodeResult::Success;
@@ -1382,10 +1373,10 @@ const QString &Domain::dataName() const {
 
 void Domain::clearDeviceSecret() {
 	if (!_deviceSecret.isEmpty()) {
+		OPENSSL_cleanse(_deviceSecret.data(), _deviceSecret.size());
 		Custom::SelfDefense::UnlockMemory(
 			_deviceSecret.data(),
 			_deviceSecret.size());
-		OPENSSL_cleanse(_deviceSecret.data(), _deviceSecret.size());
 		_deviceSecret.clear();
 	}
 }

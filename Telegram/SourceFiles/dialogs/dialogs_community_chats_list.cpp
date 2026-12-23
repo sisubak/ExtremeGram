@@ -34,7 +34,9 @@ namespace {
 	} else if (&base == &st::taggedDialogRow) {
 		return st::communityInfoTaggedDialogRow;
 	}
-	return st::communityInfoDialogRow;
+	return (row->height() == st::compactDialogRow.height)
+		? st::communityInfoCompactDialogRow
+		: st::communityInfoDialogRow;
 }
 
 } // namespace
