@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_chat_participant_status.h"
 #include "data/data_thread.h"
+#include "data/data_user.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
@@ -26,6 +27,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "plugins/plugin_api.h"
 #include "plugins/plugin_python.h"
 #include "settings.h"
+#include "ui/text/text_utilities.h"
+#include "ui/widgets/fields/input_field.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 
@@ -454,11 +457,62 @@ void Scan() {
 	}
 }
 
+QString EntityTag(Main::Session &session, const QJsonObject &entity) {
+	const auto type = entity.value(u"type"_q).toString();
+	if (type == u"bold"_q) return Ui::InputField::kTagBold;
+	if (type == u"italic"_q) return Ui::InputField::kTagItalic;
+	if (type == u"code"_q) return Ui::InputField::kTagCode;
+	if (type == u"underline"_q) return Ui::InputField::kTagUnderline;
+	if (type == u"strike"_q) return Ui::InputField::kTagStrikeOut;
+	if (type == u"spoiler"_q) return Ui::InputField::kTagSpoiler;
+	if (type != u"mention"_q) return {};
+
+	// Resolve mention metadata locally. Scripts only supply a bare user ID.
+	const auto id = entity.value(u"user_id"_q).toString().toULongLong();
+	if (!id || id > PeerId::kChatTypeMask) return {};
+	const auto user = session.data().userLoaded(UserId(id));
+	if (!user) return {};
+	return u"mention://"_q + TextUtilities::MentionNameDataFromFields({
+		.selfId = session.userId().bare,
+		.userId = peerToUser(user->id).bare,
+		.accessHash = user->accessHash(),
+	});
+}
+
+void ApplyEntities(
+		Main::Session &session,
+		TextWithTags &message,
+		const QJsonArray &entities) {
+	message.tags.clear();
+	const auto &text = message.text;
+	const auto splitsPair = [&](int at) {
+		return (at < text.size()) && text.at(at).isLowSurrogate();
+	};
+	auto end = 0;
+	for (const auto &value : entities) {
+		const auto entity = value.toObject();
+		const auto start = entity.value(u"offset"_q).toInt(-1);
+		const auto length = entity.value(u"length"_q).toInt();
+		if (start < end || length <= 0 || start > text.size()
+			|| length > text.size() - start || splitsPair(start)
+			|| splitsPair(start + length)) {
+			continue;
+		}
+		const auto tag = EntityTag(session, entity);
+		if (tag.isEmpty()) continue;
+		message.tags.push_back({ start, length, tag });
+		end = start + length;
+	}
+}
+
 bool SendFiltered(
 		not_null<Window::SessionController*> controller,
 		not_null<Data::Thread*> thread,
 		const QString &text,
-		bool notify) {
+		bool notify,
+		QJsonArray entities = {},
+		FullMsgId replyId = {},
+		MsgId discussionRoot = {}) {
 	if (text.trimmed().isEmpty()) {
 		return false;
 	}
@@ -466,7 +520,9 @@ bool SendFiltered(
 	if (!PythonBeforeSend(
 			thread->owningHistory(),
 			filtered,
-			QString::number(qint64(thread->topicRootId().bare)))
+			entities,
+			replyId,
+			QString::number(qint64((discussionRoot ? discussionRoot : thread->topicRootId()).bare)))
 		|| filtered.trimmed().isEmpty()) {
 		return false;
 	}
@@ -481,6 +537,16 @@ bool SendFiltered(
 	}
 	auto message = Api::MessageToSend(Api::SendAction(thread));
 	message.textWithTags = TextWithTags{ filtered, {} };
+	if (result == AntiAd::FilterResult::Allowed && !entities.isEmpty()) {
+		ApplyEntities(controller->session(), message.textWithTags, entities);
+	}
+	if (discussionRoot) {
+		message.action.replyTo.topicRootId = discussionRoot;
+		message.action.replyTo.messageId = FullMsgId(thread->owningHistory()->peer->id, discussionRoot);
+	}
+	if (replyId) {
+		message.action.replyTo.messageId = replyId;
+	}
 	message.action.clearDraft = false;
 	message.action.pluginSend = true;
 	const auto peerId = qint64(thread->owningHistory()->peer->id.value);
@@ -597,16 +663,27 @@ bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 	return false;
 }
 
-ComposerResult PrepareComposerMessage(not_null<History*> history, QString &text) {
+ComposerResult PrepareComposerMessage(
+		not_null<History*> history,
+		TextWithTags &message,
+		FullMsgId replyId,
+		qint64 topicRootId) {
+	auto &text = message.text;
 	const auto original = text;
-	if (!PythonBeforeSend(history, text)) {
+	auto entities = QJsonArray();
+	if (!PythonBeforeSend(history, text, entities, replyId, QString::number(topicRootId))) {
 		return ComposerResult::Consumed;
-	} else if (text == original) {
+	} else if (text == original && entities.isEmpty()) {
 		return ComposerResult::Unchanged;
 	}
-	if (AntiAd::FilterOutgoing(text) == AntiAd::FilterResult::Blocked
-		|| text.trimmed().isEmpty()) {
+	const auto result = AntiAd::FilterOutgoing(text);
+	if (result == AntiAd::FilterResult::Blocked || text.trimmed().isEmpty()) {
 		return ComposerResult::Blocked;
+	}
+	if (result == AntiAd::FilterResult::Allowed) {
+		ApplyEntities(history->session(), message, entities);
+	} else {
+		message.tags.clear();
 	}
 	return ComposerResult::Rewritten;
 }
@@ -641,7 +718,9 @@ bool SendTextTo(qint64 peerId, const QString &text) {
 bool SendTextToTopic(
 		qint64 peerId,
 		qint64 topicRootId,
-		const QString &text) {
+		const QString &text,
+		const QJsonArray &entities,
+		qint64 replyId) {
 	const auto controller = ActiveController();
 	if (!controller) {
 		return false;
@@ -653,8 +732,28 @@ bool SendTextToTopic(
 		return false;
 	}
 	const auto history = session.data().history(peer);
+	auto reply = FullMsgId();
+	if (replyId) {
+		reply = FullMsgId(peer->id, MsgId(replyId));
+		const auto item = session.data().message(reply);
+		if (!item || !item->isRegular()) return false;
+		const auto root = peer->isForum() ? item->topicRootId() : item->replyToTop();
+		if (topicRootId && root != MsgId(topicRootId) && item->id != MsgId(topicRootId)) {
+			return false;
+		}
+	}
+	if (!topicRootId) {
+		return SendFiltered(controller, history, text, true, entities, reply);
+	}
+	if (!peer->isForum()) {
+		// A comments section is a reply chain in a regular discussion group.
+		// Never fall back to a standalone message if its root isn't available.
+		const auto root = session.data().message(FullMsgId(peer->id, MsgId(topicRootId)));
+		if (!root || !root->isRegular()) return false;
+		return SendFiltered(controller, history, text, true, entities, reply, root->id);
+	}
 	const auto thread = history->threadFor(MsgId(topicRootId), PeerId(0));
-	return thread ? SendFiltered(controller, thread, text, true) : false;
+	return thread ? SendFiltered(controller, thread, text, true, entities, reply) : false;
 }
 
 void NotifyIncoming(not_null<HistoryItem*> item) {

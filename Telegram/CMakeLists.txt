@@ -49,6 +49,8 @@ if (TDESKTOP_PLUGINS_PYTHON)
         SourceFiles/plugins/components/clicker.cpp
         SourceFiles/plugins/components/clicker.h
         SourceFiles/plugins/components/clicker_bridge.h
+        SourceFiles/plugins/components/card_reading_bridge.h
+        SourceFiles/plugins/components/command_hints.h
         SourceFiles/plugins/components/corner_pet.cpp
         SourceFiles/plugins/components/corner_pet.h
         SourceFiles/plugins/components/cubes.cpp
@@ -798,6 +800,7 @@ PRIVATE
     custom/redesign.cpp
     custom/redesign.h
     custom/components/frost.h
+    custom/components/redesign_preview.h
     custom/self_defense.cpp
     custom/self_defense.h
     custom/slowmode_tracker.cpp

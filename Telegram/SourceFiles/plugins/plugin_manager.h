@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/basic_types.h"
 
 #include <QtCore/QString>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QtGlobal>
 
@@ -17,6 +18,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class History;
 class HistoryItem;
+struct FullMsgId;
+struct TextWithTags;
 
 namespace Window {
 class SessionController;
@@ -52,11 +55,18 @@ QString Directory();
 enum class ComposerResult { Unchanged, Rewritten, Consumed, Blocked };
 [[nodiscard]] ComposerResult PrepareComposerMessage(
 	not_null<History*> history,
-	QString &text);
+	TextWithTags &message,
+	FullMsgId replyId,
+	qint64 topicRootId);
 
 bool SendText(const QString &text);
 bool SendTextTo(qint64 peerId, const QString &text);
-bool SendTextToTopic(qint64 peerId, qint64 topicRootId, const QString &text);
+bool SendTextToTopic(
+	qint64 peerId,
+	qint64 topicRootId,
+	const QString &text,
+	const QJsonArray &entities = {},
+	qint64 replyId = 0);
 void NotifyIncoming(not_null<HistoryItem*> item);
 bool ContainsTelegramAd(const QString &text);
 QString StripTelegramAd(const QString &text);

@@ -153,6 +153,13 @@ that plugin's callbacks for the event. Named hooks use exact event names.
 | `self.add_on_send_message_hook()` | `on_send_message_hook(self, account, params)` | Runs before a supported text send. Return a `HookResult`. |
 | `self.add_hook("message_outgoing")` | `message_outgoing_hook(self, message)` | Runs after the send hook, before sending. Return a replacement string or `False` to cancel. |
 
+Plugins can also subscribe to `TL_updateNewMessage`, `TL_updateNewChannelMessage`,
+`TL_updateShortMessage` and `TL_updateShortChatMessage`. The host delivers a
+single matching incoming update for the active account. The TLRPC objects
+contain a snapshot of the message and the people available to that event.
+User lookups cover the account owner, the sender and a cached reply author
+in the same chat. The host does not fetch missing messages or participants.
+
 A message object exposes integer `peer_id`, `message_id` and `account`,
 strings `text` and `sender_name`, and a boolean `outgoing`. Some fields can
 be empty or zero. A chat-open event has no message and a pending send has
@@ -163,6 +170,10 @@ message from Telegram.
 ### Rewrite or consume a command
 
 The send hook receives `params.message`, `params.peer` and `params.account`.
+In this hook a user ID is positive and a group or channel ID is negative.
+Use that negative ID only in the originating event or its callbacks. The
+host preserves the original chat type and topic. `params.replyToMsg` is
+available for a cached reply in the same conversation.
 Import `HookResult` and `HookStrategy` from `base_plugin`.
 
 - Return `HookResult()` to leave the send unchanged.
@@ -173,8 +184,9 @@ Import `HookResult` and `HookStrategy` from `base_plugin`.
   separate `message_outgoing` event can still run.
 
 The host retains the original account and conversation. Replacing the text
-with whitespace cancels the send. A rewrite clears the composer's formatting
-tags and link preview and passes through the anti-ad filter.
+with whitespace cancels the send. Rewriting text clears the previous
+formatting tags and link preview. Replacements pass through the anti-ad
+filter. Set `params.entities` alongside the new text to supply formatting.
 
 These hooks cover ordinary unscheduled text sent in chats and replies,
 plus text sent through the plugin host. Built-in commands can
@@ -191,9 +203,16 @@ change the send. A local item appearing does not guarantee server delivery.
 `client_utils.send_text(peer, text)` targets a peer already loaded in the
 active account. `send_to_active_chat(text)` uses the current conversation.
 `send_message(params)` accepts a dictionary or `SendMessageParams` and
-uses `message` or a fallback `caption` as plain text. Omitting `peer` targets
-the active chat. A parse mode can strip markup. The host sends no rich
-text entities or attachments through these helpers.
+uses `message` or a fallback `caption`. Omitting `peer` targets the active
+chat as plain text. With an explicit peer, `send_message` and `send_text`
+accept `entities` and the event's cached `replyToMsg`. A parse mode can
+strip markup. These helpers cannot send attachments.
+
+`markdown_utils.parse_markdown` produces text and up to 100 flat entities
+with UTF-16 offsets. The host supports bold, italic, underline, strike,
+spoiler, inline code and mentions such as `[Alex](tg://user?id=42)`.
+Overlapping or invalid spans are skipped. Mentions of users absent from
+the local session remain plain text. A later text rewrite can drop tags.
 
 Events can arrive from different accounts. Compare `get_hook_account()`
 with `get_selected_account()` from `client_utils` and check the boolean send
@@ -216,6 +235,12 @@ it. These integrations require a build with Python support for discovery.
 
 | Plugin and ID | How to use it | Execution |
 | --- | --- | --- |
+| RPCommands 1.4 (`roleplay_plugin`) | In Saved Messages, try `.rpadd hug {user} hugs {target}` followed by `.hug @example` or a reply with `.hug`. Use `.rplist` and `.rpdel hug` to inspect or remove the trigger. | Runs approved Python. Confirmations go to the same chat. **Только мои RP-команды** defaults to on. Turning it off lets incoming triggers generate replies from your account. |
+| Murin Language 2.0 (`murintranslator`) | Try `.m` with text, `.madd` or `.mchat`. Choose **На муринский** on a message, then **Скопировать**. | Runs approved Python. The Android clipboard helper can only copy from an active dialog button callback. |
+| Paranoia 1.2.0 (`paranoia`) | Confirm or cancel an unhandled dot command in a Qt dialog. | Runs approved Python. Confirmation keeps the original chat, topic and cached reply. Changing accounts cancels delivery. |
+| Plugins Command Scanner 1.0.1 (`plugins_command_scanner`) | Type `.` or a prefix such as `.rp` at the start of a message and select a completion. | Qt indexes quoted commands from enabled Python plugins and saved RPCommands triggers. It cannot discover every dynamically constructed command. |
+| Card Reading 1.0 (`card_reading`) | Choose **Гадать** in the manager or chat menu, or type `.гадать`. | The desktop bridge reads the 27 cards and weights as data, tracks history and shows text in Qt without executing the source or downloading pictures. |
+| No Auto Play 2.0 (`no_auto_play`) | Configure music and voice playback separately in the plugin settings. Allow consecutive voice messages by enabling the third option. | The desktop player controls automatic advance. Manual playback is unchanged. Voice messages are separate if their chats differ or their message IDs differ by more than one. |
 | Type Flow (`type_flow_exteraflow`) | Configure typing, deletion, particles, cursor effects and the chat placeholder in **Настройки**. Use **Мои пресеты** to store up to five named styles. Confirm changes with **Сохранить**. Try typing in a chat, a reply or a send-files caption. | Qt reads the style labels and durations from the plugin. The Android module stays unloaded. |
 | 3D Cubes (`kubicki`) | Choose **Бросить кубики** in the manager or **3D-кубики** in the chat menu. Add and drag cubes, choose a texture or toggle motion. | Qt handles the scene and texture picker without executing the source. |
 | Boykisser Corner (`boykisser_meow`) | Enable the pet overlay and open **Настроить питомца** to change images, movement and reactions to words. | Qt renders the pets without executing the source. The desktop adapter has no sound. |
@@ -231,8 +256,10 @@ Only approve Python files you trust.
 ## Android dependencies and other limits
 
 For sources up to 4,194,304 decoded characters, the preview checks top-level
-imports of `android`, `androidx` and `org.telegram.*`. If no adapter matches,
-those imports can trigger **Требуется Android**. Larger files, conditional
+imports of `android`, `androidx` and `org.telegram.*` and some literal Java
+class lookups. Supported uses of `TLRPC` and `AndroidUtilities` have desktop
+implementations. Other dependencies can trigger **Требуется Android**
+when no adapter matches. Larger files, conditional
 imports and dependencies loaded later can escape this check. A successful
 preview only means the initial inspection passed.
 
@@ -264,6 +291,16 @@ account required. They use synthetic metadata and an in-memory host.
 python3 -I -S Telegram/Tests/plugin_metadata_test.py
 python3 -I -S Telegram/Tests/plugin_runtime_test.py
 python3 -I -S Telegram/Tests/plugin_clicker_test.py
+python3 -I -S Telegram/Tests/plugin_card_reading_test.py
+```
+
+For optional integration checks on Linux, supply original local files.
+The Android plugin tests verify the supported file digests and use a fake
+host in a separate networkless `bwrap` process for each plugin.
+
+```sh
+python3 -I -B -S Telegram/Tests/plugin_android_test.py rpcmd.plugin murintranslator.plugin paranoia.plugin
+python3 -I -B -S Telegram/Tests/plugin_card_reading_test.py card_reading.plugin
 ```
 
 The clicker tests also accept an optional path to the original 2.0

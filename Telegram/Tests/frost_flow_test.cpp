@@ -1,4 +1,4 @@
-#include "custom/components/frost.h"
+#include "custom/components/redesign_preview.h"
 #include "plugins/components/type_flow.h"
 
 #include <QtCore/QEventLoop>
@@ -17,6 +17,61 @@
 #include "plugins/components/type_flow_presets.h"
 
 namespace {
+
+void TestRedesign() {
+	using namespace Custom::Frost;
+	const auto accent = QColor(71, 146, 196);
+	for (const auto dark : { false, true }) {
+		const auto base = dark ? QColor(27, 38, 49) : QColor(252, 246, 239);
+		const auto ink = dark ? QColor(230, 242, 251) : QColor(38, 30, 19);
+		assert(by_utf8xbot_83601(320, base, accent, true).color() == base);
+		for (const auto rtl : { false, true }) {
+			auto divider = QImage(80, 14, QImage::Format_ARGB32_Premultiplied);
+			divider.fill(base);
+			auto p = QPainter(&divider);
+			PaintDivider(p, QRect(5, 4, 70, 6), ink, 70, rtl, true);
+			PaintDivider(p, QRect(5, 4, 70, 6), ink, 20, rtl);
+			p.end();
+			for (auto y = 0; y != divider.height(); ++y) {
+				for (auto x = 0; x != divider.width(); ++x) {
+					const auto start = rtl ? 5 : 25;
+					const auto line = (y == 9 && x >= start && x < start + 50);
+					assert((divider.pixelColor(x, y) != base) == line);
+				}
+			}
+			for (const auto mode : { 0, 1, 2 }) {
+				for (const auto size : { QSize(82, 160), QSize(300, 160),
+						QSize(420, 160), QSize(525, 200), QSize(840, 320) }) {
+					const auto bounds = QRect(QPoint(4, 3), size);
+					const auto width = size.width();
+					auto image = QImage(width + 8, size.height() + 6, divider.format());
+					image.fill(Qt::transparent);
+					auto q = QPainter(&image);
+					q.setLayoutDirection(rtl ? Qt::RightToLeft : Qt::LeftToRight);
+					q.setClipRect(1, 1, width + 6, size.height() + 4);
+					const auto clip = q.clipRegion();
+					const auto pen = q.pen();
+					const auto font = q.font();
+					PaintRedesignPreview(q, bounds, {
+						base, ink, accent, mode, mode == 1 ? 28 : 0, 12, mode == 2,
+					}, QStringLiteral("Title"), QStringLiteral("Incoming"), QStringLiteral("Reply"));
+					assert(q.clipRegion() == clip && q.pen() == pen && q.font() == font);
+					assert(q.transform().isIdentity());
+					q.end();
+					assert(image.pixelColor(3, 40).alpha() == 0);
+					assert(image.pixelColor(width + 4, 40).alpha() == 0);
+					assert(image.pixelColor(width / 2, 40).alpha() == 255);
+					if (width >= 420) {
+						const auto offset = size.height() / 2;
+						const auto x = rtl ? (bounds.right() - offset) : (bounds.left() + offset);
+						const auto y = bounds.top() + size.height() * 3 / 10;
+						assert(image.pixelColor(x, y) == accent);
+					}
+				}
+			}
+		}
+	}
+}
 
 void TestFlowStyleChanges() {
 	using namespace Plugins::Flow;
@@ -140,6 +195,7 @@ void TestFlowPresets() {
 
 int main(int argc, char **argv) {
 	auto app = QApplication(argc, argv);
+	TestRedesign();
 	TestFlowStyleChanges();
 	TestFlowPresets();
 	using namespace Custom::Frost;

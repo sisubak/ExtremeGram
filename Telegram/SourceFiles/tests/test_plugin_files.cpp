@@ -93,6 +93,9 @@ QString CheckSourceConfirmation() {
 	}
 #endif
 	if (UsesQtAdapter({}, QStringLiteral("clicker"))
+		|| UsesQtAdapter({}, QStringLiteral("card_reading"))
+		|| !UsesQtAdapter({}, QStringLiteral("command_scanner"))
+		|| !UsesQtAdapter({}, QStringLiteral("no_auto_play"))
 		|| qt == python || qt == digest || python == digest
 		|| SourceApproved(qt, id, digest, false) || !SourceApproved(qt, id, digest, true)
 		|| !SourceApproved(python, id, digest, false) || SourceApproved(python, id, digest, true)

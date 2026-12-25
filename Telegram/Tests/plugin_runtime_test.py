@@ -40,6 +40,8 @@ class FakeHost(ModuleType):
         self.logs = []
         self.log = self.logs.append
         self.sent = []
+        self.copied = []
+        self.copy_text = self.copied.append
         self.pending = []
         self.alerts = []
         self.dismissed = []
@@ -104,6 +106,8 @@ class PluginRuntimeTest(unittest.TestCase):
         self.runtime = install("_eg_runtime", "Runtime")
         self.api = install("base_plugin", "BasePlugin")
         self.client = install("client_utils", "ClientUtils")
+        self.tgnet = install("org.telegram.tgnet", "TelegramTgnet")
+        self.messenger = install("org.telegram.messenger", "TelegramMessenger")
         self.android = install("android_utils", "AndroidUtils")
         extera = install("extera_utils", "ExteraUtils")
         extera.text_formatting = install(
@@ -295,6 +299,32 @@ def uppercase(message):
                 index = -4
             self.runtime.finish_alert(owner, token, index)
         self.assertEqual(seen, [1, "dismiss", "cancel", "dismiss", "dismiss", "cancel", "dismiss"])
+
+    def test_telegram_clipboard_requires_dialog_button_and_same_account(self):
+        copy = self.messenger.AndroidUtilities.addToClipboard
+
+        def blocked():
+            with self.assertRaises(RuntimeError):
+                copy("blocked")
+
+        blocked()
+        dialog = (self.ui.alert.AlertDialogBuilder()
+                  .set_positive_button("Copy", lambda: copy("one"))
+                  .set_negative_button("Other", lambda: copy("two"))
+                  .set_neutral_button("More", lambda: copy("three"))
+                  .set_items(["Item"], blocked)
+                  .set_on_cancel_listener(blocked)
+                  .set_on_dismiss_listener(blocked))
+        for choice in (-1, -2, -3, 0, -4):
+            self.assertIs(dialog.show(), dialog)
+            self.runtime.finish_alert(*self.host.alerts[-1][:2], choice)
+            blocked()
+        self.assertIs(dialog.show(), dialog)
+        self.host.account = 1
+        with self.assertRaises(RuntimeError):
+            self.runtime.finish_alert(*self.host.alerts[-1][:2], -1)
+        blocked()
+        self.assertEqual(self.host.copied, ["one", "two", "three"])
 
     def test_alert_discard_unload_and_reopen_reject_stale_tokens(self):
         seen = []
@@ -516,6 +546,155 @@ def uppercase(message):
         self.assertFalse(self.client.send_message({"peer": "0", "message": "no"}))
         self.assertEqual(self.host.sent, [("demo", 42, "Привет"), ("demo", 17, "A & B"),
                                          ("demo", None, "active"), ("demo", None, "here")])
+
+    def telegram_event(self, peer, **overrides):
+        data = dict(account=0, peer_id=str(peer), message_id="123", text=".test", participants={
+            "self": {"id": "1", "first_name": "Me"},
+            "sender": {"id": "2", "username": "sender"},
+            "reply": {"id": "3", "first_name": "Target"},
+            "reply_id": 42,
+        })
+        return dict(data, **overrides)
+
+    def test_telegram_updates_deduplicate_and_remove_subscriptions(self):
+        calls, independent = [], []
+        self.plugin.on_update_hook = lambda *args: calls.append(args)
+        self.plugin.add_hook("TL_update", match_substring=True)
+        self.plugin.add_hook("TL_updateShortMessage")
+        self.plugin.add_hook("TL_updateShortChatMessage")
+        self.plugin.add_hook("TL_updateNewMessage")
+        self.assertFalse(self.runtime.has_hooks("message_incoming", "pre"))
+        self.runtime.register_hook("message_incoming", independent.append, plugin="demo")
+        self.runtime.bind_plugin("previous")
+
+        def receive(peer):
+            self.dispatch("message_incoming", **self.telegram_event(peer))
+
+        chat, channel = (1 << 48) + 7, (2 << 48) + 7
+        receive(chat)
+        receive(channel)
+        self.plugin.remove_hook("TL_update")
+        receive(2)
+        self.plugin.remove_hook("TL_updateNewMessage")
+        receive(2)
+        receive(chat)
+        receive(channel)
+        self.plugin.remove_hook("TL_updateShortMessage")
+        self.plugin.remove_hook("TL_updateShortChatMessage")
+        receive(chat)
+        self.assertEqual(len(independent), 7)
+        self.assertFalse(self.runtime.has_hooks("message_incoming", "post"))
+        self.assertEqual([name for name, account, update in calls], [
+            "TL_updateNewMessage", "TL_updateNewChannelMessage", "TL_updateNewMessage",
+            "TL_updateShortMessage", "TL_updateShortChatMessage"])
+        for name, account, update in calls:
+            self.assertEqual(account, 0)
+            self.assertIsInstance(update, getattr(self.tgnet.TLRPC, name))
+            message = update if "Short" in name else update.message
+            self.assertEqual((message.id, message.message, message.out, message.reply_to_msg_id),
+                             (123, ".test", False, 42))
+        group, channel, user, short_user, short_group = (row[2] for row in calls)
+        self.assertEqual(group.message.peer_id.chat_id, 7)
+        self.assertEqual(group.message.from_id.user_id, 2)
+        self.assertEqual(channel.message.peer_id.channel_id, 7)
+        self.assertEqual(user.message.peer_id.user_id, 2)
+        self.assertEqual(short_user.user_id, 2)
+        self.assertEqual((short_group.chat_id, short_group.from_id), (7, 2))
+        self.assertEqual(self.context(), ("previous", "previous"))
+        self.assertEqual(self.host.logs, [])
+
+    def test_roleplay_updates_require_opt_in_and_an_active_account(self):
+        calls = []
+        self.plugin._eg_setup("roleplay_plugin", "", "", "roleplay_plugin")
+        self.plugin.on_update_hook = lambda *args: calls.append(args)
+        self.plugin.add_hook("TL_updateNewMessage")
+        self.assertFalse(self.runtime.has_hooks("message_incoming"))
+        data = self.telegram_event(2)
+        self.dispatch("message_incoming", **data)
+        self.assertEqual(calls, [])
+        self.plugin.set_setting("owner_only", False)
+        self.assertTrue(self.runtime.has_hooks("message_incoming"))
+        for change in (dict(account=1), dict(outgoing=True), dict(text=""), dict(participants={}),
+                       dict(participants={"self": {"id": 1}, "sender": {"id": 1}}),
+                       dict(participants={"sender": {"id": (2 << 48) + 9}})):
+            with self.subTest(change=change):
+                self.dispatch("message_incoming", **dict(data, **change))
+                self.assertEqual(calls, [])
+        self.dispatch("message_incoming", **data)
+        self.assertEqual(len(calls), 1)
+        self.plugin.set_setting("owner_only", True)
+        self.assertFalse(self.runtime.has_hooks("message_incoming"))
+        self.plugin.import_settings({"owner_only": False})
+        self.assertTrue(self.runtime.has_hooks("message_incoming"))
+        self.plugin.remove_hook("TL_updateNewMessage")
+        self.assertFalse(self.runtime.has_hooks("message_incoming"))
+        self.assertEqual(self.host.logs, [])
+
+    def test_telegram_send_hook_exposes_only_event_participants_and_reply(self):
+        client = self.client
+        calls = []
+
+        def send(account, params):
+            calls.append((account, params, client.get_user_config(), client.get_messages_controller(0),
+                          client.get_messages_storage(), client.get_messages_storage(1)))
+
+        self.plugin.on_send_message_hook = send
+        self.plugin.add_on_send_message_hook()
+        peer = (1 << 48) + 7
+        data = self.telegram_event(peer)
+        self.dispatch("send_message_hook", **data)
+        self.plugin.remove_hook("on_send_message_hook")
+        self.dispatch("send_message_hook", **data)
+        (account, params, config, controller, storage, other), = calls
+        self.assertEqual((account, params.peer, params.from_id), (0, -7, 1))
+        self.assertTrue(params.entities.add("entry"))
+        self.assertEqual((params.entities.size(), params.entities.get(0)), (1, "entry"))
+        self.assertEqual(config.getClientUserId(), 1)
+        self.assertEqual(config.getCurrentUser().first_name, "Me")
+        self.assertEqual(controller.getUser(2).username, "sender")
+        self.assertEqual(controller.getUser(3).first_name, "Target")
+        self.assertIsNone(controller.getUser(4))
+        self.assertIsNone(other.getUser(2))
+        self.assertIsNone(other.getMessage(-7, 42))
+        reply = params.replyToMsg.messageOwner
+        self.assertIsInstance(reply, self.tgnet.TLRPC.Message)
+        self.assertEqual((reply.id, reply.peer_id.chat_id, reply.from_id.user_id), (42, 7, 3))
+        self.assertEqual(storage.getMessage(-7, 42), reply)
+        self.assertEqual(storage.getMessage(peer, 42), reply)
+        self.assertIsNone(storage.getMessage(-8, 42))
+        self.assertIsNone(storage.getMessage(-7, 43))
+        self.assertIsNone(client.get_user_config().getCurrentUser())
+        self.assertEqual(self.host.logs, [])
+
+    def test_telegram_deferred_replies_keep_event_peer_topic_and_participants(self):
+        client = self.client
+        calls = []
+
+        def later():
+            calls.append((client.get_messages_controller().getUser(2).username,
+                          client.get_messages_storage().getMessage(-7, 42).from_id.user_id,
+                          client.send_text(-7, "reply"), client.send_text(-8, "unknown group"),
+                          client.send_text(9, "private"), client.send_text(-7, "wrong", account=1)))
+
+        def send(account, params):
+            client.run_on_ui_thread(later)
+            self.ui.alert.AlertDialogBuilder().set_positive_button("Send", later).show()
+
+        self.plugin.on_send_message_hook = send
+        self.plugin.add_on_send_message_hook()
+        self.runtime.bind_plugin("previous")
+        channel = (2 << 48) + 7
+        self.dispatch("send_message_hook", **self.telegram_event(channel, topic_root_id="81"))
+        self.assertIsNone(client.get_messages_controller().getUser(2))
+        self.host.peer, self.host.topic = 77, 99
+        self.runtime.run_scheduled(*self.host.pending.pop()[:2])
+        self.runtime.finish_alert(*self.host.alerts.pop()[:2], -1)
+        self.assertEqual(calls, [("sender", 3, True, False, True, False)] * 2)
+        self.assertEqual(self.host.sent, [("demo", channel, 81, "reply"), ("demo", 9, "private")] * 2)
+        self.assertIsNone(client.get_messages_controller().getUser(2))
+        self.assertFalse(client.send_text(-7, "expired"))
+        self.assertEqual(self.context(), ("previous", "previous"))
+        self.assertEqual(self.host.logs, [])
 
     def test_account_scopes_follow_nested_hooks_and_fail_closed(self):
         self.host.account = 3
@@ -758,9 +937,12 @@ class Worker:
         self.menu(2, message)
         self.assertEqual(calls, [])
         peer = dict(account=1, peer_id="123")
-        payload = dict(peer, text="Привет", message_id="456")
+        payload = dict(peer, text="Привет", message_id="456", outgoing=True)
         self.menu(2, chat, **peer)
         self.menu(1, message, **payload)
+        wrapper = calls[1][1].pop("message")
+        self.assertEqual(wrapper.messageText, "Привет")
+        self.assertEqual(vars(wrapper.messageOwner), dict(message="Привет", id=456, out=True))
         self.assertEqual(calls, [(("demo", "demo"), peer), (("demo", "demo"), payload)])
         self.assertEqual(self.context(), ("previous", "previous"))
         calls.clear()

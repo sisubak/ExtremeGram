@@ -46,14 +46,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <memory>
 
 #if TDESKTOP_USE_PYTHON_PLUGINS
+#include "data/data_user.h"
 #include "custom/slowmode_queue.h"
 #include "custom/smooth_animations.h"
 #include "ui/style/style_core_scale.h"
 #include "mainwindow.h"
 #include "plugins/components/chess.h"
 #include "plugins/components/chess_bridge.h"
+#include "plugins/components/card_reading_bridge.h"
 #include "plugins/components/clicker.h"
 #include "plugins/components/clicker_bridge.h"
+#include "plugins/components/command_hints.h"
 #include "plugins/components/corner_pet.h"
 #include "plugins/components/cubes.h"
 #include "plugins/components/plugin_alert.h"
@@ -61,6 +64,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QThread>
+#include <QtGui/QClipboard>
 #include <QtGui/QWindow>
 #include <QtWidgets/QApplication>
 #endif
@@ -131,6 +135,7 @@ struct PythonPlugin {
 	QString adapter;
 	QString android;
 	QJsonObject settings;
+	QStringList commands;
 	int generation = 0;
 	QPointer<QWidget> alert;
 	long long alertToken = 0;
@@ -147,6 +152,8 @@ struct PythonRuntime {
 	QString directory;
 	std::map<QString, std::unique_ptr<PythonPlugin>> plugins;
 	QSet<Main::Session*> sessions;
+	std::vector<std::pair<QString, QString>> commandHints;
+	bool commandsStale = true;
 	PythonPlugin *pet = nullptr;
 	rpl::lifetime lifetime;
 	int generation = 0;
@@ -158,6 +165,7 @@ struct PythonRuntime {
 
 std::unique_ptr<PythonRuntime> gRuntime;
 PythonPlugin *gCurrentPlugin = nullptr;
+PythonPlugin *gDialogButtonOwner = nullptr;
 PyThreadState *gMainThreadState = nullptr;
 bool gInterpreterReady = false;
 int gNextGeneration = 0;
@@ -207,6 +215,10 @@ bool UpdateSettings(PythonPlugin &plugin, QJsonObject settings) {
 	}
 	if (!Files::SaveSettingsIfUnchanged(SettingsPath(plugin), plugin.settings, settings)) {
 		return false;
+	}
+	if (plugin.id == u"roleplay_plugin"_q
+			&& settings.value(u"rp_commands"_q) != plugin.settings.value(u"rp_commands"_q)) {
+		gRuntime->commandsStale = true;
 	}
 	plugin.settings = std::move(settings);
 	return true;
@@ -400,6 +412,33 @@ PyObject *HostSendTextToTopic(PyObject *, PyObject *args) {
 	return PyBool_FromLong(sent ? 1 : 0);
 }
 
+PyObject *HostSendFormatted(PyObject *, PyObject *args) {
+	if (!HostOnMainThread()) return nullptr;
+	long long peer = 0, topic = 0, reply = 0;
+	const char *text = nullptr;
+	const char *json = nullptr;
+	if (!PyArg_ParseTuple(args, "LLss|L", &peer, &topic, &text, &json, &reply)) {
+		return nullptr;
+	}
+	if (!gCurrentPlugin || !ActiveController()) Py_RETURN_FALSE;
+	const auto document = QJsonDocument::fromJson(QByteArray(json));
+	if (!document.isArray() || document.array().size() > 100) Py_RETURN_FALSE;
+	return PyBool_FromLong(SendTextToTopic(peer, topic, CopyString(text), document.array(), reply));
+}
+
+PyObject *HostCopyText(PyObject *, PyObject *args) {
+	if (!HostOnMainThread()) return nullptr;
+	const char *text = nullptr;
+	if (!PyArg_ParseTuple(args, "s", &text)) return nullptr;
+	if (!gCurrentPlugin || gCurrentPlugin != gDialogButtonOwner || !ActiveController()) {
+		Py_RETURN_FALSE;
+	}
+	const auto value = CopyString(text);
+	if (value.isEmpty() || value.size() > 65536) Py_RETURN_FALSE;
+	QApplication::clipboard()->setText(value);
+	Py_RETURN_TRUE;
+}
+
 PyObject *HostActiveChatPeerId(PyObject *, PyObject *) {
 	const auto controller = ActiveController();
 	if (!controller) {
@@ -506,6 +545,8 @@ PyMethodDef kHostMethods[] = {
 	{ "set_all_settings", &HostSetAllSettings, METH_VARARGS, nullptr },
 	{ "clear_settings", &HostClearSettings, METH_VARARGS, nullptr },
 	{ "selected_account", &HostSelectedAccount, METH_NOARGS, nullptr },
+	{ "copy_text", &HostCopyText, METH_VARARGS, nullptr },
+	{ "send_formatted", &HostSendFormatted, METH_VARARGS, nullptr },
 	{ "send_text", &HostSendText, METH_VARARGS, nullptr },
 	{ "send_text_to", &HostSendTextTo, METH_VARARGS, nullptr },
 	{ "send_text_to_topic", &HostSendTextToTopic, METH_VARARGS, nullptr },
@@ -748,6 +789,9 @@ PyObject *HostShowAlert(PyObject *, PyObject *args) {
 				}
 				return;
 			}
+			const auto previous = gDialogButtonOwner;
+			gDialogButtonOwner = (choice >= -3 && choice <= -1) ? current : nullptr;
+			const auto restore = gsl::finally([=] { gDialogButtonOwner = previous; });
 			const auto runtime = PyImport_ImportModule("_eg_runtime");
 			const auto result = runtime ? PyObject_CallMethod(runtime,
 				"finish_alert", "sLi", id.toUtf8().constData(), token, choice) : nullptr;
@@ -835,6 +879,11 @@ void ShowAdapter(const QString &id, int generation) {
 	} else if (plugin->adapter == u"pet"_q) {
 		RefreshPet();
 		CornerPet::ShowSettings(parent);
+	} else if (plugin->instance && plugin->adapter == u"card_reading"_q) {
+		const auto result = InvokeDesktop(*plugin, {}, u"open"_q);
+		if (result.contains(u"error"_q)) {
+			ShowToast(result.value(u"error"_q).toString());
+		}
 	} else if (plugin->instance && (plugin->adapter == u"chess"_q
 			|| plugin->adapter == u"clicker"_q)) {
 		const auto show = (plugin->adapter == u"chess"_q) ? Chess::Show : Clicker::Show;
@@ -850,11 +899,14 @@ void ShowAdapter(const QString &id, int generation) {
 	}
 }
 
-bool ExecuteClicker(PyObject *module, const QByteArray &source) {
+bool ExecuteBridge(
+		PyObject *module,
+		const QByteArray &source,
+		const char *bridge) {
 	// Initialize the same per-plugin runtime context as a regular plugin.
 	// Its Android module cannot be imported on desktop. Pass the approved
 	// bytes directly to the bridge so it can select the game definitions.
-	if (!ExecutePlugin(module, QByteArray(Clicker::Bridge))) {
+	if (!ExecutePlugin(module, QByteArray(bridge))) {
 		return false;
 	}
 	const auto path = PyModule_GetFilenameObject(module);
@@ -883,6 +935,7 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 	plugin.settings = *settings;
 	plugin.generation = ++gNextGeneration;
 	plugin.refreshQueued = false;
+	gRuntime->commandsStale = true;
 	if (Files::UsesQtAdapter(plugin.flow, plugin.adapter)) {
 		plugin.loaded = true;
 		if (!plugin.flow.isEmpty()) {
@@ -925,9 +978,12 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		return false;
 	}
 
-	auto failed = (plugin.adapter == u"clicker"_q)
-		? !ExecuteClicker(module, source)
-		: !ExecutePlugin(module, source);
+	const auto bridgeSource = (plugin.adapter == u"clicker"_q) ? Clicker::Bridge
+		: (plugin.adapter == u"card_reading"_q) ? CardReading::Bridge
+		: nullptr;
+	auto failed = !(bridgeSource
+		? ExecuteBridge(module, source, bridgeSource)
+		: ExecutePlugin(module, source));
 	if (failed) {
 		plugin.error = TakePythonError();
 	}
@@ -1004,7 +1060,11 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 	}
 	plugin.instance = instance;
 	plugin.module = module;
+	// Only index the source that was approved and loaded. Never read files
+	// or run Python from an autocomplete request on the UI thread.
+	plugin.commands = CommandHints::FromSource(source);
 	plugin.loaded = true;
+	gRuntime->commandsStale = true;
 	++gRuntime->active;
 	return true;
 }
@@ -1013,6 +1073,7 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 	if (!plugin.loaded) {
 		return;
 	}
+	gRuntime->commandsStale = true;
 	if (!plugin.module) {
 		if (!plugin.flow.isEmpty()) {
 			Flow::by_utf8xbot_82402({}, {});
@@ -1107,6 +1168,27 @@ int AccountIndex(Main::Session *session) {
 	return -1;
 }
 
+QJsonObject Participant(not_null<UserData*> user) {
+	return {
+		{ u"id"_q, QString::number(qint64(user->id.value)) },
+		{ u"first_name"_q, user->firstName },
+		{ u"username"_q, user->username() },
+	};
+}
+
+QJsonObject Participants(not_null<History*> history, FullMsgId replyId) {
+	auto &session = history->session();
+	auto result = QJsonObject{ { u"self"_q, Participant(session.user()) } };
+	if (replyId && replyId.peer == history->peer->id) {
+		const auto reply = session.data().message(replyId);
+		if (const auto author = reply ? reply->from()->asUser() : nullptr) {
+			result.insert(u"reply"_q, Participant(author));
+			result.insert(u"reply_id"_q, QString::number(qint64(replyId.msg.bare)));
+		}
+	}
+	return result;
+}
+
 void DispatchItem(
 		Main::Session *session,
 		not_null<HistoryItem*> item,
@@ -1128,7 +1210,9 @@ void DispatchItem(
 	}
 	auto data = PluginPythonEvent();
 	data.peerId = QString::number(qint64(item->history()->peer->id.value));
-	data.topicRootId = QString::number(qint64(item->topicRootId().bare));
+	// Outside forums HistoryItem::topicRootId() returns the synthetic General ID.
+	data.topicRootId = QString::number(item->history()->peer->isForum()
+		? qint64(item->topicRootId().bare) : 0);
 	data.messageId = QString::number(qint64(item->id.bare));
 	data.text = item->originalText().text;
 	data.outgoing = (event == MessageEvent::Outgoing);
@@ -1136,6 +1220,12 @@ void DispatchItem(
 	if (!data.outgoing) {
 		const auto from = item->displayFrom();
 		data.senderName = from ? from->name() : QString();
+		const auto sender = item->from()->asUser();
+		if (sender && !sender->isBot() && item->isRegular()
+			&& !item->history()->peer->isBroadcast()) {
+			data.participants = Participants(item->history(), item->replyToFullId());
+			data.participants.insert(u"sender"_q, Participant(sender));
+		}
 		const auto result = PythonDispatch(u"message_incoming"_q, data);
 		if (result.handled
 			&& !result.text.isEmpty()
@@ -1469,6 +1559,78 @@ std::vector<PythonPluginInfo> PythonList() {
 	return ScanPluginFiles(Directory());
 }
 
+QJsonObject PythonAutoPlaySettings() {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	const auto plugin = LoadedPlugin(u"no_auto_play"_q);
+	if (plugin && plugin->adapter == u"no_auto_play"_q) {
+		return {
+			{ u"stop_track_autoplay"_q, plugin->settings.value(u"stop_track_autoplay"_q).toBool(true) },
+			{ u"stop_voice_autoplay"_q, plugin->settings.value(u"stop_voice_autoplay"_q).toBool(true) },
+			{ u"stop_separated_voice_only"_q, plugin->settings.value(u"stop_separated_voice_only"_q).toBool(false) },
+		};
+	}
+#endif
+	return {};
+}
+
+bool SavePythonAutoPlaySettings(const QJsonObject &settings) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	const auto plugin = LoadedPlugin(u"no_auto_play"_q);
+	if (!plugin || plugin->adapter != u"no_auto_play"_q) return false;
+	auto updated = plugin->settings;
+	for (const auto &key : { u"stop_track_autoplay"_q, u"stop_voice_autoplay"_q,
+			u"stop_separated_voice_only"_q }) {
+		if (!settings.value(key).isBool()) return false;
+		updated.insert(key, settings.value(key));
+	}
+	return UpdateSettings(*plugin, std::move(updated));
+#else
+	Q_UNUSED(settings);
+	return false;
+#endif
+}
+
+bool PythonStopAutoPlay(bool voice, bool separated) {
+	const auto settings = PythonAutoPlaySettings();
+	return voice
+		? settings.value(u"stop_voice_autoplay"_q).toBool()
+			&& (separated || !settings.value(u"stop_separated_voice_only"_q).toBool())
+		: settings.value(u"stop_track_autoplay"_q).toBool();
+}
+
+const std::vector<std::pair<QString, QString>> &PythonCommandHints() {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (gRuntime && gRuntime->started) {
+		auto &result = gRuntime->commandHints;
+		if (!gRuntime->commandsStale) return result;
+		gRuntime->commandsStale = false;
+		result.clear();
+		const auto scanner = gRuntime->plugins.find(u"plugins_command_scanner"_q);
+		if (scanner == gRuntime->plugins.end() || !scanner->second->loaded
+				|| scanner->second->adapter != u"command_scanner"_q) {
+			return result;
+		}
+		auto seen = QSet<QString>();
+		for (const auto &[id, plugin] : gRuntime->plugins) {
+			if (!plugin->loaded || !plugin->instance) continue;
+			auto commands = plugin->commands;
+			if (id == u"roleplay_plugin"_q) {
+				commands += CommandHints::RolePlay(plugin->settings);
+			}
+			for (const auto &command : commands) {
+				if (seen.contains(command)) continue;
+				seen.insert(command);
+				result.emplace_back(command, plugin->name.isEmpty() ? id : plugin->name);
+			}
+		}
+		std::sort(result.begin(), result.end());
+		return result;
+	}
+#endif
+	static const auto empty = std::vector<std::pair<QString, QString>>();
+	return empty;
+}
+
 PluginPythonResult PythonDispatch(
 		const QString &event,
 		const PluginPythonEvent &data) {
@@ -1505,6 +1667,9 @@ PluginPythonResult PythonDispatch(
 	payload.insert(u"sender_name"_q, data.senderName);
 	payload.insert(u"outgoing"_q, data.outgoing);
 	payload.insert(u"account"_q, data.account);
+	if (!data.participants.isEmpty()) {
+		payload.insert(u"participants"_q, data.participants);
+	}
 	if (!data.phase.isEmpty()) {
 		payload.insert(u"phase"_q, data.phase);
 	}
@@ -1526,6 +1691,8 @@ PluginPythonResult PythonDispatch(
 	if (document.isObject()) {
 		const auto object = document.object();
 		result.text = object.value(u"text"_q).toString(data.text);
+		const auto entities = object.value(u"entities"_q).toArray();
+		if (entities.size() <= 100) result.entities = entities;
 		result.cancelled = object.value(u"cancelled"_q).toBool();
 		result.handled = object.value(u"handled"_q).toInt() > 0;
 		result.peerId = object.value(u"peer_id"_q).toString(data.peerId);
@@ -1539,6 +1706,8 @@ PluginPythonResult PythonDispatch(
 bool PythonBeforeSend(
 		not_null<History*> history,
 		QString &text,
+		QJsonArray &entities,
+		FullMsgId replyId,
 		QString topicRootId) {
 #if TDESKTOP_USE_PYTHON_PLUGINS
 	if (!gRuntime || !gRuntime->started || !gRuntime->active || gRuntime->inSend
@@ -1554,18 +1723,24 @@ bool PythonBeforeSend(
 	data.outgoing = true;
 	data.account = AccountIndex(&history->session());
 	data.phase = u"pre"_q;
+	data.participants = Participants(history, replyId);
 	for (const auto &event : { u"send_message_hook"_q, u"message_outgoing"_q }) {
 		data.text = text;
 		const auto result = PythonDispatch(event, data);
 		if (result.cancelled || (result.text != text && result.text.trimmed().isEmpty())) {
 			return false;
 		}
-		// Only the text is mutable. Keep the selected conversation and account.
+		// Preserve tags through observers, discard stale offsets after rewrites.
+		if (result.text != text || !result.entities.isEmpty()) {
+			entities = result.entities;
+		}
 		text = result.text;
 	}
 #else
 	Q_UNUSED(history);
 	Q_UNUSED(text);
+	Q_UNUSED(entities);
+	Q_UNUSED(replyId);
 	Q_UNUSED(topicRootId);
 #endif
 	return true;
@@ -1648,7 +1823,7 @@ std::vector<DesktopMenuItem> by_utf8xbot_86244(
 			const auto peer = current->history()->peer;
 			context.insert(u"peer_id"_q, QString::number(qint64(peer->id.value)));
 			context.insert(u"topic_root_id"_q,
-				QString::number(qint64(current->topicRootId().bare)));
+				QString::number(peer->isForum() ? qint64(current->topicRootId().bare) : 0));
 			context.insert(u"message_id"_q, QString::number(qint64(current->id.bare)));
 			context.insert(u"text"_q, current->originalText().text);
 			context.insert(u"outgoing"_q, current->out());

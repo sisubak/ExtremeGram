@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/unixtime.h"
 #include "core/ui_integration.h"
 #include "custom/client_badge_detector.h"
+#include "custom/components/frost.h"
 #include "custom/nickname_gradient.h"
 #include "custom/redesign.h"
 #include "components/chat_tools.h"
@@ -466,7 +467,7 @@ struct RowCard {
 [[nodiscard]] RowCard ComputeRowCard(
 		QRect area,
 		const Custom::DesignTokens &design) {
-	const auto inset = style::ConvertScale(design.cardProfile ? 5 : 3);
+	const auto inset = style::ConvertScale(design.cardProfile ? 5 : 4);
 	const auto gap = style::ConvertScale(design.denseChatList ? 1 : 2);
 	const auto bounds = area.adjusted(inset, gap, -inset, -gap);
 	const auto radius = std::min({
@@ -475,77 +476,6 @@ struct RowCard {
 		bounds.width() / 2,
 	});
 	return { bounds, radius };
-}
-
-void DrawRowCard(
-		QPainter &p,
-		QRect bounds,
-		int radius,
-		QColor fill,
-		QColor stroke) {
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing);
-	p.setBrush(fill);
-	p.setPen(QPen(stroke, 1.));
-	p.drawRoundedRect(
-		QRectF(bounds).adjusted(.5, .5, -.5, -.5),
-		radius,
-		radius);
-	p.restore();
-}
-
-void PaintIdleCard(
-		QPainter &p,
-		QRect area,
-		RowCard card,
-		const QBrush &background,
-		QColor fill,
-		QColor stroke) {
-	struct CardKey {
-		QSize size;
-		int ratio = 0;
-		QBrush background;
-		QRect bounds;
-		int radius = 0;
-		QColor fill;
-		QColor stroke;
-
-		bool operator==(const CardKey &) const = default;
-	};
-	struct CachedCard {
-		CardKey key;
-		QImage image;
-	};
-	static auto cards = std::array<CachedCard, 4>();
-	static auto next = size_t(0);
-	const auto ratio = style::DevicePixelRatio();
-	const auto key = CardKey{
-		area.size() * ratio,
-		ratio,
-		background,
-		card.bounds.translated(-area.topLeft()),
-		card.radius,
-		fill,
-		stroke,
-	};
-	for (const auto &cached : cards) {
-		if (cached.key == key) {
-			p.drawImage(area.topLeft(), cached.image);
-			return;
-		}
-	}
-	auto &cached = cards[next];
-	next = (next + 1) % cards.size();
-	cached.key = key;
-	cached.image = QImage(key.size, QImage::Format_ARGB32_Premultiplied);
-	cached.image.setDevicePixelRatio(ratio);
-	cached.image.fill(Qt::transparent);
-	{
-		auto q = QPainter(&cached.image);
-		q.fillRect(QRect(QPoint(), area.size()), background);
-		DrawRowCard(q, key.bounds, card.radius, fill, stroke);
-	}
-	p.drawImage(area.topLeft(), cached.image);
 }
 
 template <typename PaintItemCallback>
@@ -601,12 +531,15 @@ void PaintRow(
 		if (index > 0 && index <= 4) {
 			static const auto colors = std::array<QColor, 4>{
 				QColor(240, 98, 96), QColor(37, 181, 139), QColor(67, 144, 255), QColor(151, 105, 235) };
-			const auto bar = QRectF(geometry.left() + 2, geometry.center().y() - 10, 4, 20);
-			p.save();
-			p.setPen(Qt::NoPen);
-			p.setBrush(colors[index - 1]);
-			p.drawRoundedRect(bar, 2., 2.);
-			p.restore();
+			const auto edge = style::ConvertScale(1);
+			const auto width = style::ConvertScale(3);
+			const auto height = style::ConvertScale(20);
+			const auto bar = QRect(
+				rtl() ? geometry.right() + 1 - edge - width : geometry.left() + edge,
+				geometry.y() + (geometry.height() - height) / 2,
+				width,
+				height);
+			Custom::Frost::PaintPanel(p, bar, width, colors[index - 1]);
 		}
 	}
 	if (!(flags & Flag::TopicJumpRipple)) {
@@ -1291,62 +1224,27 @@ void PaintRowBackground(
 		return;
 	}
 	const auto base = st::dialogsBg->c;
-	const auto collapsed = (type == RowBackground::Collapsed);
-	const auto highlighted = context.active || context.selected;
-	const auto card = ComputeRowCard(area, design);
-	const auto cached = design.cardProfile
-		&& !highlighted
-		&& (type == RowBackground::Regular || type == RowBackground::Hashtag)
-		&& !card.bounds.isEmpty();
 	if (type == RowBackground::Swiped) {
 		p.fillRect(area, base);
-	} else if (!cached) {
+	} else {
 		p.fillRect(area, context.currentBg);
 	}
-	if (card.bounds.isEmpty()) {
-		return;
-	}
-	auto stroke = st::dialogsNameFg->c;
-	if (design.minimalProfile && !highlighted && !collapsed) {
-		const auto skip = context.st->nameLeft;
-		const auto length = card.bounds.right() - area.x() + 1 - skip;
-		if (length > 0 && type != RowBackground::Hashtag) {
-			stroke.setAlpha(24);
-			p.fillRect(
-				rtl() ? card.bounds.left() : area.x() + skip,
-				area.bottom(),
-				length,
-				1,
-				stroke);
+	// Let idle rows share the panel, including the native wallpaper backdrop.
+	if (!context.active && !context.selected && type != RowBackground::Collapsed) {
+		if (design.minimalProfile && type != RowBackground::Hashtag) {
+			Custom::Frost::PaintDivider(
+				p, area, st::dialogsNameFg->c, context.st->nameLeft, rtl());
 		}
 		return;
 	}
+	const auto card = ComputeRowCard(area, design);
 	const auto dark = (base.lightness() < 130);
-	auto fill = base;
-	if (context.active) {
-		fill = st::dialogsBgActive->c;
-		stroke = st::dialogsNameFgActive->c;
-		stroke.setAlpha(40);
-	} else if (context.selected) {
-		fill = over->c;
-		stroke = design.accent;
-		stroke.setAlpha(dark ? 152 : 120);
-	} else if (collapsed) {
-		fill = anim::color(base, design.accent, dark ? .16 : .10);
-		stroke = design.accent;
-		stroke.setAlpha(65);
-	} else {
-		if (dark) {
-			fill = anim::color(base, stroke, .035);
-		}
-		fill.setAlphaF(design.cardAlpha);
-		stroke.setAlpha(dark ? 27 : 21);
-	}
-	if (cached) {
-		PaintIdleCard(p, area, card, context.currentBg, fill, stroke);
-	} else {
-		DrawRowCard(p, card.bounds, card.radius, fill, stroke);
-	}
+	const auto fill = context.active
+		? st::dialogsBgActive->c
+		: context.selected
+		? Custom::Frost::Tint(over->c, design.accent, dark ? 12 : 8)
+		: Custom::Frost::Tint(base, design.accent, dark ? 16 : 10);
+	Custom::Frost::PaintPanel(p, card.bounds, card.radius, fill);
 }
 
 QImage RowRippleMask(QSize size) {

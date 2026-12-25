@@ -84,19 +84,59 @@ inline void by_utf8xbot_86242(QPainter &p, QRect rect, int radius, int outline,
 	p.restore();
 }
 
-inline QBrush by_utf8xbot_83601(int width, QColor base, QColor accent, bool ultra) {
-	const auto dark = base.lightness() < 130;
-	if (ultra) return QBrush(dark ? QColor(46, 46, 48) : QColor(246, 246, 248));
-	const auto mix = [&](QColor shade, int weight) {
-		const auto blend = [&](int a, int b) { return (a * (100 - weight) + b * weight) / 100; };
-		return QColor(blend(base.red(), shade.red()), blend(base.green(), shade.green()),
-			blend(base.blue(), shade.blue()));
+[[nodiscard]] inline QColor Tint(QColor base, QColor accent, int percent) {
+	const auto blend = [&](int a, int b) {
+		return (a * (100 - percent) + b * percent + 50) / 100;
 	};
+	return QColor(
+		blend(base.red(), accent.red()),
+		blend(base.green(), accent.green()),
+		blend(base.blue(), accent.blue()),
+		base.alpha());
+}
+
+inline QBrush by_utf8xbot_83601(int width, QColor base, QColor accent, bool ultra) {
+	if (ultra) return QBrush(base);
+	const auto dark = base.lightness() < 130;
 	auto gradient = QLinearGradient(0., 0., std::max(width, 1), 0.);
-	gradient.setColorAt(0., mix(accent, dark ? 9 : 6));
-	gradient.setColorAt(.6, mix(accent, dark ? 4 : 3));
+	gradient.setColorAt(0., Tint(base, accent, dark ? 6 : 4));
 	gradient.setColorAt(1., base);
 	return QBrush(gradient);
+}
+
+inline void PaintPanel(
+		QPainter &p,
+		QRect bounds,
+		int radius,
+		QColor fill,
+		QColor stroke = {}) {
+	if (bounds.isEmpty()) return;
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setBrush(fill);
+	p.setPen(stroke.isValid() ? QPen(stroke, 1.) : QPen(Qt::NoPen));
+	const auto edge = stroke.isValid() ? .5 : 0.;
+	const auto area = QRectF(bounds).adjusted(edge, edge, -edge, -edge);
+	const auto r = std::min({ double(radius), area.width() / 2, area.height() / 2 });
+	p.drawRoundedRect(area, r, r);
+	p.restore();
+}
+
+inline void PaintDivider(
+		QPainter &p,
+		QRect bounds,
+		QColor ink,
+		int inset,
+		bool rtl,
+		bool top = false) {
+	if (bounds.isEmpty() || bounds.width() <= inset) return;
+	ink.setAlpha(31);
+	p.fillRect(
+		bounds.x() + (rtl ? 0 : inset),
+		top ? bounds.top() : bounds.bottom(),
+		bounds.width() - inset,
+		1,
+		ink);
 }
 
 inline QPainterPath by_utf8xbot_83602(QPainter &p, QRect bounds, QColor base,
@@ -119,17 +159,19 @@ inline QPainterPath by_utf8xbot_83602(QPainter &p, QRect bounds, QColor base,
 	path.quadTo(l, t, l + corner(0), t);
 	path.closeSubpath();
 	const auto ink = base.lightness() < 130 ? 255 : 0;
-	auto tint = outgoing ? accent : QColor(ink, ink, ink);
-	tint.setAlpha(selected ? 0 : outgoing ? (ultra ? 30 : 53) : (ultra ? 10 : 18));
-	auto fill = QLinearGradient(shape.topLeft(), shape.bottomRight());
-	fill.setColorAt(0., tint);
-	tint.setAlpha(tint.alpha() / 4);
-	fill.setColorAt(1., tint);
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing);
 	p.fillPath(path, base);
-	p.fillPath(path, QBrush(fill));
-	p.setPen(QPen(QColor(ink, ink, ink, ultra ? 46 : 19), 1.));
+	if (!selected) {
+		auto tint = outgoing ? accent : QColor(ink, ink, ink);
+		tint.setAlpha(outgoing ? (ultra ? 16 : 32) : (ultra ? 8 : 10));
+		auto fill = QLinearGradient(shape.topLeft(), shape.bottomRight());
+		fill.setColorAt(0., tint);
+		tint.setAlpha(tint.alpha() / 4);
+		fill.setColorAt(1., tint);
+		p.fillPath(path, QBrush(fill));
+	}
+	p.setPen(QPen(QColor(ink, ink, ink, ultra ? 30 : 12), 1.));
 	p.setBrush(Qt::NoBrush);
 	p.drawPath(path);
 	p.restore();

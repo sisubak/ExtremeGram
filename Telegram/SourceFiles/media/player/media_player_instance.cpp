@@ -36,8 +36,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/streaming/media_streaming_instance.h"
 #include "media/streaming/media_streaming_player.h"
 #include "media/view/media_view_playback_progress.h"
+#include "plugins/plugin_python.h"
 #include "storage/storage_account.h"
 #include "window/window_controller.h"
+
+#include <cstdlib>
 
 namespace Media {
 namespace Player {
@@ -74,6 +77,14 @@ base::options::toggle OptionDisableAutoplayNext({
 		&& !document->isVideoMessage())
 		? Core::App().settings().audioPlaybackSpeed()
 		: Core::App().settings().voicePlaybackSpeed();
+}
+
+[[nodiscard]] bool SeparatedVoiceMessages(FullMsgId current, FullMsgId next) {
+	// No Auto Play 2.0 uses message IDs, including gaps in a filtered playlist.
+	return !current
+		|| !next
+		|| current.peer != next.peer
+		|| std::abs(current.msg.bare - next.msg.bare) > 1;
 }
 
 } // namespace
@@ -622,6 +633,11 @@ bool Instance::moveInPlaylist(
 		not_null<Data*> data,
 		int delta,
 		bool autonext) {
+	// Stop before switching tracks within an item or advancing shuffle state.
+	const auto voice = (data->type == AudioMsgId::Type::Voice);
+	if (autonext && Plugins::PythonStopAutoPlay(voice, false)) {
+		return false;
+	}
 	if (moveInItem(data, delta, autonext)) {
 		return true;
 	} else if (!data->playlistIndex) {
@@ -639,10 +655,13 @@ bool Instance::moveInPlaylist(
 					return false;
 				}
 				if (autonext) {
-					_switchToNext.fire({
-						data->current,
-						item->fullId()
-					});
+					const auto next = item->fullId();
+					if (voice
+						&& SeparatedVoiceMessages(data->current.contextId(), next)
+						&& Plugins::PythonStopAutoPlay(true, true)) {
+						return false;
+					}
+					_switchToNext.fire({ data->current, next });
 				}
 				if (document->isAudioFile()
 					|| document->isVoiceMessage()

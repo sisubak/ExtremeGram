@@ -118,57 +118,41 @@ void by_utf8xbot_81204(QPainter &p, QRect rect, QColor base, Surface surface) {
 		p.fillRect(rect, base);
 		return;
 	}
-	const auto canvas = surface == Surface::Canvas;
-	const auto dark = base.lightness() < 130;
-	const auto ink = dark ? 250 : 21;
-	const auto neutral = dark ? 46 : 246;
+	const auto dark = (base.lightness() < 130);
+	const auto ink = st::windowFg->c;
 	if (surface == Surface::Toolbar) {
-		p.fillRect(rect, base);
-		const auto inset = style::ConvertScale(tokens.cardProfile ? 6 : 4);
-		const auto gap = style::ConvertScale(2);
-		const auto card = rect.adjusted(inset, gap, -inset, -gap);
-		auto tint = tokens.cardProfile ? tokens.accent : QColor(ink, ink, ink);
-		tint.setAlpha(tokens.cardProfile ? (dark ? 36 : 22) : (dark ? 16 : 12));
-		Frost::by_utf8xbot_81203(p, card, tint,
-			style::ConvertScale(std::min(tokens.radiusId, tokens.cardProfile ? 15 : 8)),
-			false, tokens.minimalProfile);
+		p.fillRect(rect, Frost::Tint(base, tokens.accent, dark ? 10 : 6));
+		Frost::PaintDivider(p, rect, ink, 0, false);
 		return;
 	}
 	if (tokens.minimalProfile) {
-		const auto tone = canvas ? ink : neutral;
-		p.fillRect(rect, QColor(tone, tone, tone + (canvas ? 0 : 2)));
-		if (surface == Surface::Header || surface == Surface::Composer) {
-			p.fillRect(rect.x(), surface == Surface::Header
-				? rect.bottom() - 2 : rect.top(), rect.width(), 3, QColor(ink, ink, ink));
-		}
-		return;
-	}
-
-	if (by_utf8xbot_83614(dynamic_cast<QWidget*>(p.device()))) {
-		const auto alpha = canvas ? 98
-			: surface == Surface::Panel ? (dark ? 159 : 185)
-			: (dark ? 194 : 208);
-		base.setAlpha(alpha);
+		p.fillRect(rect, (surface == Surface::Canvas)
+			? Frost::Tint(base, ink, 9)
+			: base);
+	} else if (by_utf8xbot_83614(dynamic_cast<QWidget*>(p.device()))) {
+		// Text and avatars sit directly on the frosted panel between selections.
+		base.setAlpha((surface == Surface::Canvas) ? 98 : (dark ? 211 : 224));
 		Frost::by_utf8xbot_83615(p, rect, base);
 	} else {
 		p.fillRect(rect, base);
 	}
-	if (surface == Surface::Header) {
-		const auto inset = style::ConvertScale(4);
-		Frost::by_utf8xbot_81203(p, rect.adjusted(inset, inset, -inset, -inset),
-			QColor(ink, ink, ink, 24), style::ConvertScale(tokens.radiusId), true, false);
+	if (surface == Surface::Header || surface == Surface::Composer) {
+		Frost::PaintDivider(p, rect, ink, 0, false, surface == Surface::Composer);
 	}
 }
 
 void by_utf8xbot_81205(QPainter &p, QRect rect, QColor base, bool active) {
 	const auto tokens = DesignTokensForCurrentMode();
 	if (!tokens.chatListCards) return;
-	const auto dark = base.lightness() < 130;
-	auto fill = active ? tokens.accent : dark ? QColor(8, 12, 19) : QColor(255, 255, 255);
-	fill.setAlpha(active ? (dark ? 54 : 39) : dark ? 72 : 143);
-	Frost::by_utf8xbot_81203(p, rect, fill, tokens.cardProfile
-		? std::min(rect.height() / 2, style::ConvertScale(22))
-		: style::ConvertScale(tokens.radiusId), true, tokens.minimalProfile);
+	const auto dark = (base.lightness() < 130);
+	auto fill = active ? tokens.accent : st::windowFg->c;
+	fill.setAlpha(active ? (dark ? 40 : 25) : (dark ? 17 : 12));
+	auto stroke = QColor();
+	if (active) {
+		stroke = tokens.accent;
+		stroke.setAlpha(dark ? 105 : 82);
+	}
+	Frost::PaintPanel(p, rect, style::ConvertScale(tokens.radiusId), fill, stroke);
 }
 
 void ApplyRedesignDesign(not_null<Window::SessionController*> controller) {

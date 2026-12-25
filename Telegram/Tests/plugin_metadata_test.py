@@ -37,6 +37,10 @@ PROFILES = {
     CLICKER: ("clicker", "AltushkaClickerPlugin", "TC", (
         "on_plugin_load", "handle_click", "_buy_upgrade", "_buy_card", "_update_fever",
         "_open_lucky_box", "_passive_loop", "_do_prestige", "_refresh_daily_quests")),
+    "no_auto_play": ("no_auto_play", "NoAutoPlay", "AutoNextHook", (
+        "on_plugin_load", "create_settings", "should_stop_track_autoplay", "should_stop_voice_autoplay")),
+    "plugins_command_scanner": ("command_scanner", "PluginCommandsScanner", "CustomTextWatcher", (
+        "on_plugin_load", "refresh_commands_cache", "show_interactive_menu", "attach_watcher")),
     "chess_game": ("chess", "ChessPlugin", "Game", (
         "on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats")),
     "kubicki": ("cubes", "Hybrid3DCubesPlugin", "ActivityResultHook", (
@@ -59,6 +63,10 @@ def sample(owner):
         source += f"    def {method}(self): pass\n"
     if owner == FLOW:
         source += f"SPEED_DURATIONS_MS = {tuple(DURATIONS)!r}\nTYPE_STYLE_LABELS_RU = {STYLES!r}\n"
+    elif owner == "no_auto_play":
+        source += '__version__ = "2.0"\nclass CleanupPlayerHook: pass\n'
+    elif owner == "plugins_command_scanner":
+        source += '__version__ = "1.0.1"\n'
     elif owner == CLICKER:
         source += '__version__ = "2.0"\nDEFAULT_GAME_DATA = {}\nCARDS_DATA = {}\nBOOSTERS = {}\n'
     return source
@@ -121,7 +129,8 @@ class PluginMetadataTest(unittest.TestCase):
                 source += f'__name__ = {plugin!r}\n'
                 self.assertEqual(read(f"{owner}.py", source.encode()), {
                     "id": owner, "name": plugin,
-                    **({"version": "2.0"} if owner == CLICKER else {}),
+                    **({"version": "2.0"} if owner in (CLICKER, "no_auto_play") else {}),
+                    **({"version": "1.0.1"} if owner == "plugins_command_scanner" else {}),
                 })
 
     def test_clicker_requires_matching_release_and_game_tables(self):
@@ -170,6 +179,33 @@ class PluginMetadataTest(unittest.TestCase):
             self.assertEqual(read(path), {"id": "other", "version": "1"})
             self.assertFalse(marker.exists())
 
+    def test_desktop_telegram_imports_and_aliases(self):
+        source = (
+            '__id__ = "demo"\nraise AssertionError("metadata only")\n'
+            'from org.telegram.tgnet import TLRPC as Rpc\n'
+            'from org.telegram.messenger import AndroidUtilities\n'
+            'def update():\n'
+            '    AndroidUtilities.addToClipboard("test")\n'
+            '    return (Rpc.Message, Rpc.TL_peerUser, Rpc.TL_peerChat, Rpc.TL_peerChannel,\n'
+            '            Rpc.TL_updateNewMessage, Rpc.TL_updateNewChannelMessage,\n'
+            '            Rpc.TL_updateShortMessage, Rpc.TL_updateShortChatMessage)\n'
+        )
+        self.assertEqual(read("demo.plugin", source.encode()), {"id": "demo"})
+        mixed = source + 'from android.view import View\n'
+        self.assertEqual(read("demo.plugin", mixed.encode())["android"], "android.view")
+
+    def test_unsupported_telegram_imports_still_require_android(self):
+        for module, expression in (
+                ("tgnet", "*"), ("tgnet", "TLRPC, ConnectionsManager"),
+                ("tgnet", "TLRPC as Rpc\ndef update(): return Rpc.TL_updateDeleteMessages"),
+                ("messenger", "MessagesController"),
+                ("messenger", "AndroidUtilities as Util\nclass Demo:\n    def run(self): Util.dp(1)"),
+                ("ui", "ActionBar")):
+            name = "org.telegram." + module
+            with self.subTest(expression=expression):
+                source = f'__id__ = "demo"\nfrom {name} import {expression}\n'
+                self.assertEqual(read("demo.plugin", source.encode())["android"], name)
+
     def test_unicode_and_annotated_metadata(self):
         data = (
             '__description__ = "Первая\u2028вторая"\n'
@@ -183,6 +219,42 @@ class PluginMetadataTest(unittest.TestCase):
             "description": "Первая\u2028вторая", "id": "typed",
             "name": "Название", "category": "fun,chats",
         })
+
+    def test_android_class_lookups(self):
+        for binding, call, name in (
+                ("from java import jclass", "jclass", "android.view.View$OnClickListener"),
+                ("from hook_utils import find_class as lookup", "lookup", "org.telegram.ui.LaunchActivity"),
+                ("import java as j", "j.jclass", "androidx.core.view.ViewCompat"),
+                ("import hook_utils", "hook_utils.find_class", "org.telegram.messenger.FileLoader")):
+            with self.subTest(binding=binding):
+                source = f'{binding}\nclass Demo(BasePlugin):\n    def on_plugin_load(self): {call}({name!r})\n'
+                self.assertEqual(read("demo.plugin", source.encode()), {"android": name})
+
+        source = (
+            'from hook_utils import find_class\n'
+            'class Demo(BasePlugin):\n'
+            '    def on_plugin_load(self):\n'
+            '        try: target = find_class("org.telegram.ui.ChatActivity")\n'
+            '        except Exception: return\n'
+            '        self.hook_all_methods(target, "onResume", self)\n'
+        )
+        self.assertEqual(read("demo.plugin", source.encode()), {"android": "org.telegram.ui.ChatActivity"})
+
+    def test_optional_and_portable_lookups(self):
+        for source in (
+                'try:\n    from java import jclass\n    View = jclass("android.view.View")\nexcept ImportError: pass',
+                'from java import jclass\ntry: View = jclass("android.view.View")\nexcept Exception: View = None',
+                'from hook_utils import find_class\nif is_android: find_class("org.telegram.ui.ChatActivity")',
+                'from java import jclass\njclass("java.lang.String")\njclass(variable)\njclass("android_utils.Test")',
+                'from other import find_class\nfind_class("android.view.View")',
+                'from java import jclass\nlabel = \'jclass("android.view.View")\'',
+                'from java import jclass\nfrom org.telegram.tgnet import TLRPC\nmsg = TLRPC.Message()'):
+            with self.subTest(source=source):
+                self.assertEqual(read("demo.plugin", source.encode()), {})
+        for owner in PROFILES:
+            with self.subTest(adapter=owner):
+                source = sample(owner) + '\nfrom java import jclass\nView = jclass("android.view.View")\n'
+                self.assertProfile(owner, read("demo.plugin", source.encode()))
 
     def test_parse_errors_and_limits(self):
         for data, error in [
@@ -231,11 +303,12 @@ class PluginMetadataTest(unittest.TestCase):
         self.assertEqual(menu(0, "", ""), "[]")
         token = listing[0][0]
         menu(1, token, '{"text":"test"}')
-        self.assertEqual(events, [{"text": "test"}])
+        menu(1, token, '{"message_id":"12"}')
+        self.assertEqual(events, [{"text": "test"}, {"message_id": "12"}])
         self.assertEqual(runtime.plugin_id(), "previous")
         self.assertTrue(plugin.remove_menu_item("demo"))
         menu(1, token, "{}")
-        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events), 2)
         self.assertTrue(plugin.add_menu_item(api.MenuItemData(
             kind.DRAWER_MENU, "Start", lambda: events.append(runtime.plugin_id()))))
         drawer = json.loads(menu(0, "", ""))

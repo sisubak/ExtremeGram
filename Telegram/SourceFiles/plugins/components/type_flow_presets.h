@@ -19,7 +19,7 @@ inline QStringList Icons() {
 
 inline QString Limited(QString text, int limit) {
 	text.truncate(limit);
-	if (!text.isEmpty() && text.back().isHighSurrogate()) text.chop(1);
+	if (!text.isEmpty() && text.at(text.size() - 1).isHighSurrogate()) text.chop(1);
 	return text;
 }
 

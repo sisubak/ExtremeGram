@@ -411,12 +411,12 @@ const std::vector<std::pair<QString, QString>>
 	static const auto value = std::vector<std::pair<QString, QString>>{
 		{ u"account"_q, u"данные автора ответа: ID и регистрация"_q },
 		{ u"vxod"_q, u"дата входа автора ответа в группу"_q },
-		{ u"ignore"_q, u"добавить в игнор-лист по ответу, @username или ID. Без аргументов — показать список"_q },
-		{ u"unignore"_q, u"убрать из игнор-листа по ответу, @username или ID"_q },
+		{ u"ignore"_q, u"скрыть сообщения · !ignore @username, ID или ответ. Без цели — список"_q },
+		{ u"unignore"_q, u"вернуть сообщения · !unignore @username, ID или ответ"_q },
 		{ u"bot"_q, u"включить бот-команды (!mute, !stats, !stop)"_q },
 		{ u"stopbot"_q, u"выключить бот-команды"_q },
 		{ u"whois"_q, u"полный профиль автора ответа"_q },
-		{ u"mute"_q, u"ограничить ответом: !mute [время] [причина]"_q },
+		{ u"mute"_q, u"ограничить участника · !mute @username [время] [причина] или ответ"_q },
 		{ u"stats"_q, u"подсчёт сообщений чата"_q },
 		{ u"stop"_q, u"остановить подсчёт статистики"_q },
 		{ u"help"_q, u"этот список"_q },
@@ -430,40 +430,22 @@ bool BotModeManager::interceptCommand(
 		FullMsgId replyToId,
 		FullMsgId explicitReplyToId,
 		Window::SessionController *controller) {
-	auto trimmed = text.trimmed();
-	if (!trimmed.startsWith(QChar('!'))) {
+	const auto command = Autistic::ParseModeCommand(text);
+	if (command.name.isEmpty()) {
 		return false;
 	}
-	trimmed = trimmed.simplified();
-	const auto isMute = (trimmed.compare(u"!mute"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!mute "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!mute@"_q, Qt::CaseInsensitive);
-	const auto isStats = (trimmed.compare(u"!stats"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!stats "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!stats@"_q, Qt::CaseInsensitive);
-	const auto isStop = (trimmed.compare(u"!stop"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!stop "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!stop@"_q, Qt::CaseInsensitive);
-	const auto isHelp = (trimmed.compare(u"!help"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!help "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!help@"_q, Qt::CaseInsensitive);
-	const auto isWhois = (trimmed.compare(u"!whois"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!whois "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!whois@"_q, Qt::CaseInsensitive);
-	const auto isAccount = (trimmed.compare(u"!account"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!account "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!account@"_q, Qt::CaseInsensitive);
-	const auto isVxod = (trimmed.compare(u"!vxod"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!vxod "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!vxod@"_q, Qt::CaseInsensitive);
-	const auto isUnignore = (trimmed.compare(u"!unignore"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!unignore "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!unignore@"_q, Qt::CaseInsensitive);
-	const auto isIgnore = (trimmed.compare(u"!ignore"_q, Qt::CaseInsensitive) == 0)
-		|| trimmed.startsWith(u"!ignore "_q, Qt::CaseInsensitive)
-		|| trimmed.startsWith(u"!ignore@"_q, Qt::CaseInsensitive);
-	const auto isBot = (trimmed.compare(u"!bot"_q, Qt::CaseInsensitive) == 0);
-	const auto isStopBot = (trimmed.compare(u"!stopbot"_q, Qt::CaseInsensitive) == 0);
+	const auto &args = command.args;
+	const auto isMute = (command.name == u"mute"_q);
+	const auto isStats = (command.name == u"stats"_q);
+	const auto isStop = (command.name == u"stop"_q);
+	const auto isHelp = (command.name == u"help"_q);
+	const auto isWhois = (command.name == u"whois"_q);
+	const auto isAccount = (command.name == u"account"_q);
+	const auto isVxod = (command.name == u"vxod"_q);
+	const auto isUnignore = (command.name == u"unignore"_q);
+	const auto isIgnore = (command.name == u"ignore"_q);
+	const auto isBot = (command.name == u"bot"_q) && args.isEmpty();
+	const auto isStopBot = (command.name == u"stopbot"_q) && args.isEmpty();
 	if (!isMute && !isStats && !isStop && !isHelp && !isWhois
 		&& !isAccount && !isVxod && !isIgnore && !isUnignore
 		&& !isBot && !isStopBot) {
@@ -501,9 +483,6 @@ bool BotModeManager::interceptCommand(
 		if (isMute && !botModeOn) {
 			return false;
 		}
-		static const auto separator = QRegularExpression(u"[ @]"_q);
-		const auto offset = trimmed.indexOf(separator);
-		const auto args = (offset < 0) ? QString() : trimmed.mid(offset).trimmed();
 		const auto changing = isIgnore || isUnignore;
 		using Reply = Autistic::CommandReply;
 		const auto reply = !explicitReplyToId
@@ -556,13 +535,16 @@ bool BotModeManager::interceptCommand(
 			case Kind::Username:
 				break;
 			}
+		} else if (!isMute && !args.isEmpty() && !Autistic::IsCommandUsername(args)) {
+			// A malformed explicit target must never select the replied-to user.
+			dispatch({});
+			return true;
 		}
-		if (!args.startsWith(QChar('@'))) {
+		if (!args.startsWith(u'@')) {
 			const auto item = (reply == Reply::Matched)
 				? _session->data().message(replyToId)
 				: nullptr;
-			if (changing
-				&& !item
+			if (!item
 				&& reply == Reply::Matched
 				&& replyToId.peer
 				&& IsServerMsgId(replyToId.msg)) {
@@ -578,9 +560,9 @@ bool BotModeManager::interceptCommand(
 			}
 			return true;
 		}
-		const auto username = args.section(QChar(' '), 0, 0).mid(1).toLower();
-		static const auto valid = QRegularExpression(u"^[a-z0-9_]{1,32}$"_q);
-		if (!valid.match(username).hasMatch()) {
+		const auto mention = args.section(u' ', 0, 0);
+		const auto username = mention.mid(1).toLower();
+		if (!Autistic::IsCommandUsername(mention)) {
 			if (controller) {
 				controller->showToast(tr::lng_username_not_found(tr::now, lt_user, username));
 			}

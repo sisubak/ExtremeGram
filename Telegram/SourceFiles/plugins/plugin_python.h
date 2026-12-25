@@ -11,13 +11,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <rpl/producer.h>
 
 #include <QtCore/QString>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonObject>
 #include <QtCore/QStringList>
 
+#include <utility>
 #include <vector>
 
 class History;
 class HistoryItem;
+struct FullMsgId;
 
 namespace Data {
 class Thread;
@@ -34,11 +37,13 @@ struct PluginPythonEvent {
 	bool outgoing = false;
 	int account = 0;
 	QString phase;
+	QJsonObject participants;
 };
 
 struct PluginPythonResult {
 	QString text;
 	QString peerId;
+	QJsonArray entities;
 	bool cancelled = false;
 	bool handled = false;
 };
@@ -68,13 +73,19 @@ void PythonReload(const QString &directory);
 [[nodiscard]] bool ForgetMissingPythonPlugin(const QString &id);
 bool PythonSetEnabled(const QString &id, bool enabled);
 std::vector<PythonPluginInfo> PythonList();
+[[nodiscard]] const std::vector<std::pair<QString, QString>> &PythonCommandHints();
+[[nodiscard]] QJsonObject PythonAutoPlaySettings();
+[[nodiscard]] bool SavePythonAutoPlaySettings(const QJsonObject &settings);
+[[nodiscard]] bool PythonStopAutoPlay(bool voice, bool separated);
 PluginPythonResult PythonDispatch(
 	const QString &event,
 	const PluginPythonEvent &data);
 [[nodiscard]] bool PythonBeforeSend(
 		not_null<History*> history,
 		QString &text,
-		QString topicRootId = {});
+		QJsonArray &entities,
+		FullMsgId replyId,
+		QString topicRootId);
 void PythonChatOpened(not_null<Data::Thread*> thread);
 
 enum class ThreadMenu { Chat, Profile };

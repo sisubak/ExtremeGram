@@ -2317,6 +2317,8 @@ void HistoryWidget::initFieldAutocomplete() {
 				result.autocompleteCommands = false;
 				result.suggestStickersByEmoji = false;
 			}
+			result.autocompleteModeCommands = result.autocompleteCommands
+				&& Autistic::on(EnhancedSettings::Option::AutisticCommands);
 			return result;
 		},
 		.sendMenuDetails = [=] { return sendMenuDetails(); },
@@ -6605,7 +6607,11 @@ void HistoryWidget::send(Api::SendOptions options) {
 			saveDraftWithTextNow();
 			return;
 		}
-		const auto result = Plugins::PrepareComposerMessage(_history, candidate.text);
+		const auto result = Plugins::PrepareComposerMessage(
+			_history,
+			candidate,
+			_replyTo.messageId,
+			_peer->isForum() ? qint64(resolveReplyToTopicRootId().bare) : 0);
 		if (result == Plugins::ComposerResult::Blocked) {
 			controller()->showToast(tr::lng_extremegram_anti_ad_blocked(tr::now));
 			return;
@@ -6616,8 +6622,6 @@ void HistoryWidget::send(Api::SendOptions options) {
 			}
 			saveDraftWithTextNow();
 			return;
-		} else if (result == Plugins::ComposerResult::Rewritten) {
-			candidate.tags.clear();
 		}
 		auto action = Api::SendAction(_history, options);
 		action.replyTo = replyTo();
@@ -6822,7 +6826,9 @@ void HistoryWidget::sendTextWithTags(
 			message.action.replyTo,
 			message.action.options.suggest,
 			message.webPage);
-		message.webPage = { .removed = true };
+		if (fieldText->text != textWithTags.text) {
+			message.webPage = { .removed = true };
+		}
 	}
 	const auto ephemeral = session().ephemeralMessages().wouldSend(message);
 	if (options.scheduled && ephemeral) {

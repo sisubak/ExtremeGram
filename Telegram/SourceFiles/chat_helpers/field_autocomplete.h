@@ -87,8 +87,7 @@ public:
 		ChooseMethod method = ChooseMethod::ByEnter;
 	};
 	struct BotCommandChosen {
-		// Null for Autistic mode commands (they are inserted into the
-		// field instead of being sent).
+		// Local ! and . commands have no bot. Selection inserts text only.
 		UserData *user = nullptr;
 		QString command;
 		ChooseMethod method = ChooseMethod::ByEnter;
@@ -99,6 +98,7 @@ public:
 		Hashtags,
 		BotCommands,
 		ModeCommands,
+		PluginCommands,
 		Stickers,
 	};
 

@@ -85,7 +85,9 @@ inline constexpr auto kMaxSourceBytes = 64 * 1024 * 1024;
 }
 
 [[nodiscard]] inline bool UsesQtAdapter(const QJsonObject &flow, const QString &adapter) {
-	return !flow.isEmpty() || adapter == QStringLiteral("cubes") || adapter == QStringLiteral("pet");
+	return !flow.isEmpty() || adapter == QStringLiteral("cubes")
+		|| adapter == QStringLiteral("pet") || adapter == QStringLiteral("command_scanner")
+		|| adapter == QStringLiteral("no_auto_play");
 }
 
 [[nodiscard]] inline QString SourceApproval(const QString &digest, bool qtOnly) {
@@ -122,7 +124,11 @@ inline constexpr auto kMaxSourceBytes = 64 * 1024 * 1024;
 		if (count <= 0 || (copy && copy->write(buffer.constData(), count) != count)) {
 			return {};
 		}
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 		hash.addData(QByteArrayView(buffer.constData(), qsizetype(count)));
+#else
+		hash.addData(buffer.constData(), int(count));
+#endif
 		left -= count;
 	}
 	return (file.atEnd() && file.error() == QFileDevice::NoError)

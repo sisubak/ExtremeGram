@@ -46,6 +46,8 @@ _instance = ContextVar("plugin_instance", default=None)
 _account = ContextVar("hook_account", default=None)
 _peer = ContextVar("hook_peer", default=0)
 _topic_root = ContextVar("hook_topic_root", default=0)
+_participants = ContextVar("hook_participants", default=None)
+_dialog_button = ContextVar("dialog_button", default=False)
 _plugin_dir = ""
 
 
@@ -109,15 +111,17 @@ def current_account():
 
 
 @contextmanager
-def account_scope(account, peer=None, topic_root=None):
+def account_scope(account, peer=None, topic_root=None, participants=None):
     peer = int(peer or 0) if peer is not None else _peer.get()
     topic_root = int(topic_root or 0) if topic_root is not None else _topic_root.get()
     account_token = _account.set(int(account) if account is not None else None)
     peer_token = _peer.set(peer)
     topic_token = _topic_root.set(topic_root)
+    people_token = _participants.set(participants)
     try:
         yield
     finally:
+        _participants.reset(people_token)
         _topic_root.reset(topic_token)
         _peer.reset(peer_token)
         _account.reset(account_token)
@@ -200,7 +204,7 @@ def schedule(fn, delay=0):
     if len(pending) >= 256:
         raise RuntimeError("Too many pending callbacks")
     token = _next_order()
-    pending[token] = (fn, callback_context(), instance)
+    pending[token] = (fn, (*callback_context(), _participants.get()), instance, delay)
     try:
         host().schedule(owner, token, delay)
     except Exception:
@@ -208,11 +212,17 @@ def schedule(fn, delay=0):
         raise
 
 
+def alert_pending(owner):
+    # A plugin may post the dialog to the UI thread. Timers left over from
+    # an earlier confirmation are unrelated to the new dialog.
+    return owner in _ALERTS or any(delay == 0 for _, _, _, delay in _TASKS.get(owner, {}).values())
+
+
 def run_scheduled(owner, token):
     task = _TASKS.get(owner, {}).pop(token, None)
     if task is None:
         return
-    callback, context, instance = task
+    callback, context, instance, _ = task
     if instance is not getattr(sys.modules.get(owner), "__eg_instance__", None):
         return
     previous = plugin_id()
@@ -229,7 +239,7 @@ def show_alert(dialog, options):
     if not owner or owner in _ALERTS:
         return False
     token = _next_order()
-    context = callback_context()
+    context = (*callback_context(), _participants.get())
     if not host().show_alert(owner, token, json.dumps(options, ensure_ascii=False)):
         return False
     dialog._dismissed = False
@@ -263,14 +273,15 @@ def finish_alert(owner, token, choice):
         bind_plugin(previous)
 
 
-def unregister_hooks(plugin_id, event=None):
+def unregister_hooks(plugin_id, event=None, callback=None):
     if event is None:
         _TASKS.pop(plugin_id, None)
         discard_alert(plugin_id)
     events = [event] if event else list(HOOKS.keys())
     for name in events:
         entries = HOOKS.get(name, [])
-        kept = [item for item in entries if item["plugin"] != plugin_id]
+        kept = [item for item in entries if item["plugin"] != plugin_id
+                or (callback is not None and item["callback"] != callback)]
         if kept:
             HOOKS[name] = kept
         else:
@@ -341,13 +352,59 @@ def _can_send(account):
             and (account is None or int(account) == selected))
 
 
-def send_text_to(peer, text, account=None):
+)PY" R"PY(
+def dialog_id(peer):
+    # Telegram Desktop stores the chat kind above the low 48 bits. Android
+    # uses negative IDs for both kinds of group, so keep the original peer
+    # in the event scope to resolve a reply without guessing its type.
+    return -(peer & ((1 << 48) - 1)) if peer >> 48 in (1, 2) else peer
+
+
+def message_entities(entities):
+    result = []
+    for item in entities:
+        if len(result) >= 100:
+            break
+        if not isinstance(item, dict):
+            from markdown_utils import RawEntity
+            if not isinstance(item, RawEntity):
+                continue
+            item = item.to_tlrpc_object()
+        kind, start, size = item.get("type"), item.get("offset"), item.get("length")
+        if (kind not in ("bold", "italic", "strike", "underline", "spoiler", "code", "mention")
+                or type(start) is not int or type(size) is not int
+                or not 0 <= start < 2**31 or not 0 < size < 2**31):
+            continue
+        entity = {"type": kind, "offset": start, "length": size}
+        if kind == "mention":
+            uid = str(item.get("user_id", ""))
+            if not uid.isdecimal() or len(uid) > 15 or not 0 < int(uid) < (1 << 48):
+                continue
+            entity["user_id"] = uid
+        result.append(entity)
+    return sorted(result, key=lambda entity: entity["offset"])
+
+
+def send_text_to(peer, text, account=None, entities=None, reply=None):
     if not _can_send(account):
         return False
     peer = int(peer)
+    if peer < 0:
+        if peer != dialog_id(_peer.get()):
+            return False
+        peer = _peer.get()
     if not peer:
         return False
-    topic_root = _topic_root.get()
+    topic_root = _topic_root.get() if peer == _peer.get() else 0
+    if reply is not None:
+        reply_id = getattr(getattr(reply, "messageOwner", None), "id", 0)
+        if (peer != _peer.get() or not reply_id or not hasattr(_eg_host, "send_formatted")
+                or reply_id != int((_participants.get() or {}).get("reply_id", 0))):
+            return False
+        return bool(host().send_formatted(peer, topic_root, str(text),
+                                         json.dumps(message_entities(entities or ())), reply_id))
+    if entities and hasattr(_eg_host, "send_formatted"):
+        return bool(host().send_formatted(peer, topic_root, str(text), json.dumps(message_entities(entities))))
     if (topic_root and int(peer) == int(_peer.get())
             and hasattr(_eg_host, "send_text_to_topic")):
         return bool(host().send_text_to_topic(peer, topic_root, str(text)))
@@ -377,10 +434,22 @@ def toast(text):
     return host().toast(str(text))
 
 
+class ArrayList(list):
+    def add(self, item):
+        self.append(item)
+        return True
+
+    def get(self, index):
+        return self[index]
+
+    def size(self):
+        return len(self)
+
+
 class Message:
     __slots__ = (
         "peer_id", "message_id", "text", "sender_name",
-        "outgoing", "account", "deleted")
+        "outgoing", "account", "deleted", "entities", "formatted_text")
 
     def __init__(self, data):
         self.peer_id = int(data.get("peer_id") or 0)
@@ -390,10 +459,13 @@ class Message:
         self.outgoing = bool(data.get("outgoing"))
         self.account = int(data.get("account") or 0)
         self.deleted = False
+        self.entities = []
+        self.formatted_text = None
 
     def to_dict(self):
         return {
             "text": self.text,
+            "entities": self.entities if self.text == self.formatted_text else [],
             "deleted": self.deleted,
             "peer_id": str(self.peer_id),
         }
@@ -451,7 +523,7 @@ def dispatch(event, data_json):
         with account_scope(
                 data.get("account", hook_account()),
                 data.get("peer_id"),
-                data.get("topic_root_id")):
+                data.get("topic_root_id"), data.get("participants")):
             return _dispatch(event, data)
     finally:
         if plugin_id() != previous:
@@ -710,10 +782,24 @@ class BasePlugin:
     def _run_send_message_hook(self, message):
         from client_utils import SendMessageParams
 
+        if self.id == "paranoia" and message.text.startswith("."):
+            # 1.2.0 keeps only one pending message. Never replace the text or
+            # recipient while its dialog is being scheduled or displayed.
+            if getattr(self, "_pending_send", None) and _eg_runtime.alert_pending(self.id):
+                return CANCEL
+            # Qt executes a confirmed send synchronously. Only this nested
+            # send can bypass the prompt, not the next 100 ms of typing.
+            if not _eg_runtime._dialog_button.get():
+                self._is_resending = False
         params = SendMessageParams(
-            peer=message.peer_id,
+            peer=_eg_runtime.dialog_id(message.peer_id),
             message=message.text,
             account=message.account)
+        if _eg_runtime._participants.get():
+            from org.telegram.tgnet import participants
+            people = participants(message.account)
+            params.from_id = people.getClientUserId()
+            params.replyToMsg = people.reply()
         result = self.on_send_message_hook(message.account, params)
         if not result:
             return None
@@ -728,6 +814,10 @@ class BasePlugin:
                 text = getattr(updated, "message", None)
                 if text is not None:
                     message.text = str(text)
+                    entities = getattr(updated, "entities", None)
+                    if entities:
+                        message.entities = _eg_runtime.message_entities(entities)
+                        message.formatted_text = message.text
                 if strategy == HookStrategy.MODIFY_FINAL:
                     return _eg_runtime.MODIFY_FINAL
                 return message.text
@@ -741,7 +831,42 @@ class BasePlugin:
             return callback
         raise AttributeError("Plugin method %s_hook is not defined" % name)
 
+    def _run_update_hook(self, message):
+        from org.telegram.tgnet import make_update
+        if not _eg_runtime._can_send(message.account):
+            return
+        if self.id == "roleplay_plugin" and self.get_setting("owner_only", True):
+            # RP 1.4 otherwise processes other users' .rpname even in private mode.
+            return
+        update = make_update(message, self._update_types)
+        if update is not None:
+            self.on_update_hook(type(update).__name__, message.account, update)
+
+    def _sync_update_hook(self):
+        # In private mode RPCommands only needs the outgoing composer hook.
+        enabled = bool(self.__dict__.get("_update_types")) and (
+            self.id != "roleplay_plugin" or not self.get_setting("owner_only", True))
+        if enabled == self.__dict__.get("_updates_active", False):
+            return
+        if enabled:
+            _eg_runtime.register_hook(_eg_runtime.EVENT_INCOMING,
+                self._run_update_hook, self._update_priority, MODE_AFTER, self.id)
+        else:
+            _eg_runtime.unregister_hooks(self.id, _eg_runtime.EVENT_INCOMING, self._run_update_hook)
+        self._updates_active = enabled
+
     def add_hook(self, name, match_substring=False, priority=0):
+        if callable(getattr(self, "on_update_hook", None)):
+            supported = ("TL_updateNewMessage", "TL_updateNewChannelMessage",
+                         "TL_updateShortMessage", "TL_updateShortChatMessage")
+            matches = [key for key in supported if key == name or (match_substring and name in key)]
+            if matches:
+                types = self.__dict__.setdefault("_update_types", {})
+                if not types:
+                    self._update_priority = priority
+                types[name] = matches
+                self._sync_update_hook()
+                return self._run_update_hook
         callback = self._hook_callback(name)
         _eg_runtime.register_hook(name, callback, priority, MODE_REPLACE, self.id)
         self._hooks.append((name, callback))
@@ -751,6 +876,12 @@ class BasePlugin:
         return self.add_hook(EVENT_SEND_MESSAGE, False, priority)
 
     def remove_hook(self, name):
+        if name == "on_send_message_hook":
+            name = EVENT_SEND_MESSAGE
+        types = self.__dict__.get("_update_types", {})
+        if types.pop(name, None) is not None:
+            self._sync_update_hook()
+            return
         _eg_runtime.unregister_hooks(self.id, name)
         self._hooks = [item for item in self._hooks if item[0] != name]
 
@@ -761,6 +892,8 @@ class BasePlugin:
     def set_setting(self, key, value, reload_settings=False):
         import plugin_settings
         result = plugin_settings.set_setting(self.id, key, value)
+        if self.id == "roleplay_plugin" and key == "owner_only":
+            self._sync_update_hook()
         if reload_settings:
             self.reload_settings()
         return result
@@ -776,6 +909,8 @@ class BasePlugin:
     def import_settings(self, settings, reload_settings=True):
         import plugin_settings
         result = plugin_settings.set_all_settings(self.id, settings)
+        if self.id == "roleplay_plugin":
+            self._sync_update_hook()
         if reload_settings:
             self.reload_settings()
         return result
@@ -907,6 +1042,9 @@ class BasePlugin:
             text = getattr(row, "text", None) or getattr(row, "hint", None) or getattr(row, "key", "")
             item = dict(type=kind, text=str(text or "")[:256],
                         subtext=str(getattr(row, "subtext", "") or "")[:1024])
+            if (self.id == "roleplay_plugin" and kind == "switch" and row.key == "owner_only"):
+                item.update(text="Только мои RP-команды",
+                            subtext="Выключите, чтобы разрешить другим участникам вызывать команды и менять своё RP-имя.")
             value = None
             if kind in ("switch", "selector", "input", "edit_text"):
                 if not isinstance(row.key, str) or not row.key:
@@ -954,6 +1092,11 @@ class BasePlugin:
                 continue
             if token or callable(condition):
                 context = json.loads(payload or "{}")
+                if menu == 1 and "message_id" in context and "text" in context:
+                    from types import SimpleNamespace
+                    context["message"] = SimpleNamespace(messageText=context["text"],
+                        messageOwner=SimpleNamespace(message=context["text"],
+                            id=int(context.get("message_id") or 0), out=bool(context.get("outgoing"))))
                 previous = _eg_runtime.plugin_id()
                 try:
                     _eg_runtime.bind_plugin(self.id)
@@ -1183,7 +1326,7 @@ class SendMessageParams:
         self.message = message
         self.caption = caption
         self.account = _eg_runtime.current_account() if account is None else account
-        self.entities = None
+        self.entities = _eg_runtime.ArrayList()
         self.replyToMsg = None
         for key, value in kwargs.items():
             setattr(self, key, value)
@@ -1193,7 +1336,7 @@ def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
     from extera_utils.text_formatting import parse_text
     if parse_mode:
         text = parse_text(text, parse_mode)["message"]
-    return _eg_runtime.send_text_to(peer, text, account)
+    return _eg_runtime.send_text_to(peer, text, account, kwargs.get("entities"), kwargs.get("replyToMsg"))
 
 
 def send_message(params, parse_mode=None, *, account=None):
@@ -1206,7 +1349,8 @@ def send_message(params, parse_mode=None, *, account=None):
         account = params.get("account")
     if peer is None:
         return send_to_active_chat(text, account=account, parse_mode=parse_mode)
-    return send_text(peer, text, account=account, parse_mode=parse_mode)
+    return send_text(peer, text, account=account, parse_mode=parse_mode,
+                     entities=params.get("entities"), replyToMsg=params.get("replyToMsg"))
 
 
 def send_to_active_chat(text, *, account=None, parse_mode=None):
@@ -1236,7 +1380,8 @@ def get_account_instance(account=None):
 
 
 def get_messages_controller(account=None):
-    return _Unsupported("get_messages_controller")
+    from org.telegram.tgnet import participants
+    return participants(account)
 
 
 def get_contacts_controller(account=None):
@@ -1260,7 +1405,8 @@ def get_notifications_controller(account=None):
 
 
 def get_messages_storage(account=None):
-    return _Unsupported("get_messages_storage")
+    from org.telegram.tgnet import participants
+    return participants(account)
 
 
 def get_send_messages_helper(account=None):
@@ -1292,7 +1438,8 @@ def get_media_controller():
 
 
 def get_user_config(account=None):
-    return _Unsupported("get_user_config")
+    from org.telegram.tgnet import participants
+    return participants(account)
 
 
 class _DesktopFragment(_Unsupported):
@@ -1496,8 +1643,7 @@ class File:
 )PY";
 
 const char kJavaUtilModule[] = R"PY(
-class ArrayList(list):
-    pass
+from _eg_runtime import ArrayList
 
 
 class HashMap(dict):
@@ -1508,6 +1654,104 @@ class Arrays:
     @staticmethod
     def asList(items):
         return list(items)
+)PY";
+
+const char kTelegramMessengerModule[] = R"PY(
+import _eg_runtime
+
+
+class AndroidUtilities:
+    @staticmethod
+    def addToClipboard(text):
+        if not _eg_runtime._dialog_button.get() or not _eg_runtime._can_send(None):
+            raise RuntimeError("Copy requires a dialog button in the active account")
+        return _eg_runtime.host().copy_text(str(text))
+)PY";
+
+const char kTelegramTgnetModule[] = R"PY(
+from types import SimpleNamespace
+import _eg_runtime as runtime
+
+
+class TLRPC:
+    class TL_peerUser(SimpleNamespace): pass
+    class TL_peerChat(SimpleNamespace): pass
+    class TL_peerChannel(SimpleNamespace): pass
+    class Message(SimpleNamespace): pass
+    class TL_updateNewMessage(SimpleNamespace): pass
+    class TL_updateNewChannelMessage(SimpleNamespace): pass
+    class TL_updateShortMessage(SimpleNamespace): pass
+    class TL_updateShortChatMessage(SimpleNamespace): pass
+
+
+def _peer(value):
+    kind, number = divmod(int(value), 1 << 48)
+    if kind == 0 and number:
+        return TLRPC.TL_peerUser(user_id=number)
+    if kind == 1:
+        return TLRPC.TL_peerChat(chat_id=number)
+    if kind == 2:
+        return TLRPC.TL_peerChannel(channel_id=number)
+    return None
+
+
+class participants:
+    # A snapshot of the participants in this event. No history lookup or
+    # background fetch, even when the script defers work to the UI thread.
+    def __init__(self, account=None):
+        current = runtime.current_account()
+        self.data = (runtime._participants.get() or {}) if account in (None, current) else {}
+        self.peer = runtime._peer.get()
+
+    def getClientUserId(self):
+        return int(self.data.get("self", {}).get("id", 0))
+
+    def getCurrentUser(self):
+        return self.getUser(self.getClientUserId())
+
+    def getUser(self, user_id):
+        user_id = int(user_id)
+        if 0 < user_id < (1 << 48):
+            for key in ("self", "sender", "reply"):
+                person = self.data.get(key, {})
+                if int(person.get("id", 0)) == user_id:
+                    return SimpleNamespace(id=user_id, first_name=person.get("first_name", ""),
+                                           username=person.get("username", ""))
+        return None
+
+    def getMessage(self, dialog_id, message_id):
+        number = int(self.data.get("reply_id", 0))
+        if (number and number == int(message_id) and self.data.get("reply")
+                and int(dialog_id) in (self.peer, runtime.dialog_id(self.peer))):
+            return TLRPC.Message(id=number, peer_id=_peer(self.peer),
+                                  from_id=_peer(self.data["reply"]["id"]))
+        return None
+
+    def reply(self):
+        message = self.getMessage(self.peer, self.data.get("reply_id", 0))
+        return SimpleNamespace(messageOwner=message) if message else None
+
+
+def make_update(message, registrations):
+    people = participants(message.account)
+    sender = int(people.data.get("sender", {}).get("id", 0))
+    peer = _peer(people.peer)
+    if (not peer or message.outgoing or not message.text or not sender
+            or sender == people.getClientUserId() or not isinstance(_peer(sender), TLRPC.TL_peerUser)):
+        return None
+    fields = dict(id=message.message_id, message=message.text, out=False,
+                  reply_to_msg_id=int(people.data.get("reply_id", 0)))
+    # A single new item can match several subscriptions. Prefer the full
+    # update and synthesize a short update only for short-only subscribers.
+    names = {name for batch in registrations.values() for name in batch}
+    channel = isinstance(peer, TLRPC.TL_peerChannel)
+    full = TLRPC.TL_updateNewChannelMessage if channel else TLRPC.TL_updateNewMessage
+    if full.__name__ in names:
+        return full(message=TLRPC.Message(peer_id=peer, from_id=_peer(sender), **fields))
+    if isinstance(peer, TLRPC.TL_peerUser) and "TL_updateShortMessage" in names:
+        return TLRPC.TL_updateShortMessage(user_id=peer.user_id, **fields)
+    if isinstance(peer, TLRPC.TL_peerChat) and "TL_updateShortChatMessage" in names:
+        return TLRPC.TL_updateShortChatMessage(chat_id=peer.chat_id, from_id=sender, **fields)
 )PY";
 
 const char kAndroidUtilsModule[] = R"PY(
@@ -1759,9 +2003,28 @@ def get_metadata(file_path, data=None):
         classes = set()
         methods = {}
         values = {}
+        has_deck = False
+        desktop_symbols = {
+            "org.telegram.tgnet": ("TLRPC", {
+                "Message", "TL_peerUser", "TL_peerChat", "TL_peerChannel",
+                "TL_updateNewMessage", "TL_updateNewChannelMessage",
+                "TL_updateShortMessage", "TL_updateShortChatMessage"}),
+            "org.telegram.messenger": ("AndroidUtilities", {"addToClipboard"}),
+        }
+        referenced = None
         required_tables = {"DEFAULT_GAME_DATA", "CARDS_DATA", "BOOSTERS"}
         for node in module.body:
             if isinstance(node, ast.ImportFrom):
+                if node.module in desktop_symbols and len(node.names) == 1:
+                    symbol, supported = desktop_symbols[node.module]
+                    alias = node.names[0]
+                    if referenced is None:
+                        referenced = {}
+                        for ref in ast.walk(module):
+                            if isinstance(ref, ast.Attribute) and isinstance(ref.value, ast.Name):
+                                referenced.setdefault(ref.value.id, set()).add(ref.attr)
+                    if alias.name == symbol and referenced.get(alias.asname or symbol, set()) <= supported:
+                        continue
                 imports.add(node.module or "")
             elif isinstance(node, ast.Import):
                 imports.update(alias.name for alias in node.names)
@@ -1771,6 +2034,9 @@ def get_metadata(file_path, data=None):
                     methods[node.name] = {fn.name for fn in node.body if isinstance(fn, ast.FunctionDef)}
             elif isinstance(node, ast.Assign) and len(node.targets) == 1:
                 key = getattr(node.targets[0], "id", "")
+                if (key == "CARD_READING_HTML" and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str) and "const DECK" in node.value.value):
+                    has_deck = True
                 if isinstance(node.value, ast.Dict):
                     required_tables.discard(key)
                 if key in ("SPEED_DURATIONS_MS", "TYPE_STYLE_LABELS_RU", "SPEED_LABELS_RU"):
@@ -1778,6 +2044,47 @@ def get_metadata(file_path, data=None):
                         values[key] = ast.literal_eval(node.value)
                     except (ValueError, TypeError, RecursionError):
                         pass
+        # Only bind unconditional imports of the two Java bridges. Optional
+        # imports and unrelated functions named find_class must stay portable.
+        bridges = {"java": "jclass", "hook_utils": "find_class"}
+        lookups = set()
+        for node in module.body:
+            if isinstance(node, ast.ImportFrom) and not node.level and node.module in bridges:
+                for alias in node.names:
+                    if alias.name == bridges[node.module]:
+                        lookups.add((None, alias.asname or alias.name))
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in bridges:
+                        lookups.add((alias.asname or alias.name, bridges[alias.name]))
+        if lookups:
+            # Hook installers often catch lookup failures and silently disable
+            # the entire hook. Otherwise a guarded lookup may be a fallback.
+            installs_hooks = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                                 and n.func.attr in ("hook_method", "hook_all_methods")
+                                 for n in ast.walk(module))
+            pending = [module]
+            while pending:
+                node = pending.pop()
+                if isinstance(node, (ast.If, ast.IfExp, ast.BoolOp)) or (
+                        isinstance(node, ast.Try) and not installs_hooks):
+                    continue
+                pending.extend(ast.iter_child_nodes(node))
+                if not (isinstance(node, ast.Call) and len(node.args) == 1
+                        and isinstance(node.args[0], ast.Constant)):
+                    continue
+                func = node.func
+                if isinstance(func, ast.Name):
+                    key = (None, func.id)
+                elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    key = (func.value.id, func.attr)
+                else:
+                    continue
+                name = node.args[0].value
+                if (key in lookups and isinstance(name, str) and len(name) <= 256
+                        and name.startswith(("android.", "androidx.", "org.telegram."))
+                        and all(part.isidentifier() for part in name.replace("$", "_").split("."))):
+                    imports.add(name)
         mobile = sorted(name for name in imports if name.split(".")[0] in
                         ("android", "androidx") or name.startswith("org.telegram."))
         durations = values.get("SPEED_DURATIONS_MS")
@@ -1789,6 +2096,21 @@ def get_metadata(file_path, data=None):
                 and isinstance(styles, (list, tuple)) and len(styles) == 12
                 and all(isinstance(value, str) and len(value) < 96 for value in styles)):
             metadata["flow"] = json.dumps(dict(durations=durations, styles=styles))
+        elif (metadata.get("id") == "no_auto_play" and metadata.get("version") == "2.0"
+                and {"CleanupPlayerHook", "AutoNextHook"} <= classes
+                and {"on_plugin_load", "create_settings", "should_stop_track_autoplay", "should_stop_voice_autoplay"}
+                <= methods.get("NoAutoPlay", set())):
+            metadata["adapter"] = "no_auto_play"
+        elif (metadata.get("id") == "plugins_command_scanner" and metadata.get("version") == "1.0.1"
+                and "CustomTextWatcher" in classes
+                and {"on_plugin_load", "refresh_commands_cache", "show_interactive_menu", "attach_watcher"}
+                <= methods.get("PluginCommandsScanner", set())):
+            metadata["adapter"] = "command_scanner"
+        elif (metadata.get("id") == "card_reading" and metadata.get("version") == "1.0"
+                and has_deck and "android.webkit" in imports
+                and {"on_plugin_load", "on_send_message_hook", "_on_menu_click", "_show_dialog"}
+                <= methods.get("CardReadingPlugin", set())):
+            metadata["adapter"] = "card_reading"
         elif (metadata.get("id") == "chess_game" and "Game" in classes
                 and {"on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats"}
                 <= methods.get("ChessPlugin", set())):
@@ -1953,6 +2275,13 @@ class RawEntity:
     type: str = ""
     offset: int = 0
     length: int = 0
+    user_id: str = ""
+
+    def to_tlrpc_object(self):
+        item = {"type": self.type, "offset": self.offset, "length": self.length}
+        if self.user_id:
+            item["user_id"] = str(self.user_id)
+        return item
 
 
 @dataclass
@@ -1972,9 +2301,36 @@ def to_utf16_len(s):
     return len(s.encode("utf-16-le")) // 2
 
 
+# A flat subset of Telegram markdown. Keep unmatched punctuation and
+# underscores in usernames literal. Restrict link targets to user mentions.
+import re
+
+_MARKS = {"**": "bold", "*": "bold", "_": "italic", "__": "underline",
+          "~~": "strike", "||": "spoiler", "`": "code"}
+_TOKEN = re.compile(
+    r"\[([^\]\n]{1,256})\]\(tg://user\?id=([1-9][0-9]{0,14})\)"
+    r"|(?<![\w@])(\*\*|\*|__|_|~~|\|\||`)([^\n\[]{1,4096}?)\3(?!\w)")
+
+
 def parse_markdown(markdown):
-    from extera_utils.text_formatting import parse_text
-    return ParsedMessage(text=parse_text(markdown, "markdown")["message"])
+    source = str(markdown or "")
+    entities, parts = [], []
+    start = offset = 0
+    for match in _TOKEN.finditer(source):
+        if len(entities) >= 100:
+            break
+        label, user_id, mark, value = match.groups()
+        prefix = source[start:match.start()]
+        value = label or value
+        offset += to_utf16_len(prefix)
+        length = to_utf16_len(value)
+        kind = "mention" if label else _MARKS[mark]
+        entities.append(RawEntity(kind, offset, length, user_id or ""))
+        parts.extend((prefix, value))
+        start = match.end()
+        offset += length
+    parts.append(source[start:])
+    return ParsedMessage("".join(parts), entities)
 )PY";
 
 const char kUiModule[] = R"PY(
@@ -2180,7 +2536,11 @@ class AlertDialogBuilder:
             if choice == -4 and not self._dismissed:
                 _call(self._on_cancel, (self,))
             elif choice in self._buttons:
-                _call(self._buttons[choice], (self, choice), (self,))
+                button = _eg_runtime._dialog_button.set(True)
+                try:
+                    _call(self._buttons[choice], (self, choice), (self,))
+                finally:
+                    _eg_runtime._dialog_button.reset(button)
             elif 0 <= choice < len(self._options.get("items", ())):
                 _call(self._items, (self, choice), (choice,))
         finally:
@@ -2345,6 +2705,8 @@ const ModuleEntry kModules[] = {
 	{ "java.lang", kJavaLangModule },
 	{ "java.io", kJavaIoModule },
 	{ "java.util", kJavaUtilModule },
+	{ "org.telegram.tgnet", kTelegramTgnetModule },
+	{ "org.telegram.messenger", kTelegramMessengerModule },
 	{ "android_utils", kAndroidUtilsModule },
 	{ "extera_utils", kExteraUtilsModule },
 	{ "extera_utils.lifecycle", kExteraUtilsLifecycleModule },

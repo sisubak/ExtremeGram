@@ -1052,6 +1052,14 @@ AutocompleteQuery ParseMentionHashtagBotCommandQuery(
 					result.query = text.mid(i - 1, position - fragmentPosition - i + 1);
 				}
 				return result;
+			} else if (text[i - 1] == u'.') {
+				// A plugin command must be the entire input, without arguments.
+				if (features.autocompleteCommands && !mentionInCommand
+					&& i == 1 && !fragmentPosition && cursor.atEnd()) {
+					result.fromStart = true;
+					result.query = text;
+				}
+				return result;
 			} else if (text[i - 1] == '!') {
 				if (!features.autocompleteModeCommands) {
 					return {};

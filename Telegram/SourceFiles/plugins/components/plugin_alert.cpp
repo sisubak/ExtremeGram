@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonArray>
 #include <QtCore/QLocale>
 #include <QtCore/QPointer>
+#include <QtCore/QtMath>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
@@ -29,7 +30,7 @@ constexpr auto kMaxItems = 128;
 QString Bounded(QString text, int limit, bool multiline = false) {
 	if (text.size() > limit) {
 		text.truncate(limit - 1);
-		if (text.back().isHighSurrogate()) {
+		if (text.at(text.size() - 1).isHighSurrogate()) {
 			text.chop(1);
 		}
 		text += QChar(0x2026);

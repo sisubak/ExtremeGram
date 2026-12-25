@@ -14,6 +14,35 @@ PyMethodDef Methods[] = {
 	{ nullptr, nullptr, 0, nullptr },
 };
 
+QString CheckMessageFormatting() {
+	const auto code = R"PY(
+from org.telegram.tgnet import TLRPC
+from org.telegram.messenger import AndroidUtilities
+from java.util import ArrayList
+from java import jint
+from markdown_utils import parse_markdown
+from _eg_runtime import message_entities
+
+assert TLRPC.TL_peerUser(user_id=jint(42)).user_id == 42
+assert callable(AndroidUtilities.addToClipboard)
+parsed = parse_markdown("🎲 [Ира](tg://user?id=42) *тест* `код` @a_b_c")
+assert parsed.text == "🎲 Ира тест код @a_b_c"
+entities = ArrayList()
+for item in parsed.entities:
+    entities.add(item.to_tlrpc_object())
+assert message_entities(parsed.entities) == message_entities(entities) == [
+    dict(type="mention", offset=3, length=3, user_id="42"),
+    dict(type="bold", offset=7, length=4),
+    dict(type="code", offset=12, length=3)]
+assert not message_entities([dict(type="text_url", offset=0, length=5),
+                             dict(type="mention", offset=0, length=5, user_id="-1")])
+assert parse_markdown("a_b_c *x").text == "a_b_c *x"
+)PY";
+	return (PyRun_SimpleString(code) == 0)
+		? QString()
+		: QStringLiteral("Android imports or message formatting failed");
+}
+
 QString CheckModules() {
 	for (const auto &name : Plugins::PythonShims::Names()) {
 		const auto module = PyImport_ImportModule(name.toUtf8().constData());
@@ -138,6 +167,7 @@ int main() {
 		return 1;
 	}
 	const auto result = Test::NamedChecks::Run({
+		{ "Android imports and UTF-16 message formatting", CheckMessageFormatting },
 		{ "embedded API imports", CheckModules },
 		{ "embedded plugin, menu, settings and unload", CheckPlugin },
 		{ "host event subscriptions", CheckHookInterest },

@@ -2,6 +2,7 @@
 
 #include "components/interface_box.h"
 #include "ui/vertical_list.h"
+#include "ui/wrap/slide_wrap.h"
 #include <QtCore/QMimeData>
 #include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
@@ -23,6 +24,12 @@ bool UsesOnlyQt(const PluginInfo &info) {
 QString AdapterDescription(const QString &adapter) {
 	if (adapter == u"chess"_q) {
 		return u"Шахматный движок и команды работают на Python. Доску можно открыть здесь, в меню чата или командой .chess."_q;
+	} else if (adapter == u"command_scanner"_q) {
+		return u"Введите точку в начале сообщения, чтобы увидеть команды включённых плагинов. Выбор вставит команду с пробелом. Также доступны ваши команды из RPCommands."_q;
+	} else if (adapter == u"no_auto_play"_q) {
+		return u"Выберите, когда плеер должен останавливаться после трека, голосового сообщения или кружка."_q;
+	} else if (adapter == u"card_reading"_q) {
+		return u"Гадание на 27 картах. Откройте здесь, в меню чата или командой .гадать. На компьютере доступна текстовая версия без загрузки изображений."_q;
 	} else if (adapter == u"clicker"_q) {
 		return u"Открывайте кликер здесь или из меню чата. Игра использует Python и сохраняет прогресс на этом компьютере."_q;
 	} else if (adapter == u"cubes"_q) {
@@ -172,6 +179,54 @@ void by_utf8xbot_83612(Panel box, PluginInfo info) {
 	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 }
 
+void AutoPlaySettingsBox(Panel box) {
+	by_utf8xbot_83603(box, u"Автовоспроизведение"_q);
+	const auto list = box->verticalLayout();
+	const auto original = PythonAutoPlaySettings();
+	if (original.isEmpty()) {
+		by_utf8xbot_83605(list, u"Настройки недоступны. Проверьте, включён ли плагин No Auto Play."_q);
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+		return;
+	}
+	const auto trackKey = u"stop_track_autoplay"_q;
+	const auto voiceKey = u"stop_voice_autoplay"_q;
+	const auto separatedKey = u"stop_separated_voice_only"_q;
+	const auto toggle = [&](Custom::Inline::List rows, QString label, const QString &key, bool fallback) {
+		const auto button = Settings::AddButtonWithIcon(rows,
+			rpl::single(std::move(label)), st::settingsButtonNoIcon);
+		button->setAllowTextLines(2);
+		button->toggleOn(rpl::single(original.value(key).toBool(fallback)));
+		return button;
+	};
+	Ui::AddSubsectionTitle(list, rpl::single(u"Останавливать воспроизведение"_q));
+	const auto tracks = toggle(list, u"После каждого трека"_q, trackKey, true);
+	const auto voice = toggle(list, u"После голосового сообщения или кружка"_q, voiceKey, true);
+	const auto wrap = list->add(object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+		list, object_ptr<Ui::VerticalLayout>(list)));
+	const auto separated = toggle(wrap->entity(),
+		u"Делать исключение для соседних сообщений"_q, separatedKey, false);
+	by_utf8xbot_83605(wrap->entity(),
+		u"Голосовые и кружки будут играть подряд, если между ними нет других сообщений."_q);
+	wrap->toggleOn(voice->toggledValue());
+	wrap->finishAnimating();
+	box->addButton(tr::lng_settings_save(), [=] {
+		if (PythonAutoPlaySettings() != original) {
+			box->showToast(u"Настройки изменились. Откройте их заново."_q);
+			return;
+		}
+		if (!SavePythonAutoPlaySettings({
+				{ trackKey, tracks->toggled() },
+				{ voiceKey, voice->toggled() },
+				{ separatedKey, separated->toggled() },
+			})) {
+			box->showToast(u"Не удалось сохранить настройки воспроизведения."_q);
+			return;
+		}
+		box->closeBox();
+	});
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+}
+
 void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	const auto list = box->verticalLayout();
 	if (!info.python && !info.enabled) {
@@ -228,9 +283,14 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	by_utf8xbot_83605(list, !info.flow.isEmpty()
 		? u"Набор и стирание текста, частицы, курсор и подсказка. Эффекты можно настроить здесь."_q
 		: !info.adapter.isEmpty() ? AdapterDescription(info.adapter) : info.description);
-	if (info.loaded && !info.adapter.isEmpty()) {
+	if (info.loaded && info.adapter == u"no_auto_play"_q) {
+		by_utf8xbot_83604(list, u"Настройки воспроизведения"_q, &st::menuIconSettings, [=] {
+			box->getDelegate()->show(Box(AutoPlaySettingsBox));
+		});
+	} else if (info.loaded && !info.adapter.isEmpty() && info.adapter != u"command_scanner"_q) {
 		const auto pet = (info.adapter == u"pet"_q);
 		const auto label = pet ? u"Настроить питомца"_q
+			: info.adapter == u"card_reading"_q ? u"Гадать"_q
 			: info.adapter == u"clicker"_q ? u"Открыть кликер"_q
 			: info.adapter == u"chess"_q ? u"Открыть шахматы"_q : u"Бросить кубики"_q;
 		by_utf8xbot_83604(list, label, pet ? &st::menuIconSettings : &st::menuIconEgAddons, [=] {

@@ -2668,15 +2668,17 @@ void ChatWidget::send(Api::SendOptions options) {
 			_composeControls->clear();
 			return;
 		}
-		const auto result = Plugins::PrepareComposerMessage(_history, candidate.text);
+		const auto result = Plugins::PrepareComposerMessage(
+			_history,
+			candidate,
+			_composeControls->replyingToMessage().messageId,
+			qint64(resolvedTopicRootId().bare));
 		if (result == Plugins::ComposerResult::Blocked) {
 			controller()->showToast(tr::lng_extremegram_anti_ad_blocked(tr::now));
 			return;
 		} else if (result == Plugins::ComposerResult::Consumed) {
 			_composeControls->clear();
 			return;
-		} else if (result == Plugins::ComposerResult::Rewritten) {
-			candidate.tags.clear();
 		}
 		auto message = Api::MessageToSend(prepareSendAction(options));
 		message.textWithTags = candidate;
@@ -2973,7 +2975,9 @@ void ChatWidget::sendTextWithTags(
 			message.action.options.suggest,
 			field ? MessageCursor(field) : MessageCursor(end, end, Ui::kQFixedMax),
 			message.webPage);
-		message.webPage = { .removed = true };
+		if (fieldText->text != textWithTags.text) {
+			message.webPage = { .removed = true };
+		}
 	}
 	if (options.scheduled
 		&& session().ephemeralMessages().wouldSend(message)) {

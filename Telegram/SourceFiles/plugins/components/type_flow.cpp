@@ -55,6 +55,11 @@ struct Options {
 
 Options options;
 
+template <typename Container, typename Predicate>
+void RemoveIf(Container &items, Predicate remove) {
+	items.erase(std::remove_if(items.begin(), items.end(), remove), items.end());
+}
+
 [[nodiscard]] QStringList CustomSymbols(const QString &symbols) {
 	if (symbols.isEmpty()) {
 		return { QStringLiteral("✦"), QStringLiteral("★"),
@@ -63,7 +68,7 @@ Options options;
 	auto result = QStringList();
 	if (symbols.contains(QChar(u' '))) {
 		result = symbols.split(QChar(u' '), Qt::SkipEmptyParts);
-		result.removeIf([](const auto &token) { return token.size() > 16; });
+		RemoveIf(result, [](const auto &token) { return token.size() > 16; });
 		if (!result.isEmpty()) {
 			return result;
 		}
@@ -542,7 +547,7 @@ private:
 			return;
 		}
 		const auto now = _clock.elapsed();
-		_glyphs.removeIf([&](const Glyph &glyph) {
+		RemoveIf(_glyphs, [&](const Glyph &glyph) {
 			return now - glyph.start >= glyph.duration();
 		});
 		while (!_particles.isEmpty() && now - _particles.front().start >= kParticleMs) {
@@ -623,7 +628,7 @@ QJsonObject RandomStyles(const QJsonObject &current, StyleMix mix) {
 
 void by_utf8xbot_82401(QTextEdit *editor, std::function<bool()> reduced,
 		std::function<void()> changed) {
-	overlays.removeIf([](const auto &overlay) { return overlay.isNull(); });
+	RemoveIf(overlays, [](const auto &overlay) { return overlay.isNull(); });
 	for (const auto &overlay : overlays) {
 		if (overlay->parentWidget() == editor->viewport()) {
 			return;

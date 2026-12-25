@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "chat_helpers/field_autocomplete.h"
 
+#include "custom/autistic/autistic_ignore_command.h"
 #include "custom/bot_mode_manager.h"
 
 #include "custom/client_badge_detector.h"
@@ -47,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "media/clip/media_clip_reader.h"
 #include "menu/menu_send.h" // SendMenu::FillSendMenu
+#include "plugins/plugin_python.h"
 #include "storage/storage_account.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/message_sending_animation_common.h"
@@ -100,44 +102,33 @@ constexpr auto kEphemeralHintHoverDelay = crl::time(500);
 		: Data::BotStatus::NoBots;
 }
 
-[[nodiscard]] bool IsExactModeCommand(const QString &rest) {
-	for (const auto &hint : Custom::BotModeManager::CommandHints()) {
-		if (rest.compare(hint.first, Qt::CaseInsensitive) == 0) {
+[[nodiscard]] bool IsExactLocalCommand(const QString &query) {
+	const auto plugin = query.startsWith(u'.');
+	const auto &hints = plugin
+		? Plugins::PythonCommandHints()
+		: Custom::BotModeManager::CommandHints();
+	const auto command = plugin ? query : query.mid(1);
+	for (const auto &hint : hints) {
+		if (command.compare(hint.first, Qt::CaseInsensitive) == 0) {
 			return true;
 		}
 	}
 	return false;
 }
 
-void ReplaceModeCommandToken(
+void ReplaceLocalCommandToken(
 		not_null<Ui::InputField*> field,
+		ComposeFeatures features,
 		const QString &command) {
-	const auto document = field->document();
-	const auto cursor = field->textCursor();
-	const auto position = cursor.position();
-	const auto block = document->findBlock(position);
-	auto start = -1;
-	for (auto i = position - 1; i >= block.position(); --i) {
-		const auto ch = block.text()[i - block.position()];
-		if (ch == u'!') {
-			start = i;
-			break;
-		} else if (!ch.isLetterOrNumber() && ch != u'_') {
-			break;
-		}
+	const auto parsed = ParseMentionHashtagBotCommandQuery(field, features);
+	if (!parsed.fromStart || parsed.query.isEmpty()
+		|| !command.startsWith(parsed.query, Qt::CaseInsensitive)
+		|| (command.startsWith(u'.') && !IsExactLocalCommand(command))) {
+		return;
 	}
-	auto replace = QTextCursor(document);
-	if (start >= 0) {
-		replace.setPosition(start);
-		replace.setPosition(position, QTextCursor::KeepAnchor);
-	} else {
-		replace.setPosition(position);
-	}
-	auto name = command;
-	if (name.startsWith(u'!')) {
-		name.remove(0, 1);
-	}
-	replace.insertText(u'!' + name + u' ');
+	auto cursor = field->textCursor();
+	cursor.setPosition(0, QTextCursor::KeepAnchor);
+	cursor.insertText(command + u' ');
 }
 
 template <typename T, typename U>
@@ -317,7 +308,7 @@ struct FieldAutocomplete::MentionRow {
 };
 
 struct FieldAutocomplete::BotCommandRow {
-	// Null for Autistic mode command rows (no userpic / username).
+	// Local rows have no user and store the complete command with its prefix.
 	UserData *user = nullptr;
 	QString command;
 	QString description;
@@ -509,6 +500,9 @@ void FieldAutocomplete::showFiltered(
 	case '!':
 		type = Type::ModeCommands;
 		plainQuery = base::StringViewMid(query, 1);
+		break;
+	case '.':
+		type = Type::PluginCommands;
 		break;
 	}
 	const auto resetScroll = (_type != type || _filter != plainQuery);
@@ -791,17 +785,18 @@ void FieldAutocomplete::updateFiltered(bool resetScroll) {
 			}
 			hrows.push_back(tag);
 		}
-	} else if (_type == Type::ModeCommands) {
-		const auto listAllSuggestions = _filter.isEmpty();
-		for (const auto &[command, hint]
-				: Custom::BotModeManager::CommandHints()) {
-			if (!listAllSuggestions
-				&& !command.startsWith(_filter, Qt::CaseInsensitive)) {
+	} else if (_type == Type::ModeCommands || _type == Type::PluginCommands) {
+		const auto plugin = (_type == Type::PluginCommands);
+		const auto &hints = plugin
+			? Plugins::PythonCommandHints()
+			: Custom::BotModeManager::CommandHints();
+		for (const auto &[command, hint] : hints) {
+			if (!command.startsWith(_filter, Qt::CaseInsensitive)) {
 				continue;
 			}
 			brows.push_back({
 				.user = nullptr,
-				.command = command,
+				.command = plugin ? command : u'!' + command,
 				.description = hint,
 			});
 		}
@@ -1793,7 +1788,7 @@ void FieldAutocomplete::Inner::paintRows(Painter &p, QRect clip) {
 					st::mentionPhotoSize);
 			}
 
-			const auto commandText = (user ? u"/"_q : u"!"_q) + toHighlight;
+			const auto commandText = user ? u'/' + toHighlight : toHighlight;
 
 			p.setPen(!user ? st::windowActiveTextFg
 				: selected ? st::mentionNameFgOver : st::mentionNameFg);
@@ -2070,7 +2065,7 @@ bool FieldAutocomplete::Inner::chooseAtIndex(
 					commandsWithUsername()
 						? ('@' + PrimaryUsername(user))
 						: QString())
-				: ('!' + command);
+				: command;
 			_botCommandChosen.fire({ user, commandString, method });
 			return true;
 		}
@@ -2623,6 +2618,8 @@ void InitFieldAutocomplete(
 		descriptor.stOverride);
 	const auto raw = autocomplete.get();
 	const auto field = descriptor.field;
+	const auto features = descriptor.features;
+	const auto show = descriptor.show;
 
 	field->rawTextEdit()->installEventFilter(raw);
 
@@ -2631,6 +2628,25 @@ void InitFieldAutocomplete(
 		const auto user = data.user;
 		const auto ctrlClick = base::IsCtrlPressed()
 			&& data.method == FieldAutocomplete::ChooseMethod::ByClick;
+		auto cursor = field->textCursor();
+		if (features().autocompleteModeCommands && cursor.atEnd()
+			&& !cursor.hasSelection() && !cursor.blockNumber()) {
+			// A Telegram name tag is plain display text to the command parser.
+			// Keep an explicit target even for a user without a public handle.
+			const auto replacement = Autistic::CompleteCommandMention(
+				cursor.block().text(),
+				data.mention,
+				peerToUser(user->id).bare,
+				ctrlClick);
+			if (!replacement.isEmpty()) {
+				cursor.select(QTextCursor::Document);
+				cursor.insertText(replacement);
+				if (replacement.endsWith(u'@')) {
+					show->showToast(tr::lng_extremegram_bot_mode_mute_need_reply(tr::now));
+				}
+				return;
+			}
+		}
 		if (data.mention.isEmpty() || ctrlClick) {
 			field->insertTag(
 				user->firstName.isEmpty() ? user->name() : user->firstName,
@@ -2649,18 +2665,18 @@ void InitFieldAutocomplete(
 	}, raw->lifetime());
 
 	const auto peer = descriptor.peer;
-	const auto features = descriptor.features;
 	const auto processShortcut = descriptor.processShortcut;
 	const auto shortcutMessages = (processShortcut != nullptr)
 		? &peer->owner().shortcutMessages()
 		: nullptr;
 	raw->botCommandChosen(
 	) | rpl::on_next([=](FieldAutocomplete::BotCommandChosen data) {
-		if (!features().autocompleteCommands) {
+		const auto current = features();
+		if (!current.autocompleteCommands) {
 			return;
 		}
 		if (!data.user) {
-			ReplaceModeCommandToken(field, data.command);
+			ReplaceLocalCommandToken(field, current, data.command);
 			return;
 		}
 		using Method = FieldAutocompleteChooseMethod;
@@ -2706,6 +2722,8 @@ void InitFieldAutocomplete(
 	const auto check = [=] {
 		auto parsed = ParseMentionHashtagBotCommandQuery(field, features());
 		if (parsed.query.isEmpty()) {
+		} else if (parsed.query.at(0) == u'.' && Plugins::PythonCommandHints().empty()) {
+			parsed = {};
 		} else if (parsed.query[0] == '#'
 			&& cRecentWriteHashtags().isEmpty()
 			&& cRecentSearchHashtags().isEmpty()) {
@@ -2725,8 +2743,8 @@ void InitFieldAutocomplete(
 			peer->session().topGuestChatBots().reload();
 		}
 		if (parsed.query.size() > 1
-			&& parsed.query.at(0) == '!'
-			&& IsExactModeCommand(parsed.query.mid(1))) {
+			&& (parsed.query.at(0) == u'!' || parsed.query.at(0) == u'.')
+			&& IsExactLocalCommand(parsed.query)) {
 			raw->showFiltered(peer, QString(), parsed.fromStart);
 			return;
 		}

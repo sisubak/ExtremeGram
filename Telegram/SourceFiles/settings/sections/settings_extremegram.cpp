@@ -35,7 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <algorithm>
 #include <limits>
 #include "custom/redesign.h"
-#include "custom/components/frost.h"
+#include "custom/components/redesign_preview.h"
 #include "ui/abstract_button.h"
 #include "components/interface_box.h"
 #include "core/application.h"
@@ -248,55 +248,18 @@ void by_utf8xbot_64032(not_null<Window::SessionController*> controller) {
 		}, box->lifetime());
 		preview->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(preview);
-			p.setRenderHint(QPainter::Antialiasing);
-			const auto w = preview->width();
-			const auto h = preview->height();
-			if (w <= 0 || h <= 0) return;
-			const auto modern = mode->current() == 1;
-			const auto ultra = mode->current() == 2;
-			const auto accentColor = QColor(accent->getLastText());
-			const auto color = accentColor.isValid() ? accentColor : st::windowActiveTextFg->c;
-			const auto inset = style::ConvertScale(modern ? 7 : ultra ? 4 : 0);
-			const auto r = style::ConvertScale(radius->current()) * .7;
-			const auto base = st::windowBg->c;
-			const auto ink = st::windowFg->c;
-			const auto left = (w >= style::ConvertScale(315)) ? w / 3 : 0;
-			p.fillRect(preview->rect(), ultra ? ink : st::windowBgOver->c);
-			if (left) {
-				p.setBrush(mode->current() ? Custom::Frost::by_utf8xbot_83601(left, base, color, ultra) : QBrush(base));
-				p.setPen(Qt::NoPen);
-				p.drawRoundedRect(QRect(inset, inset, left - inset, h - 2 * inset), r, r);
-				const auto count = dense->current() ? 5 : 4;
-				const auto step = (h - 2 * inset) / count;
-				for (auto i = 0; i < count; ++i) {
-					const auto y = inset + i * step + step / 2;
-					const auto x = inset + step / 2;
-					p.setBrush(i ? st::windowSubTextFg->c : color);
-					p.drawEllipse(QPoint(x, y), step / 4, step / 4);
-					p.fillRect(inset + step, y - 4, left - inset - step - 12, 3, ink);
-					p.fillRect(inset + step, y + 3, left - inset - step - 22, 2, color);
-				}
-			}
-			const auto chat = QRect(left + inset, inset, w - left - 2 * inset, h - 2 * inset);
-			p.setBrush(base);
-			p.setPen(Qt::NoPen);
-			p.drawRoundedRect(chat, r, r);
-			p.setPen(ink);
-			p.drawText(chat.adjusted(10, 0, -6, 0).topLeft() + QPoint(0, p.fontMetrics().height() + 2), names.at(mode->current()));
-			const auto line = std::min(h / 5, p.fontMetrics().height() + 10);
-			const auto message = [&](QString text, int y, bool out) {
-				const auto size = std::min(chat.width() - 18, p.fontMetrics().horizontalAdvance(text) + 22);
-				const auto bounds = QRect(out ? chat.right() - size - 7 : chat.left() + 8, y, size, line);
-				Custom::Frost::by_utf8xbot_83602(p, bounds, out ? color : st::windowBgOver->c,
-					color, int(r), out, ultra);
-				p.setPen(out ? QColor(color.lightness() < 150 ? Qt::white : Qt::black) : ink);
-				p.drawText(bounds, Qt::AlignCenter, p.fontMetrics().elidedText(text, Qt::ElideRight, size - 12));
-			};
-			message(u"Встретимся в семь?"_q, h / 2 - line - gap->current() / 2, false);
-			message(u"Да, до встречи!"_q, h / 2 + 3 + gap->current() / 2, true);
-			p.setBrush(st::windowBgOver->c);
-			p.setPen(Qt::NoPen);
-			p.drawRoundedRect(chat.adjusted(7, chat.height() - line, -7, -5), r, r);
+			const auto color = QColor(accent->getLastText());
+			Custom::Frost::PaintRedesignPreview(p, preview->rect(), {
+				.base = st::windowBg->c,
+				.ink = st::windowFg->c,
+				.accent = (mode->current() != 0 && color.isValid())
+					? color
+					: st::windowActiveTextFg->c,
+				.mode = mode->current(),
+				.radius = radius->current(),
+				.spacing = gap->current(),
+				.dense = dense->current(),
+			}, names.at(mode->current()), u"Встретимся в семь?"_q, u"Да, до встречи!"_q);
 		}, preview->lifetime());
 		const auto profiles = integer(0);
 		by_utf8xbot_83607(box, u"Локальный профиль"_q,
