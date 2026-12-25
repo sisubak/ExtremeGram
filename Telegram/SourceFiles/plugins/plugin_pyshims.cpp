@@ -1759,6 +1759,7 @@ def get_metadata(file_path, data=None):
         classes = set()
         methods = {}
         values = {}
+        required_tables = {"DEFAULT_GAME_DATA", "CARDS_DATA", "BOOSTERS"}
         for node in module.body:
             if isinstance(node, ast.ImportFrom):
                 imports.add(node.module or "")
@@ -1770,6 +1771,8 @@ def get_metadata(file_path, data=None):
                     methods[node.name] = {fn.name for fn in node.body if isinstance(fn, ast.FunctionDef)}
             elif isinstance(node, ast.Assign) and len(node.targets) == 1:
                 key = getattr(node.targets[0], "id", "")
+                if isinstance(node.value, ast.Dict):
+                    required_tables.discard(key)
                 if key in ("SPEED_DURATIONS_MS", "TYPE_STYLE_LABELS_RU", "SPEED_LABELS_RU"):
                     try:
                         values[key] = ast.literal_eval(node.value)
@@ -1790,6 +1793,12 @@ def get_metadata(file_path, data=None):
                 and {"on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats"}
                 <= methods.get("ChessPlugin", set())):
             metadata["adapter"] = "chess"
+        elif (metadata.get("id") == "altushka_clicker_pg" and metadata.get("version") == "2.0"
+                and "TC" in classes and not required_tables
+                and {"on_plugin_load", "handle_click", "_buy_upgrade", "_buy_card", "_update_fever",
+                     "_open_lucky_box", "_passive_loop", "_do_prestige", "_refresh_daily_quests"}
+                <= methods.get("AltushkaClickerPlugin", set())):
+            metadata["adapter"] = "clicker"
         elif (metadata.get("id") == "kubicki" and "ActivityResultHook" in classes
                 and {"on_plugin_load", "on_plugin_unload"} <= methods.get("Hybrid3DCubesPlugin", set())):
             metadata["adapter"] = "cubes"

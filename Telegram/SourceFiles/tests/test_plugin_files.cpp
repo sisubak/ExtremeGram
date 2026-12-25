@@ -92,7 +92,8 @@ QString CheckSourceConfirmation() {
 		return QStringLiteral("An existing or dangling link was accepted");
 	}
 #endif
-	if (qt == python || qt == digest || python == digest
+	if (UsesQtAdapter({}, QStringLiteral("clicker"))
+		|| qt == python || qt == digest || python == digest
 		|| SourceApproved(qt, id, digest, false) || !SourceApproved(qt, id, digest, true)
 		|| !SourceApproved(python, id, digest, false) || SourceApproved(python, id, digest, true)
 		|| SourceApproved(qt, id, Digest("second"), true) || SourceApproved({}, id, {}, false)

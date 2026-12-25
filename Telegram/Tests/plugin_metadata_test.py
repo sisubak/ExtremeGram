@@ -29,10 +29,14 @@ def shim(name, symbol):
 PARSER = shim("extera_utils.metadata_parser", "ExteraUtilsMetadataParser")
 read = PARSER.get_metadata
 FLOW = "type_flow_exteraflow"
+CLICKER = "altushka_clicker_pg"
 DURATIONS = [45, 65, 85, 110, 150, 200, 270]
 STYLES = list("abcdefghijkl")
 PROFILES = {
     FLOW: ("flow", "TypeFlowPlugin", "SmoothTextWatcher", ()),
+    CLICKER: ("clicker", "AltushkaClickerPlugin", "TC", (
+        "on_plugin_load", "handle_click", "_buy_upgrade", "_buy_card", "_update_fever",
+        "_open_lucky_box", "_passive_loop", "_do_prestige", "_refresh_daily_quests")),
     "chess_game": ("chess", "ChessPlugin", "Game", (
         "on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats")),
     "kubicki": ("cubes", "Hybrid3DCubesPlugin", "ActivityResultHook", (
@@ -55,6 +59,8 @@ def sample(owner):
         source += f"    def {method}(self): pass\n"
     if owner == FLOW:
         source += f"SPEED_DURATIONS_MS = {tuple(DURATIONS)!r}\nTYPE_STYLE_LABELS_RU = {STYLES!r}\n"
+    elif owner == CLICKER:
+        source += '__version__ = "2.0"\nDEFAULT_GAME_DATA = {}\nCARDS_DATA = {}\nBOOSTERS = {}\n'
     return source
 
 
@@ -115,7 +121,16 @@ class PluginMetadataTest(unittest.TestCase):
                 source += f'__name__ = {plugin!r}\n'
                 self.assertEqual(read(f"{owner}.py", source.encode()), {
                     "id": owner, "name": plugin,
+                    **({"version": "2.0"} if owner == CLICKER else {}),
                 })
+
+    def test_clicker_requires_matching_release_and_game_tables(self):
+        for token in ('"2.0"', 'DEFAULT_GAME_DATA', 'CARDS_DATA', 'BOOSTERS'):
+            with self.subTest(token=token):
+                data = sample(CLICKER).replace(token, '"2.1"' if token == '"2.0"' else 'other')
+                metadata = read("clicker.plugin", data.encode())
+                self.assertNotIn("adapter", metadata)
+                self.assertEqual(metadata["android"], "android.animation")
 
     def test_flow_skips_invalid_presets(self):
         for durations, styles in [

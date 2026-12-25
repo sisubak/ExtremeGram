@@ -220,6 +220,13 @@ it. These integrations require a build with Python support for discovery.
 | 3D Cubes (`kubicki`) | Choose **Бросить кубики** in the manager or **3D-кубики** in the chat menu. Add and drag cubes, choose a texture or toggle motion. | Qt handles the scene and texture picker without executing the source. |
 | Boykisser Corner (`boykisser_meow`) | Enable the pet overlay and open **Настроить питомца** to change images, movement and reactions to words. | Qt renders the pets without executing the source. The desktop adapter has no sound. |
 | Chess (`chess_game`) | Choose **Открыть шахматы** in the manager, **Шахматы** in the chat menu or enter `.chess`. Use `.chess help` for local help. | This adapter **executes the approved Python plugin** for commands, rules and search. Qt displays the board. |
+| Altushka Clicker 2.0 (`altushka_clicker_pg`) | Choose **Открыть кликер** in the manager or **Альтушка Кликер** in the chat menu. Use **Профиль → Настройки игры** to choose a photo, restore the default emoji or reset progress. | Qt runs the interface and timers. The adapter **executes game methods from the approved Python source** for taps, purchases, quests and rewards. |
+
+Clicker saves progress in the plugin settings every ten seconds during play,
+on purchases and when the game closes. The picture is stored separately as a
+small PNG in the same settings. Resetting progress keeps this picture. The
+adapter targets the 2.0 game definitions and skips the Android interface.
+Only approve Python files you trust.
 
 ## Android dependencies and other limits
 
@@ -256,4 +263,9 @@ account required. They use synthetic metadata and an in-memory host.
 ```sh
 python3 -I -S Telegram/Tests/plugin_metadata_test.py
 python3 -I -S Telegram/Tests/plugin_runtime_test.py
+python3 -I -S Telegram/Tests/plugin_clicker_test.py
 ```
+
+The clicker tests also accept an optional path to the original 2.0
+`.plugin` file on Linux. The extra tests check its SHA-256 and use
+`bwrap` to run the game without network access or the user's home directory.

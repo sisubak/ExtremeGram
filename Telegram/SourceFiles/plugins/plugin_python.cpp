@@ -52,6 +52,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "plugins/components/chess.h"
 #include "plugins/components/chess_bridge.h"
+#include "plugins/components/clicker.h"
+#include "plugins/components/clicker_bridge.h"
 #include "plugins/components/corner_pet.h"
 #include "plugins/components/cubes.h"
 #include "plugins/components/plugin_alert.h"
@@ -798,17 +800,17 @@ void QueuePetRefresh() {
 QJsonObject InvokeDesktop(
 		PythonPlugin &plugin,
 		const QJsonObject &payload,
-		const QString &chessAction = {}) {
+		const QString &action = {}) {
 	const auto lock = GilLock();
 	const auto previous = gCurrentPlugin;
 	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
 	const auto data = QJsonDocument(payload).toJson(QJsonDocument::Compact);
 	PyObject *result = nullptr;
 	if (CallPluginRuntime("bind_plugin", plugin.id)) {
-		result = chessAction.isEmpty()
+		result = action.isEmpty()
 			? PyObject_CallMethod(plugin.instance, "_desktop_settings", "s", data.constData())
 			: PyObject_CallMethod(plugin.module, "desktop_action", "Oss",
-				plugin.instance, chessAction.toUtf8().constData(), data.constData());
+				plugin.instance, action.toUtf8().constData(), data.constData());
 	}
 	if (!result) {
 		gLastError = TakePythonError();
@@ -833,8 +835,10 @@ void ShowAdapter(const QString &id, int generation) {
 	} else if (plugin->adapter == u"pet"_q) {
 		RefreshPet();
 		CornerPet::ShowSettings(parent);
-	} else if (plugin->adapter == u"chess"_q && plugin->instance) {
-		Chess::Show(parent, [=](QString action, QJsonObject payload) {
+	} else if (plugin->instance && (plugin->adapter == u"chess"_q
+			|| plugin->adapter == u"clicker"_q)) {
+		const auto show = (plugin->adapter == u"chess"_q) ? Chess::Show : Clicker::Show;
+		show(parent, [=](QString action, QJsonObject payload) {
 			const auto current = LoadedPlugin(id, generation);
 			if (!current || !current->instance) return QJsonObject();
 			const auto result = InvokeDesktop(*current, payload, action);
@@ -844,6 +848,23 @@ void ShowAdapter(const QString &id, int generation) {
 			return result;
 		});
 	}
+}
+
+bool ExecuteClicker(PyObject *module, const QByteArray &source) {
+	// Initialize the same per-plugin runtime context as a regular plugin.
+	// Its Android module cannot be imported on desktop. Pass the approved
+	// bytes directly to the bridge so it can select the game definitions.
+	if (!ExecutePlugin(module, QByteArray(Clicker::Bridge))) {
+		return false;
+	}
+	const auto path = PyModule_GetFilenameObject(module);
+	const auto bytes = path ? PyBytes_FromStringAndSize(source.constData(), source.size()) : nullptr;
+	const auto loaded = bytes ? PyObject_CallMethod(module, "desktop_load", "OO", bytes, path) : nullptr;
+	Py_XDECREF(bytes);
+	Py_XDECREF(path);
+	if (!loaded) return false;
+	Py_DECREF(loaded);
+	return true;
 }
 
 bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
@@ -904,7 +925,9 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		return false;
 	}
 
-	auto failed = !ExecutePlugin(module, source);
+	auto failed = (plugin.adapter == u"clicker"_q)
+		? !ExecuteClicker(module, source)
+		: !ExecutePlugin(module, source);
 	if (failed) {
 		plugin.error = TakePythonError();
 	}
@@ -1005,6 +1028,8 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 	plugin.settingsChanges.fire(false);
 	if (plugin.adapter == u"chess"_q) {
 		Chess::Close();
+	} else if (plugin.adapter == u"clicker"_q) {
+		Clicker::Close();
 	}
 	const auto previous = (gCurrentPlugin == &plugin) ? nullptr : gCurrentPlugin;
 	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
@@ -1217,6 +1242,7 @@ void AttachSessions() {
 		if (locked) {
 			DiscardAlerts();
 			Chess::Close();
+			Clicker::Close();
 			Cubes::Close();
 			CornerPet::Close();
 		} else {
@@ -1328,6 +1354,7 @@ void PythonFinish() {
 	}
 	gRuntime->lifetime.destroy();
 	Chess::Close();
+	Clicker::Close();
 	Cubes::Close();
 	CornerPet::Close();
 	{
@@ -1645,9 +1672,11 @@ std::vector<DesktopMenuItem> by_utf8xbot_86244(
 		if (!plugin->loaded) continue;
 		const auto generation = plugin->generation;
 		const auto owner = id;
-		if (menu == 2 && (plugin->adapter == u"cubes"_q || plugin->adapter == u"chess"_q)) {
+		if (menu == 2 && (plugin->adapter == u"cubes"_q
+				|| plugin->adapter == u"chess"_q || plugin->adapter == u"clicker"_q)) {
 			result.push_back({
-				.label = (plugin->adapter == u"cubes"_q) ? u"3D-кубики"_q : u"Шахматы"_q,
+				.label = (plugin->adapter == u"cubes"_q) ? u"3D-кубики"_q
+					: (plugin->adapter == u"clicker"_q) ? u"Альтушка Кликер"_q : u"Шахматы"_q,
 				.invoke = [=] {
 					const auto active = ActiveController();
 					if (active && &active->session() == weak.get()) ShowAdapter(owner, generation);

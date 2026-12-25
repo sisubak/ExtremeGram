@@ -41,6 +41,7 @@ if (NOT CMAKE_CROSSCOMPILING)
     add_custom_target(check_plugin_api
         COMMAND ${Python3_EXECUTABLE} -I -B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/plugin_metadata_test.py"
         COMMAND ${Python3_EXECUTABLE} -I -B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/plugin_runtime_test.py"
+        COMMAND ${Python3_EXECUTABLE} -I -B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/plugin_clicker_test.py"
         COMMAND $<TARGET_FILE:test_plugin_files>
         COMMAND $<TARGET_FILE:test_plugin_events>
         ${embed_test_command}
@@ -54,7 +55,7 @@ if (NOT CMAKE_CROSSCOMPILING AND (DESKTOP_APP_USE_PACKAGED OR
     (TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin AND
      TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin_init)))
     set(plugin_checks)
-    foreach (component IN ITEMS chess corner_pet cubes plugin_alert type_flow)
+    foreach (component IN ITEMS chess clicker corner_pet cubes plugin_alert type_flow)
         set(target_name test_${component})
         set(test_name ${component})
         if (component STREQUAL "type_flow")

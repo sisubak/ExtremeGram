@@ -46,6 +46,9 @@ if (TDESKTOP_PLUGINS_PYTHON)
         SourceFiles/plugins/components/chess.cpp
         SourceFiles/plugins/components/chess.h
         SourceFiles/plugins/components/chess_bridge.h
+        SourceFiles/plugins/components/clicker.cpp
+        SourceFiles/plugins/components/clicker.h
+        SourceFiles/plugins/components/clicker_bridge.h
         SourceFiles/plugins/components/corner_pet.cpp
         SourceFiles/plugins/components/corner_pet.h
         SourceFiles/plugins/components/cubes.cpp

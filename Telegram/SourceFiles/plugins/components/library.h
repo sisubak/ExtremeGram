@@ -23,6 +23,8 @@ bool UsesOnlyQt(const PluginInfo &info) {
 QString AdapterDescription(const QString &adapter) {
 	if (adapter == u"chess"_q) {
 		return u"Шахматный движок и команды работают на Python. Доску можно открыть здесь, в меню чата или командой .chess."_q;
+	} else if (adapter == u"clicker"_q) {
+		return u"Открывайте кликер здесь или из меню чата. Игра использует Python и сохраняет прогресс на этом компьютере."_q;
 	} else if (adapter == u"cubes"_q) {
 		return u"Бросайте кубики здесь или из меню чата. Интерфейс работает на Qt, без запуска Android-кода."_q;
 	} else if (adapter == u"pet"_q) {
@@ -188,7 +190,7 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	}
 	by_utf8xbot_83603(box, info.name.isEmpty() ? info.id : info.name);
 	auto meta = QStringList{ UsesOnlyQt(info) ? u"exteraGram · Qt"_q
-		: info.adapter == u"chess"_q ? u"Python · Qt"_q
+		: !info.adapter.isEmpty() ? u"Python · Qt"_q
 		: info.python ? u"Python"_q : QFileInfo(info.path).suffix().toUpper(),
 		info.version, info.author };
 	meta.removeAll(QString());
@@ -229,6 +231,7 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	if (info.loaded && !info.adapter.isEmpty()) {
 		const auto pet = (info.adapter == u"pet"_q);
 		const auto label = pet ? u"Настроить питомца"_q
+			: info.adapter == u"clicker"_q ? u"Открыть кликер"_q
 			: info.adapter == u"chess"_q ? u"Открыть шахматы"_q : u"Бросить кубики"_q;
 		by_utf8xbot_83604(list, label, pet ? &st::menuIconSettings : &st::menuIconEgAddons, [=] {
 			box->closeBox();
