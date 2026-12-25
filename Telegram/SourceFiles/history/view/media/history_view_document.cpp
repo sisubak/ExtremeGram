@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_document_resolver.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_session.h"
+#include "history/view/media/history_view_download_eta.h"
 #include "history/view/media/history_view_media_common.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_element.h"
@@ -41,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/audio/media_audio.h"
 #include "media/player/media_player_float.h" // Media::Player::RoundPainter.
 #include "media/player/media_player_instance.h"
+#include "plugins/plugin_python.h"
 #include "storage/localstorage.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/voice_once_particles.h"
@@ -1079,6 +1081,37 @@ void Document::draw(
 	}
 
 	auto statusText = voiceStatusOverride.isEmpty() ? _statusText : voiceStatusOverride;
+	const auto downloading = !mediaEditor && !voice && _data->loading()
+		&& !_data->uploading() && _statusSize >= 0 && _statusSize < _data->size
+		&& _statusSize != Ui::FileStatusSizeFailed;
+	const auto eta = downloading
+		? Plugins::PythonDownloadEtaSettings()
+		: QJsonObject();
+	if (eta.value(u"enabled"_q).toBool()) {
+		if (!_downloadEta) {
+			_downloadEta = std::make_unique<DownloadEta>();
+		}
+		const auto estimate = _downloadEta->sample(crl::now(), _statusSize, _data->size);
+		const auto speed = eta.value(u"show_speed"_q).toBool(true)
+				&& estimate.bytesPerSecond
+			? QString(Ui::FormatSizeText(estimate.bytesPerSecond) + u"/s"_q)
+			: QString();
+		const auto remaining = !eta.value(u"show_eta"_q).toBool(true)
+			? QString()
+			: estimate.secondsLeft
+			? QString(u"~"_q + Ui::FormatDurationText(estimate.secondsLeft))
+			: u"…"_q;
+		const auto reserve = !thumbed && !Get<HistoryDocumentCaptioned>()
+				&& isBubbleBottom() && height() <= bottom
+			? _parent->skipBlockWidth()
+			: 0;
+		statusText = DownloadEta::label(estimate.percent, speed, remaining,
+			[&](const QString &text) {
+				return st::normalFont->width(text) <= statuswidth - reserve;
+			});
+	} else {
+		_downloadEta.reset();
+	}
 	p.setFont(st::normalFont);
 	p.setPen(stm->mediaFg);
 	p.drawTextLeft(nameleft, statustop, width, statusText);

@@ -22,15 +22,17 @@ if (NOT CMAKE_CROSSCOMPILING)
     if (NOT Python3_EXECUTABLE)
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
     endif()
-    add_executable(test_command_hints EXCLUDE_FROM_ALL Tests/command_hints_test.cpp)
-    init_non_host_target(test_command_hints "(tests)")
-    target_include_directories(test_command_hints PRIVATE ${src_loc})
-    target_link_libraries(test_command_hints PRIVATE desktop-app::external_qt)
-    if (MSVC)
-        target_compile_options(test_command_hints PRIVATE /UNDEBUG)
-    else()
-        target_compile_options(test_command_hints PRIVATE -UNDEBUG)
-    endif()
+    foreach (name IN ITEMS command_hints download_eta)
+        add_executable(test_${name} EXCLUDE_FROM_ALL Tests/${name}_test.cpp)
+        init_non_host_target(test_${name} "(tests)")
+        target_include_directories(test_${name} PRIVATE ${src_loc})
+        target_link_libraries(test_${name} PRIVATE desktop-app::external_qt)
+        if (MSVC)
+            target_compile_options(test_${name} PRIVATE /UNDEBUG)
+        else()
+            target_compile_options(test_${name} PRIVATE -UNDEBUG)
+        endif()
+    endforeach()
     set(embed_test_command)
     if (TDESKTOP_PLUGINS_PYTHON)
         add_executable(test_python_embed EXCLUDE_FROM_ALL
@@ -53,6 +55,7 @@ if (NOT CMAKE_CROSSCOMPILING)
         COMMAND ${Python3_EXECUTABLE} -I -B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/plugin_clicker_test.py"
         COMMAND ${Python3_EXECUTABLE} -I -B "${CMAKE_CURRENT_SOURCE_DIR}/Tests/plugin_card_reading_test.py"
         COMMAND $<TARGET_FILE:test_command_hints>
+        COMMAND $<TARGET_FILE:test_download_eta>
         COMMAND $<TARGET_FILE:test_plugin_files>
         COMMAND $<TARGET_FILE:test_plugin_events>
         ${embed_test_command}
@@ -66,7 +69,7 @@ if (NOT CMAKE_CROSSCOMPILING AND (DESKTOP_APP_USE_PACKAGED OR
     (TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin AND
      TARGET Qt${QT_VERSION_MAJOR}::QOffscreenIntegrationPlugin_init)))
     set(plugin_checks)
-    foreach (component IN ITEMS chess clicker corner_pet cubes plugin_alert type_flow)
+    foreach (component IN ITEMS chess clicker corner_pet cubes dancing_frog edit_mode local_name plugin_alert type_flow wpm_test)
         set(target_name test_${component})
         set(test_name ${component})
         if (component STREQUAL "type_flow")

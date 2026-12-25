@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include "plugins/plugin_manager.h"
+#include "plugins/components/edit_mode_layout.h"
 #include "plugins/components/message_events.h"
 #include "plugins/components/plugin_files.h"
 #include "plugins/components/type_flow.h"
@@ -16,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/weak_ptr.h"
 #include "core/application.h"
+#include "core/enhanced_settings.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_thread.h"
@@ -46,6 +48,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <memory>
 
 #if TDESKTOP_USE_PYTHON_PLUGINS
+#include "base/power_save_blocker.h"
+#include "data/data_download_manager.h"
 #include "data/data_user.h"
 #include "custom/slowmode_queue.h"
 #include "custom/smooth_animations.h"
@@ -59,8 +63,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "plugins/components/command_hints.h"
 #include "plugins/components/corner_pet.h"
 #include "plugins/components/cubes.h"
+#include "plugins/components/dancing_frog.h"
+#include "plugins/components/edit_mode.h"
+#include "plugins/components/local_name.h"
+#include "plugins/components/local_name_store.h"
 #include "plugins/components/plugin_alert.h"
 #include "plugins/components/python_embed.h"
+#include "plugins/components/wpm_test.h"
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
 #include <QtCore/QThread>
@@ -78,6 +87,9 @@ PluginPythonResult PythonDispatch(
 namespace {
 
 QString gLastError;
+uint32 gLocalNameVersion = 0;
+rpl::event_stream<> gLocalNameChanges;
+rpl::variable<EditMode::Layout> gChatButtonLayout;
 
 QString MetadataValue(const QString &source, const QString &key) {
 	const auto pattern = QRegularExpression(
@@ -155,6 +167,11 @@ struct PythonRuntime {
 	std::vector<std::pair<QString, QString>> commandHints;
 	bool commandsStale = true;
 	PythonPlugin *pet = nullptr;
+	PythonPlugin *frog = nullptr;
+	QJsonObject localNames;
+	QJsonObject downloadEta;
+	std::unique_ptr<base::PowerSaveBlocker> downloadBlocker;
+	rpl::lifetime downloadLifetime;
 	rpl::lifetime lifetime;
 	int generation = 0;
 	int active = 0;
@@ -814,27 +831,103 @@ PyObject *HostDismissAlert(PyObject *, PyObject *args) {
 	Py_RETURN_NONE;
 }
 
+bool CanRenameLocally(not_null<PeerData*> peer) {
+	return !EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode)
+		&& !peer->isSelf() && !peer->isNotificationsUser()
+		&& !peer->isRepliesChat() && !peer->isVerifyCodes()
+		&& !peer->isSavedHiddenAuthor() && !peer->monoforumBroadcast();
+}
+
+QString LocalNameKey(not_null<PeerData*> peer) {
+	return LocalName::Key(peer->session().uniqueId(), SerializePeerId(peer->id));
+}
+
+void SetLocalNames(QJsonObject names) {
+	if (names == gRuntime->localNames) return;
+	gRuntime->localNames = std::move(names);
+	++gLocalNameVersion;
+	gLocalNameChanges.fire({});
+}
+
+void EditLocalName(not_null<PeerData*> peer, const QString &owner, int generation) {
+	const auto parent = PluginWindow();
+	if (!parent || !LoadedPlugin(owner, generation) || !CanRenameLocally(peer)) return;
+	const auto weak = base::make_weak(&peer->session());
+	const auto key = LocalNameKey(peer);
+	const auto alias = LocalPeerName(peer);
+	LocalName::Show(parent, peer->name(), alias, [=](QString name) {
+		const auto active = ActiveController();
+		const auto plugin = LoadedPlugin(owner, generation);
+		if (!active || &active->session() != weak.get() || !plugin
+				|| EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode)) {
+			return false;
+		}
+		auto updated = LocalName::WithAlias(plugin->settings, key, name);
+		if (!updated || !UpdateSettings(*plugin, std::move(*updated))) return false;
+		SetLocalNames(LocalName::Names(plugin->settings));
+		return true;
+	});
+}
+
+void ApplyDownloadSettings(const PythonPlugin &plugin) {
+	if (plugin.adapter == u"download_eta"_q) {
+		// The document painter only needs a shared snapshot, never a Python call.
+		gRuntime->downloadEta = {
+			{ u"enabled"_q, plugin.settings.value(u"enabled"_q).toBool(true) },
+			{ u"show_speed"_q, plugin.settings.value(u"show_speed"_q).toBool(true) },
+			{ u"show_eta"_q, plugin.settings.value(u"show_eta"_q).toBool(true) },
+		};
+	} else if (plugin.adapter == u"shareui_dkta_fixed"_q) {
+		// Desktop already keeps user-initiated file downloads alive on chat
+		// changes. Follow the global queue without interfering with cancellation.
+		gRuntime->downloadLifetime.destroy();
+		if (!plugin.settings.value(u"block_sleep_while_downloading"_q).toBool()) {
+			gRuntime->downloadBlocker.reset();
+			return;
+		}
+		const auto refresh = [] {
+			base::UpdatePowerSaveBlocker(
+				gRuntime->downloadBlocker,
+				Core::App().downloadManager().loadingInProgress(),
+				base::PowerSaveBlockType::PreventAppSuspension,
+				[] { return u"File download in progress"_q; },
+				[] {
+					const auto window = Core::App().activeWindow();
+					return window ? window->widget()->windowHandle() : nullptr;
+				});
+		};
+		Core::App().downloadManager().loadingListChanges()
+			| rpl::on_next(refresh, gRuntime->downloadLifetime);
+		refresh();
+	}
+}
+
 void RefreshPet() {
-	if (!gRuntime || !gRuntime->started || !gRuntime->pet) return;
+	if (!gRuntime || !gRuntime->started || (!gRuntime->pet && !gRuntime->frog)) return;
 	const auto parent = PluginWindow();
 	if (!parent) {
 		CornerPet::Close();
+		DancingFrog::Close();
 		return;
 	}
-	const auto &pet = *gRuntime->pet;
-	const auto id = pet.id;
-	const auto generation = pet.generation;
-	CornerPet::Attach(parent, pet.settings, [=](QJsonObject settings) {
-		const auto current = LoadedPlugin(id, generation);
-		if (!current) return false;
-		if (UpdateSettings(*current, std::move(settings))) return true;
-		ShowToast(u"Не удалось сохранить настройки питомца."_q);
-		return false;
-	}, style::Scale(), generation);
+	const auto attach = [=](PythonPlugin *pet, auto callback) {
+		if (!pet) return;
+		const auto id = pet->id;
+		const auto generation = pet->generation;
+		callback(parent, pet->settings, [=](QJsonObject settings) {
+			const auto current = LoadedPlugin(id, generation);
+			if (!current) return false;
+			if (UpdateSettings(*current, std::move(settings))) return true;
+			ShowToast(u"Не удалось сохранить настройки питомца."_q);
+			return false;
+		}, style::Scale(), generation);
+	};
+	attach(gRuntime->frog, DancingFrog::Attach);
+	attach(gRuntime->pet, CornerPet::Attach);
 }
 
 void QueuePetRefresh() {
-	if (!gRuntime || !gRuntime->pet) return;
+	if (!gRuntime || (!gRuntime->pet && !gRuntime->frog)) return;
 	const auto generation = gRuntime->generation;
 	QTimer::singleShot(0, QCoreApplication::instance(), [=] {
 		if (gRuntime && gRuntime->generation == generation) RefreshPet();
@@ -870,12 +963,24 @@ void ShowAdapter(const QString &id, int generation) {
 	if (!plugin) return;
 	const auto parent = PluginWindow();
 	if (!parent) return;
+	const auto save = [=](QJsonObject settings) {
+		const auto current = LoadedPlugin(id, generation);
+		return current && UpdateSettings(*current, std::move(settings));
+	};
 	if (plugin->adapter == u"cubes"_q) {
-		Cubes::Show(parent, Custom::Animations::by_utf8xbot_58742(),
-			plugin->settings, [=](QJsonObject settings) {
-				const auto current = LoadedPlugin(id, generation);
-				return current && UpdateSettings(*current, std::move(settings));
-			});
+		Cubes::Show(parent, Custom::Animations::by_utf8xbot_58742(), plugin->settings, save);
+	} else if (plugin->adapter == u"wpm_test"_q) {
+		WpmTest::Show(parent, plugin->settings, save);
+	} else if (plugin->adapter == u"edit_mode"_q) {
+		EditMode::Show(parent, plugin->settings, [=](QJsonObject settings) {
+			const auto layout = EditMode::Read(settings);
+			if (!save(std::move(settings))) return false;
+			gChatButtonLayout = layout;
+			return true;
+		});
+	} else if (plugin->adapter == u"dancing_frog"_q) {
+		RefreshPet();
+		DancingFrog::ShowSettings(parent);
 	} else if (plugin->adapter == u"pet"_q) {
 		RefreshPet();
 		CornerPet::ShowSettings(parent);
@@ -940,9 +1045,16 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		plugin.loaded = true;
 		if (!plugin.flow.isEmpty()) {
 			Flow::by_utf8xbot_82402(plugin.flow, plugin.settings);
-		} else if (plugin.adapter == u"pet"_q) {
-			gRuntime->pet = &plugin;
+		} else if (plugin.adapter == u"pet"_q || plugin.adapter == u"dancing_frog"_q) {
+			if (plugin.adapter == u"pet"_q) gRuntime->pet = &plugin;
+			else gRuntime->frog = &plugin;
 			QueuePetRefresh();
+		} else if (plugin.adapter == u"download_eta"_q || plugin.adapter == u"shareui_dkta_fixed"_q) {
+			ApplyDownloadSettings(plugin);
+		} else if (plugin.adapter == u"local_contact_override"_q) {
+			SetLocalNames(LocalName::Names(plugin.settings));
+		} else if (plugin.adapter == u"edit_mode"_q) {
+			gChatButtonLayout = EditMode::Read(plugin.settings);
 		}
 		return true;
 	}
@@ -1080,6 +1192,22 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 		} else if (plugin.adapter == u"pet"_q) {
 			CornerPet::Close();
 			gRuntime->pet = nullptr;
+		} else if (plugin.adapter == u"dancing_frog"_q) {
+			DancingFrog::Close();
+			gRuntime->frog = nullptr;
+		} else if (plugin.adapter == u"wpm_test"_q) {
+			WpmTest::Close();
+		} else if (plugin.adapter == u"edit_mode"_q) {
+			EditMode::Close();
+			gChatButtonLayout = EditMode::Layout();
+		} else if (plugin.adapter == u"local_contact_override"_q) {
+			LocalName::Close();
+			SetLocalNames({});
+		} else if (plugin.adapter == u"download_eta"_q) {
+			gRuntime->downloadEta = QJsonObject();
+		} else if (plugin.adapter == u"shareui_dkta_fixed"_q) {
+			gRuntime->downloadLifetime.destroy();
+			gRuntime->downloadBlocker.reset();
 		} else if (plugin.adapter == u"cubes"_q) {
 			Cubes::Close();
 		}
@@ -1335,18 +1463,25 @@ void AttachSessions() {
 			Clicker::Close();
 			Cubes::Close();
 			CornerPet::Close();
+			DancingFrog::Close();
+			EditMode::Close();
+			WpmTest::Close();
+			LocalName::Close();
 		} else {
 			QueuePetRefresh();
 		}
 	};
 	Core::App().passcodeLockChanges() | rpl::on_next(onLock, gRuntime->lifetime);
 	Core::App().screenIsLockedValue() | rpl::on_next(onLock, gRuntime->lifetime);
+	EnhancedSettings::Changes(EnhancedSettings::Option::ScreenshotMode)
+		| rpl::on_next([] { LocalName::Close(); }, gRuntime->lifetime);
 	const auto focus = QObject::connect(qApp, &QGuiApplication::focusWindowChanged,
 		qApp, [](QWindow*) { QueuePetRefresh(); });
 	gRuntime->lifetime.add([=] { QObject::disconnect(focus); });
 	Core::App().domain().activeSessionChanges()
 		| rpl::on_next([](Main::Session *session) {
 			DiscardAlerts();
+			LocalName::Close();
 			AttachSession(session);
 			QueuePetRefresh();
 		}, gRuntime->lifetime);
@@ -1447,6 +1582,9 @@ void PythonFinish() {
 	Clicker::Close();
 	Cubes::Close();
 	CornerPet::Close();
+	DancingFrog::Close();
+	EditMode::Close();
+	WpmTest::Close();
 	{
 		const auto lock = GilLock();
 		auto ids = std::vector<QString>();
@@ -1557,6 +1695,78 @@ std::vector<PythonPluginInfo> PythonList() {
 	}
 #endif
 	return ScanPluginFiles(Directory());
+}
+
+QString LocalPeerName(not_null<PeerData*> peer) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (gRuntime && !gRuntime->localNames.isEmpty() && CanRenameLocally(peer)) {
+		return LocalName::Clean(gRuntime->localNames.value(LocalNameKey(peer)).toString());
+	}
+#else
+	Q_UNUSED(peer);
+#endif
+	return {};
+}
+
+uint32 LocalNameVersion() {
+	return gLocalNameVersion;
+}
+
+rpl::producer<> LocalNameChanges() {
+	return rpl::merge(gLocalNameChanges.events(),
+		EnhancedSettings::Changes(EnhancedSettings::Option::ScreenshotMode));
+}
+
+EditMode::Layout ChatButtonLayout() {
+	return gChatButtonLayout.current();
+}
+
+rpl::producer<> ChatButtonLayoutChanges() {
+	return gChatButtonLayout.changes() | rpl::to_empty;
+}
+
+QJsonObject PythonDownloadEtaSettings() {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (gRuntime && gRuntime->started) return gRuntime->downloadEta;
+#endif
+	return {};
+}
+
+QJsonObject PythonDownloadSettings(const QString &adapter) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (adapter == u"download_eta"_q) return PythonDownloadEtaSettings();
+	if (adapter == u"shareui_dkta_fixed"_q) {
+		const auto plugin = LoadedPlugin(adapter);
+		if (plugin && plugin->adapter == adapter) {
+			const auto key = u"block_sleep_while_downloading"_q;
+			return { { key, plugin->settings.value(key).toBool() } };
+		}
+	}
+#else
+	Q_UNUSED(adapter);
+#endif
+	return {};
+}
+
+bool SavePythonDownloadSettings(const QString &adapter, const QJsonObject &settings) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	const auto plugin = LoadedPlugin(adapter);
+	if (!plugin || plugin->adapter != adapter) return false;
+	const auto allowed = PythonDownloadSettings(adapter);
+	if (allowed.isEmpty()) return false;
+	auto updated = plugin->settings;
+	for (const auto &key : allowed.keys()) {
+		if (!settings.value(key).isBool()) return false;
+		updated.insert(key, settings.value(key));
+	}
+	if (!UpdateSettings(*plugin, std::move(updated))) return false;
+	ApplyDownloadSettings(*plugin);
+	return true;
+#else
+	Q_UNUSED(adapter);
+	Q_UNUSED(settings);
+	return false;
+#endif
 }
 
 QJsonObject PythonAutoPlaySettings() {
@@ -1847,6 +2057,21 @@ std::vector<DesktopMenuItem> by_utf8xbot_86244(
 		if (!plugin->loaded) continue;
 		const auto generation = plugin->generation;
 		const auto owner = id;
+		if ((menu == 2 || menu == 3) && plugin->adapter == u"local_contact_override"_q
+				&& chat->asHistory()
+				&& CanRenameLocally(chat->owningHistory()->peer)) {
+			const auto peerId = chat->owningHistory()->peer->id;
+			result.push_back({
+				.label = u"Локальное имя"_q,
+				.invoke = [=] {
+					const auto active = ActiveController();
+					if (!active || &active->session() != weak.get()) return;
+					if (const auto peer = active->session().data().peerLoaded(peerId)) {
+						EditLocalName(peer, owner, generation);
+					}
+				},
+			});
+		}
 		if (menu == 2 && (plugin->adapter == u"cubes"_q
 				|| plugin->adapter == u"chess"_q || plugin->adapter == u"clicker"_q)) {
 			result.push_back({

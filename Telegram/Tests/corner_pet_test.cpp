@@ -265,8 +265,8 @@ void TestPicturesAndFlight(QWidget *window) {
 	// A synthetic red / blue GIF, one pixel per frame and 100 ms per frame.
 	const auto header = QByteArray::fromHex("47494638396101000100800000ff00000000ff");
 	const auto prefix = QByteArray::fromHex("21f904000a0000002c0000000001000100000202");
-	const auto red = prefix + QByteArray::fromHex("440100");
-	const auto blue = prefix + QByteArray::fromHex("4c0100");
+	const QByteArray red = prefix + QByteArray::fromHex("440100");
+	const QByteArray blue = prefix + QByteArray::fromHex("4c0100");
 	load(write(QStringLiteral("many.gif"), header + red.repeated(121) + ';'));
 	assert(Snapshot(pet) == rest);
 	load(write(QStringLiteral("pair.gif"), header + red + blue + ';'));

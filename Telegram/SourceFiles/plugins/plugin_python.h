@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 class History;
 class HistoryItem;
+class PeerData;
 struct FullMsgId;
 
 namespace Data {
@@ -27,6 +28,10 @@ class Thread;
 } // namespace Data
 
 namespace Plugins {
+
+namespace EditMode {
+struct Layout;
+} // namespace EditMode
 
 struct PluginPythonEvent {
 	QString peerId;
@@ -74,6 +79,14 @@ void PythonReload(const QString &directory);
 bool PythonSetEnabled(const QString &id, bool enabled);
 std::vector<PythonPluginInfo> PythonList();
 [[nodiscard]] const std::vector<std::pair<QString, QString>> &PythonCommandHints();
+[[nodiscard]] QString LocalPeerName(not_null<PeerData*> peer);
+[[nodiscard]] uint32 LocalNameVersion();
+[[nodiscard]] rpl::producer<> LocalNameChanges();
+[[nodiscard]] EditMode::Layout ChatButtonLayout();
+[[nodiscard]] rpl::producer<> ChatButtonLayoutChanges();
+[[nodiscard]] QJsonObject PythonDownloadEtaSettings();
+[[nodiscard]] QJsonObject PythonDownloadSettings(const QString &adapter);
+[[nodiscard]] bool SavePythonDownloadSettings(const QString &adapter, const QJsonObject &settings);
 [[nodiscard]] QJsonObject PythonAutoPlaySettings();
 [[nodiscard]] bool SavePythonAutoPlaySettings(const QJsonObject &settings);
 [[nodiscard]] bool PythonStopAutoPlay(bool voice, bool separated);

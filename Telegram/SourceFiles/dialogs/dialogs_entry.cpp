@@ -25,6 +25,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "plugins/plugin_python.h"
 #include "mainwidget.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
@@ -340,12 +341,17 @@ void Entry::notifyUnreadStateChange(const UnreadState &wasState) {
 
 const Ui::Text::String &Entry::chatListNameText() const {
 	const auto version = chatListNameVersion();
-	if (_chatListNameVersion < version || EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode) != _previousMode) {
-		_previousMode = EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode);
+	const auto localVersion = Plugins::LocalNameVersion();
+	const auto masked = EnhancedSettings::Get(EnhancedSettings::Option::ScreenshotMode);
+	if (_chatListNameVersion != version || _localNameVersion != localVersion || masked != _previousMode) {
+		_previousMode = masked;
+		_localNameVersion = localVersion;
 		_chatListNameVersion = version;
+		const auto history = asHistory();
+		const auto alias = history && !masked ? Plugins::LocalPeerName(history->peer) : QString();
 		_chatListNameText.setText(
 			st::semiboldTextStyle,
-			chatListName(),
+			alias.isEmpty() ? chatListName() : alias,
 			Ui::NameTextOptions());
 	}
 	return _chatListNameText;

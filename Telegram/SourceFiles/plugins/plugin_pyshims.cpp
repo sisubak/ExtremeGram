@@ -2101,6 +2101,37 @@ def get_metadata(file_path, data=None):
                 and {"on_plugin_load", "create_settings", "should_stop_track_autoplay", "should_stop_voice_autoplay"}
                 <= methods.get("NoAutoPlay", set())):
             metadata["adapter"] = "no_auto_play"
+        elif (metadata.get("id") == "download_eta" and metadata.get("version") == "1.0.0"
+                and "DownloadStats" in classes
+                and {"on_plugin_load", "create_settings", "_before_progress_download",
+                     "_build_label", "_after_create_loading_layout"} <= methods.get("DownloadEtaPlugin", set())):
+            metadata["adapter"] = "download_eta"
+        elif (metadata.get("id") == "shareui_dkta_fixed" and metadata.get("version") == "1.9"
+                and "CancelLoadingHook" in classes
+                and {"on_plugin_load", "on_plugin_unload", "create_settings", "_sync_wake_lock", "_has_active_downloads"}
+                <= methods.get("ShareuiDktaFixed", set())):
+            metadata["adapter"] = "shareui_dkta_fixed"
+        elif (metadata.get("id") == "dancing_frog" and metadata.get("version") == "2.4"
+                and "_FrogInstance" in classes
+                and {"on_plugin_load", "create_settings", "_create_frog_view", "_start_walking", "_walk_frame"}
+                <= methods.get("DancingFrogPlugin", set())):
+            metadata["adapter"] = "dancing_frog"
+        elif (metadata.get("id") == "wpm_test" and metadata.get("version") == "Alpha"
+                and "PyTextWatcher" in classes
+                and {"create_settings", "_show_wpm_dialog", "_open_wpm_test", "_get_duration", "_get_word_list"}
+                <= methods.get("WpmTestPlugin", set())):
+            metadata["adapter"] = "wpm_test"
+        elif (metadata.get("id") == "local_contact_override" and metadata.get("version") == "7.0.0"
+                and "_CacheHook" in classes
+                and {"on_plugin_load", "create_settings", "_show_editor", "_save_override", "_reset_override"}
+                <= methods.get("LocalContactOverridePlugin", set())):
+            metadata["adapter"] = "local_contact_override"
+        elif (metadata.get("id") == "edit_mode" and metadata.get("version") == "6.9"
+                and "LayoutProxy" in classes
+                and {"on_plugin_load", "on_plugin_unload", "create_settings", "_build_inspector_controls",
+                     "_hide_selected_element_instant", "_quick_save_position", "_restore_all_views"}
+                <= methods.get("EditModePlugin", set())):
+            metadata["adapter"] = "edit_mode"
         elif (metadata.get("id") == "plugins_command_scanner" and metadata.get("version") == "1.0.1"
                 and "CustomTextWatcher" in classes
                 and {"on_plugin_load", "refresh_commands_cache", "show_interactive_menu", "attach_watcher"}

@@ -96,6 +96,12 @@ QString CheckSourceConfirmation() {
 		|| UsesQtAdapter({}, QStringLiteral("card_reading"))
 		|| !UsesQtAdapter({}, QStringLiteral("command_scanner"))
 		|| !UsesQtAdapter({}, QStringLiteral("no_auto_play"))
+		|| !UsesQtAdapter({}, QStringLiteral("download_eta"))
+		|| !UsesQtAdapter({}, QStringLiteral("shareui_dkta_fixed"))
+		|| !UsesQtAdapter({}, QStringLiteral("dancing_frog"))
+		|| !UsesQtAdapter({}, QStringLiteral("local_contact_override"))
+		|| !UsesQtAdapter({}, QStringLiteral("edit_mode"))
+		|| !UsesQtAdapter({}, QStringLiteral("wpm_test"))
 		|| qt == python || qt == digest || python == digest
 		|| SourceApproved(qt, id, digest, false) || !SourceApproved(qt, id, digest, true)
 		|| !SourceApproved(python, id, digest, false) || SourceApproved(python, id, digest, true)

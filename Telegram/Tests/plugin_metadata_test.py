@@ -30,6 +30,13 @@ PARSER = shim("extera_utils.metadata_parser", "ExteraUtilsMetadataParser")
 read = PARSER.get_metadata
 FLOW = "type_flow_exteraflow"
 CLICKER = "altushka_clicker_pg"
+QT_RELEASES = {
+    "no_auto_play": "2.0", "plugins_command_scanner": "1.0.1",
+    "download_eta": "1.0.0", "dancing_frog": "2.4", "wpm_test": "Alpha",
+    "shareui_dkta_fixed": "1.9",
+    "local_contact_override": "7.0.0",
+    "edit_mode": "6.9",
+}
 DURATIONS = [45, 65, 85, 110, 150, 200, 270]
 STYLES = list("abcdefghijkl")
 PROFILES = {
@@ -39,6 +46,20 @@ PROFILES = {
         "_open_lucky_box", "_passive_loop", "_do_prestige", "_refresh_daily_quests")),
     "no_auto_play": ("no_auto_play", "NoAutoPlay", "AutoNextHook", (
         "on_plugin_load", "create_settings", "should_stop_track_autoplay", "should_stop_voice_autoplay")),
+    "download_eta": ("download_eta", "DownloadEtaPlugin", "DownloadStats", (
+        "on_plugin_load", "create_settings", "_before_progress_download", "_build_label",
+        "_after_create_loading_layout")),
+    "shareui_dkta_fixed": ("shareui_dkta_fixed", "ShareuiDktaFixed", "CancelLoadingHook", (
+        "on_plugin_load", "on_plugin_unload", "create_settings", "_sync_wake_lock", "_has_active_downloads")),
+    "dancing_frog": ("dancing_frog", "DancingFrogPlugin", "_FrogInstance", (
+        "on_plugin_load", "create_settings", "_create_frog_view", "_start_walking", "_walk_frame")),
+    "wpm_test": ("wpm_test", "WpmTestPlugin", "PyTextWatcher", (
+        "create_settings", "_show_wpm_dialog", "_open_wpm_test", "_get_duration", "_get_word_list")),
+    "local_contact_override": ("local_contact_override", "LocalContactOverridePlugin", "_CacheHook", (
+        "on_plugin_load", "create_settings", "_show_editor", "_save_override", "_reset_override")),
+    "edit_mode": ("edit_mode", "EditModePlugin", "LayoutProxy", (
+        "on_plugin_load", "on_plugin_unload", "create_settings", "_build_inspector_controls",
+        "_hide_selected_element_instant", "_quick_save_position", "_restore_all_views")),
     "plugins_command_scanner": ("command_scanner", "PluginCommandsScanner", "CustomTextWatcher", (
         "on_plugin_load", "refresh_commands_cache", "show_interactive_menu", "attach_watcher")),
     "chess_game": ("chess", "ChessPlugin", "Game", (
@@ -63,10 +84,10 @@ def sample(owner):
         source += f"    def {method}(self): pass\n"
     if owner == FLOW:
         source += f"SPEED_DURATIONS_MS = {tuple(DURATIONS)!r}\nTYPE_STYLE_LABELS_RU = {STYLES!r}\n"
-    elif owner == "no_auto_play":
-        source += '__version__ = "2.0"\nclass CleanupPlayerHook: pass\n'
-    elif owner == "plugins_command_scanner":
-        source += '__version__ = "1.0.1"\n'
+    elif owner in QT_RELEASES:
+        source += f'__version__ = {QT_RELEASES[owner]!r}\n'
+        if owner == "no_auto_play":
+            source += 'class CleanupPlayerHook: pass\n'
     elif owner == CLICKER:
         source += '__version__ = "2.0"\nDEFAULT_GAME_DATA = {}\nCARDS_DATA = {}\nBOOSTERS = {}\n'
     return source
@@ -112,6 +133,8 @@ class PluginMetadataTest(unittest.TestCase):
             }
             for method in methods:
                 cases[method] = source.replace(f"def {method}(", "def other(")
+            if owner in QT_RELEASES:
+                cases["wrong version"] = source.replace(repr(QT_RELEASES[owner]), '"999"')
             for case, text in cases.items():
                 with self.subTest(owner=owner, mismatch=case):
                     metadata = read(f"{owner}.py", text.encode())
@@ -129,8 +152,8 @@ class PluginMetadataTest(unittest.TestCase):
                 source += f'__name__ = {plugin!r}\n'
                 self.assertEqual(read(f"{owner}.py", source.encode()), {
                     "id": owner, "name": plugin,
-                    **({"version": "2.0"} if owner in (CLICKER, "no_auto_play") else {}),
-                    **({"version": "1.0.1"} if owner == "plugins_command_scanner" else {}),
+                    **({"version": "2.0"} if owner == CLICKER else {}),
+                    **({"version": QT_RELEASES[owner]} if owner in QT_RELEASES else {}),
                 })
 
     def test_clicker_requires_matching_release_and_game_tables(self):

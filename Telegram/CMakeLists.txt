@@ -55,10 +55,19 @@ if (TDESKTOP_PLUGINS_PYTHON)
         SourceFiles/plugins/components/corner_pet.h
         SourceFiles/plugins/components/cubes.cpp
         SourceFiles/plugins/components/cubes.h
+        SourceFiles/plugins/components/dancing_frog.cpp
+        SourceFiles/plugins/components/dancing_frog.h
+        SourceFiles/plugins/components/edit_mode.cpp
+        SourceFiles/plugins/components/edit_mode.h
+        SourceFiles/plugins/components/local_name.cpp
+        SourceFiles/plugins/components/local_name.h
+        SourceFiles/plugins/components/local_name_store.h
         SourceFiles/plugins/components/plugin_alert.cpp
         SourceFiles/plugins/components/plugin_alert.h
         SourceFiles/plugins/components/python_embed.cpp
         SourceFiles/plugins/components/python_embed.h
+        SourceFiles/plugins/components/wpm_test.cpp
+        SourceFiles/plugins/components/wpm_test.h
     )
 
     set(tdesktop_python_runtime "${Python3_RUNTIME_LIBRARY}")
@@ -759,6 +768,7 @@ PRIVATE
     plugins/plugin_anti_ad.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/components/edit_mode_layout.h
     plugins/components/message_events.h
     plugins/components/plugin_files.h
     plugins/components/type_flow.h
@@ -1303,6 +1313,7 @@ PRIVATE
     history/view/media/history_view_dice.h
     history/view/media/history_view_document.cpp
     history/view/media/history_view_document.h
+    history/view/media/history_view_download_eta.h
     history/view/media/history_view_ephemeral_plate.cpp
     history/view/media/history_view_ephemeral_plate.h
     history/view/media/history_view_file.cpp

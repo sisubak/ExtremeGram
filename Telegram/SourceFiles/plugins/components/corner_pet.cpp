@@ -9,6 +9,7 @@
 #include <QtCore/QSignalBlocker>
 #include <QtCore/QTimer>
 #include <QtCore/QVariantAnimation>
+#include <QtCore/QVector>
 #include <QtGui/QImageReader>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
@@ -45,6 +46,14 @@ const auto kTriggers = QStringLiteral("кот, мяу, boykisser, cat, meow");
 
 QString Label(const char *en, const char *ru) {
 	return QString::fromUtf8(QLocale().language() == QLocale::Russian ? ru : en);
+}
+
+QPointF GlobalPosition(const QMouseEvent *event) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	return event->globalPosition();
+#else
+	return event->screenPos();
+#endif
 }
 
 // The first kitten uses the original, unsuffixed preference names.
@@ -153,7 +162,7 @@ void DrawKitten(QPainter &p, const QPalette &palette, Pose pose, double lift) {
 		p.drawEllipse(QRectF(x, 102, 23, 16));
 	}
 	p.setBrush(accent);
-	p.drawPolygon(QPolygonF{ {31, 83}, {90, 83}, {61, 105} });
+	p.drawPolygon(QPolygonF(QVector<QPointF>{ {31, 83}, {90, 83}, {61, 105} }));
 	p.translate(0., asleep ? 9. : 0.);
 	auto head = QPainterPath(QPointF(14, 62));
 	head.quadTo(14, 44, 19, 28);
@@ -166,8 +175,8 @@ void DrawKitten(QPainter &p, const QPalette &palette, Pose pose, double lift) {
 	p.drawPath(head);
 	p.setPen(Qt::NoPen);
 	p.setBrush(pink);
-	p.drawPolygon(QPolygonF{ {24, 34}, {35, 43}, {21, 50} });
-	p.drawPolygon(QPolygonF{ {96, 34}, {85, 43}, {99, 50} });
+	p.drawPolygon(QPolygonF(QVector<QPointF>{ {24, 34}, {35, 43}, {21, 50} }));
+	p.drawPolygon(QPolygonF(QVector<QPointF>{ {96, 34}, {85, 43}, {99, 50} }));
 	for (const auto x : { 28, 92 }) {
 		p.drawEllipse(QRectF(x - 7, 69, 14, 6));
 	}
@@ -193,7 +202,7 @@ void DrawKitten(QPainter &p, const QPalette &palette, Pose pose, double lift) {
 		p.drawPath(mouth);
 	}
 	p.setBrush(ink);
-	p.drawPolygon(QPolygonF{ {57, 66}, {63, 66}, {60, 69} });
+	p.drawPolygon(QPolygonF(QVector<QPointF>{ {57, 66}, {63, 66}, {60, 69} }));
 	p.restore();
 }
 
@@ -503,21 +512,27 @@ private:
 		_flight.stop();
 		_velocity = {};
 		_lastMove = event->timestamp();
-		_lastPoint = event->globalPosition();
+		_lastPoint = GlobalPosition(event);
 		stopIdle();
 		showPose(Pose::Rest);
 		_pressed = true;
 		_drag = _stroked = false;
 		const auto middle = _frames.isEmpty() ? height() / 2. : pictureBounds().center().y();
-		_pet = flag("petting_enabled") && event->position().y() < middle;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+		const auto local = event->position();
+#else
+		const auto local = event->localPos();
+#endif
+		_pet = flag("petting_enabled") && local.y() < middle;
 		_turns = _direction = 0;
 		_origin = pos();
-		_start = event->globalPosition().toPoint();
+		_start = _lastPoint.toPoint();
 		_lastX = _start.x();
 	}
 	void mouseMoveEvent(QMouseEvent *event) override {
 		if (!_pressed) return;
-		const auto point = event->globalPosition().toPoint();
+		const auto global = GlobalPosition(event);
+		const auto point = global.toPoint();
 		const auto delta = point - _start;
 		if (_pet) {
 			const auto dx = point.x() - _lastX;
@@ -535,10 +550,10 @@ private:
 			_drag = true;
 			const auto delay = event->timestamp() - _lastMove;
 			if (delay > 0) {
-				const auto speed = (event->globalPosition() - _lastPoint) * (1000. / delay);
+				const auto speed = (global - _lastPoint) * (1000. / delay);
 				_velocity = delay > 150 ? QPointF() : _velocity * 0.65 + speed * 0.35;
 				_lastMove = event->timestamp();
-				_lastPoint = event->globalPosition();
+				_lastPoint = global;
 			}
 			const auto target = _origin + delta;
 			move(std::clamp(target.x(), 0, parentWidget()->width() - width()),
@@ -666,7 +681,7 @@ public:
 	QJsonObject settings;
 	Save save;
 	bool saving = false;
-	QList<QPointer<Kitten>> pets;
+	QVector<QPointer<Kitten>> pets;
 	QPointer<QDialog> dialog;
 	std::function<void()> syncPicture;
 };
@@ -728,7 +743,7 @@ void BuildSettings(Session *session, QDialog *dialog) {
 		selected->setEnabled(size > 1);
 	};
 	populate(count->value());
-	QObject::connect(count, &QSpinBox::valueChanged, session, [=](int size) {
+	QObject::connect(count, qOverload<int>(&QSpinBox::valueChanged), session, [=](int size) {
 		if (session->set(Key("boykisser_count"), size, [=] {
 			const auto blocker = QSignalBlocker(count);
 			count->setValue(Number(session->settings, Key("boykisser_count"), 1, 1, kMaxPets));
@@ -745,8 +760,8 @@ void BuildSettings(Session *session, QDialog *dialog) {
 				field->minimum(), field->maximum()));
 		};
 		reload(0);
-		QObject::connect(selected, &QComboBox::currentIndexChanged, session, reload);
-		QObject::connect(field, &QSpinBox::valueChanged, session, [=](int value) {
+		QObject::connect(selected, qOverload<int>(&QComboBox::currentIndexChanged), session, reload);
+		QObject::connect(field, qOverload<int>(&QSpinBox::valueChanged), session, [=](int value) {
 			const auto index = selected->currentIndex();
 			session->set(Key(key, index), QString::number(value), [=] { reload(index); });
 		});
@@ -792,7 +807,7 @@ void BuildSettings(Session *session, QDialog *dialog) {
 		if (const auto pet = session->pets.value(index)) pet->setPicture(path, ReadPicture(path));
 		syncPicture();
 	});
-	QObject::connect(selected, &QComboBox::currentIndexChanged, session, syncPicture);
+	QObject::connect(selected, qOverload<int>(&QComboBox::currentIndexChanged), session, syncPicture);
 	QObject::connect(original, &QPushButton::clicked, session, [=] {
 		if (session->set(Key("desktop_image_path", selected->currentIndex()), QString())) {
 			syncPicture();
@@ -879,7 +894,7 @@ void BuildSettings(Session *session, QDialog *dialog) {
 		combo->setCurrentIndex(Number(session->settings, Key(key), 2, 0, 4));
 		idle->addRow(intervals ? Label("Interval", "Интервал") : Label("After", "Через"), combo);
 		depends(toggle, combo);
-		QObject::connect(combo, &QComboBox::currentIndexChanged, session, [=](int index) {
+		QObject::connect(combo, qOverload<int>(&QComboBox::currentIndexChanged), session, [=](int index) {
 			session->set(Key(key), index, [=] {
 				const auto blocker = QSignalBlocker(combo);
 				combo->setCurrentIndex(Number(session->settings, Key(key), 2, 0, 4));

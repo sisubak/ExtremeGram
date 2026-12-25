@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_top_bar_widget.h"
 
 #include "plugins/plugin_python.h"
+#include "plugins/components/edit_mode_layout.h"
 #include "custom/redesign.h"
 
 #include "history/history.h"
@@ -170,7 +171,19 @@ QString TopBarNameText(
 			return tr::lng_hidden_author_messages(tr::now);
 		}
 	}
-	return peer->topBarNameText();
+	const auto history = state.key.history();
+	const auto alias = (history && history->peer == peer)
+		? Plugins::LocalPeerName(peer)
+		: QString();
+	return alias.isEmpty() ? peer->topBarNameText() : alias;
+}
+
+using ChatAction = Plugins::EditMode::Action;
+
+Plugins::EditMode::Layout ButtonLayout(const Dialogs::EntryState &state) {
+	return (state.section == Dialogs::EntryState::Section::History && state.key.history())
+		? Plugins::ChatButtonLayout()
+		: Plugins::EditMode::Layout();
 }
 
 } // namespace
@@ -311,6 +324,17 @@ TopBarWidget::TopBarWidget(
 			update();
 		}, lifetime());
 	}
+
+	Plugins::LocalNameChanges() | rpl::on_next([=] {
+		_titleNameVersion = 0;
+		update();
+	}, lifetime());
+	Plugins::ChatButtonLayoutChanges() | rpl::on_next([=] {
+		InvokeQueued(this, [this] {
+			updateControlsVisibility();
+			update();
+		});
+	}, lifetime());
 
 	using UpdateFlag = Data::PeerUpdate::Flag;
 	session().changes().peerUpdates(
@@ -1301,7 +1325,8 @@ void TopBarWidget::updateSearchVisibility() {
 			&& !pinnedInSavedMessages)
 		|| (_activeChat.section == Section::SavedSublist
 			&& _activeChat.key.sublist());
-	_search->setVisible(searchAllowedMode && !_chooseForReportReason);
+	_search->setVisible(searchAllowedMode && !_chooseForReportReason
+		&& ButtonLayout(_activeChat).allows(ChatAction::Search));
 }
 
 void TopBarWidget::updateInfoButtonVisibility() {
@@ -1494,27 +1519,27 @@ void TopBarWidget::updateControlsGeometry() {
 	} else {
 		_rightTaken += _menuToggle->width() + st::topBarSkip;
 	}
-	_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_infoToggle->isHidden()) {
-		_infoToggle->moveToRight(_rightTaken, otherButtonsTop);
-		_rightTaken += _infoToggle->width();
-	}
-	_admins->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_admins->isHidden()) {
-		_rightTaken += _admins->width() + st::topBarSkip;
-	}
-	_recentActions->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_recentActions->isHidden()) {
-		_rightTaken += _recentActions->width() + st::topBarSkip;
-	}
-	if (!_call->isHidden() || !_groupCall->isHidden()) {
-		_call->moveToRight(_rightTaken, otherButtonsTop);
-		_groupCall->moveToRight(_rightTaken, otherButtonsTop);
-		_rightTaken += _call->width();
-	}
-	_search->moveToRight(_rightTaken, otherButtonsTop);
-	if (!_search->isHidden()) {
-		_rightTaken += _search->width() + st::topBarCallSkip;
+	const auto place = [&](const auto &button, int skip) {
+		if (!button->isHidden()) {
+			button->moveToRight(_rightTaken, otherButtonsTop);
+			_rightTaken += button->width() + skip;
+		}
+	};
+	const auto order = ButtonLayout(_activeChat).order;
+	for (auto it = order.rbegin(); it != order.rend(); ++it) {
+		switch (*it) {
+		case ChatAction::Info: place(_infoToggle, 0); break;
+		case ChatAction::Admins: place(_admins, st::topBarSkip); break;
+		case ChatAction::Recent: place(_recentActions, st::topBarSkip); break;
+		case ChatAction::Call:
+			if (!_call->isHidden() || !_groupCall->isHidden()) {
+				_call->moveToRight(_rightTaken, otherButtonsTop);
+				_groupCall->moveToRight(_rightTaken, otherButtonsTop);
+				_rightTaken += _call->width();
+			}
+			break;
+		case ChatAction::Search: place(_search, st::topBarCallSkip); break;
+		}
 	}
 
 	updateMembersShowArea();
@@ -1610,15 +1635,7 @@ void TopBarWidget::updateControlsVisibility() {
 			&& _activeChat.key.peer()->owner().commonStarsPerMessage(
 				_activeChat.key.peer()->asChannel()))
 		: false;
-	const auto hasInfo = !_activeChat.key.folder()
-		&& (section == Section::History
-			? true
-			: (section == Section::Replies)
-			? (_activeChat.key.topic() != nullptr)
-			: (section == Section::SavedSublist)
-			? (_activeChat.key.sublist() != nullptr
-				&& _activeChat.key.sublist()->parentChat())
-			: false);
+	const auto buttons = ButtonLayout(_activeChat);
 	updateSearchVisibility();
 	if (_searchMode) {
 		_searchCancel->show(anim::type::normal);
@@ -1628,10 +1645,6 @@ void TopBarWidget::updateControlsVisibility() {
 		&& !_chooseForReportReason
 		&& (_narrowRatio < 1.
 			|| (rootChatsListBar() && _activeChat.key.folder())));
-	_infoToggle->setVisible(hasInfo
-		&& !isOneColumn
-		&& _controller->canShowThirdSection()
-		&& !_chooseForReportReason);
 	const auto isAdmin = [&] {
 		if (_activeChat.section == Section::ChatsList) {
 			return false;
@@ -1646,7 +1659,7 @@ void TopBarWidget::updateControlsVisibility() {
 		}
 		return false;
 	}();
-	_recentActions->setVisible(isAdmin);
+	_recentActions->setVisible(isAdmin && buttons.allows(ChatAction::Recent));
 	const auto needShow = [&] {
 		if (_activeChat.section == Section::ChatsList) {
 			return false;
@@ -1666,8 +1679,9 @@ void TopBarWidget::updateControlsVisibility() {
 		}
 		return false;
 	}();
-	_admins->setVisible(needShow);
+	_admins->setVisible(needShow && buttons.allows(ChatAction::Admins));
 	_infoToggle->setVisible(historyMode
+		&& buttons.allows(ChatAction::Info)
 		&& !_activeChat.key.folder()
 		&& !isOneColumn
 		&& _controller->canShowThirdSection()
@@ -1684,6 +1698,7 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_call->setVisible(historyMode
+		&& buttons.allows(ChatAction::Call)
 		&& callsEnabled
 		&& !_chooseForReportReason);
 	const auto groupCallsEnabled = [&] {
@@ -1698,6 +1713,7 @@ void TopBarWidget::updateControlsVisibility() {
 		return false;
 	}();
 	_groupCall->setVisible(historyMode
+		&& buttons.allows(ChatAction::Call)
 		&& groupCallsEnabled
 		&& !_chooseForReportReason);
 

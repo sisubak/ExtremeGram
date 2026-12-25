@@ -212,7 +212,7 @@ QString RowAccessibilityName(
 		parts << type;
 	}
 
-	parts << peer->name();
+	parts << history->chatListNameText().toString();
 
 	const auto warning = ChatWarningString(peer);
 	if (!warning.isEmpty()) {
@@ -362,7 +362,7 @@ QString SubItemValue(
 	case SubItem::Type:
 		return ChatTypeString(peer);
 	case SubItem::Name:
-		return peer->name();
+		return history->chatListNameText().toString();
 	case SubItem::Warning:
 		return ChatWarningString(peer);
 	case SubItem::Premium:

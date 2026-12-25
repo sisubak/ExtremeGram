@@ -28,6 +28,18 @@ QString AdapterDescription(const QString &adapter) {
 		return u"Введите точку в начале сообщения, чтобы увидеть команды включённых плагинов. Выбор вставит команду с пробелом. Также доступны ваши команды из RPCommands."_q;
 	} else if (adapter == u"no_auto_play"_q) {
 		return u"Выберите, когда плеер должен останавливаться после трека, голосового сообщения или кружка."_q;
+	} else if (adapter == u"download_eta"_q) {
+		return u"При скачивании файла в чате под его названием появятся проценты, скорость и примерное время до завершения. В узких сообщениях строка короче."_q;
+	} else if (adapter == u"shareui_dkta_fixed"_q) {
+		return u"Desktop уже продолжает скачивание сохранённых вручную файлов при выходе из чата. Здесь можно дополнительно запретить приостановку приложения на время загрузки."_q;
+	} else if (adapter == u"dancing_frog"_q) {
+		return u"Танцующие лягушки в окне чата. Настройте количество, размер, прозрачность и движение. Версия для Qt работает без звука и загрузок из сети."_q;
+	} else if (adapter == u"wpm_test"_q) {
+		return u"Проверьте скорость и точность набора. Выберите длительность теста и список слов. Таймер запустится с первой буквы."_q;
+	} else if (adapter == u"edit_mode"_q) {
+		return u"Меняйте порядок пяти кнопок в заголовке чата и скрывайте ненужные. Редактор Desktop работает только с этими кнопками. Настройки можно сбросить."_q;
+	} else if (adapter == u"local_contact_override"_q) {
+		return u"Выберите «Локальное имя» в меню чата или профиля. Имя изменится только в списке чатов и заголовке на этом компьютере. Профиль и @username останутся прежними. В режиме маскировки локальные имена скрыты."_q;
 	} else if (adapter == u"card_reading"_q) {
 		return u"Гадание на 27 картах. Откройте здесь, в меню чата или командой .гадать. На компьютере доступна текстовая версия без загрузки изображений."_q;
 	} else if (adapter == u"clicker"_q) {
@@ -179,6 +191,50 @@ void by_utf8xbot_83612(Panel box, PluginInfo info) {
 	box->addButton(tr::lng_close(), [=] { box->closeBox(); });
 }
 
+void DownloadSettingsBox(Panel box, QString adapter) {
+	const auto list = box->verticalLayout();
+	const auto original = PythonDownloadSettings(adapter);
+	const auto eta = (adapter == u"download_eta"_q);
+	by_utf8xbot_83603(box, eta ? u"Прогресс загрузки"_q : u"Фоновые загрузки"_q);
+	if (original.isEmpty()) {
+		by_utf8xbot_83605(list, u"Плагин отключён. Включите его и откройте настройки заново."_q);
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+		return;
+	}
+	const auto toggle = [&](const QString &key, QString label) {
+		const auto button = Settings::AddButtonWithIcon(list,
+			rpl::single(std::move(label)), st::settingsButtonNoIcon);
+		button->setAllowTextLines(2);
+		button->toggleOn(rpl::single(original.value(key).toBool()));
+		return button.get();
+	};
+	const auto master = eta
+		? toggle(u"enabled"_q, u"Показывать проценты под именем файла"_q)
+		: toggle(u"block_sleep_while_downloading"_q, u"Не приостанавливать приложение во время загрузки"_q);
+	const auto speed = eta ? toggle(u"show_speed"_q, u"Скорость скачивания"_q) : nullptr;
+	const auto remaining = eta ? toggle(u"show_eta"_q, u"Оставшееся время"_q) : nullptr;
+	by_utf8xbot_83605(list, eta
+		? u"Если отключить проценты, вместо всей строки появится обычный индикатор загрузки."_q
+		: u"Запрос действует только во время активной загрузки и зависит от системы. Экран может погаснуть. Расход батареи может увеличиться."_q);
+	box->addButton(tr::lng_settings_save(), [=] {
+		if (PythonDownloadSettings(adapter) != original) {
+			box->showToast(u"Настройки изменились. Откройте их заново."_q);
+			return;
+		}
+		const auto next = eta ? QJsonObject{
+			{ u"enabled"_q, master->toggled() },
+			{ u"show_speed"_q, speed->toggled() },
+			{ u"show_eta"_q, remaining->toggled() },
+		} : QJsonObject{ { u"block_sleep_while_downloading"_q, master->toggled() } };
+		if (!SavePythonDownloadSettings(adapter, next)) {
+			box->showToast(u"Не удалось сохранить настройки загрузки."_q);
+			return;
+		}
+		box->closeBox();
+	});
+	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+}
+
 void AutoPlaySettingsBox(Panel box) {
 	by_utf8xbot_83603(box, u"Автовоспроизведение"_q);
 	const auto list = box->verticalLayout();
@@ -283,13 +339,21 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	by_utf8xbot_83605(list, !info.flow.isEmpty()
 		? u"Набор и стирание текста, частицы, курсор и подсказка. Эффекты можно настроить здесь."_q
 		: !info.adapter.isEmpty() ? AdapterDescription(info.adapter) : info.description);
-	if (info.loaded && info.adapter == u"no_auto_play"_q) {
+	if (info.loaded && (info.adapter == u"download_eta"_q || info.adapter == u"shareui_dkta_fixed"_q)) {
+		by_utf8xbot_83604(list, u"Настройки загрузки"_q, &st::menuIconSettings, [=] {
+			box->getDelegate()->show(Box(DownloadSettingsBox, info.adapter));
+		});
+	} else if (info.loaded && info.adapter == u"no_auto_play"_q) {
 		by_utf8xbot_83604(list, u"Настройки воспроизведения"_q, &st::menuIconSettings, [=] {
 			box->getDelegate()->show(Box(AutoPlaySettingsBox));
 		});
-	} else if (info.loaded && !info.adapter.isEmpty() && info.adapter != u"command_scanner"_q) {
-		const auto pet = (info.adapter == u"pet"_q);
-		const auto label = pet ? u"Настроить питомца"_q
+	} else if (info.loaded && !info.adapter.isEmpty() && info.adapter != u"command_scanner"_q
+			&& info.adapter != u"local_contact_override"_q) {
+		const auto pet = (info.adapter == u"pet"_q || info.adapter == u"dancing_frog"_q);
+		const auto label = info.adapter == u"dancing_frog"_q ? u"Настроить лягушек"_q
+			: info.adapter == u"edit_mode"_q ? u"Настроить панель чата"_q
+			: pet ? u"Настроить питомца"_q
+			: info.adapter == u"wpm_test"_q ? u"Открыть тест"_q
 			: info.adapter == u"card_reading"_q ? u"Гадать"_q
 			: info.adapter == u"clicker"_q ? u"Открыть кликер"_q
 			: info.adapter == u"chess"_q ? u"Открыть шахматы"_q : u"Бросить кубики"_q;

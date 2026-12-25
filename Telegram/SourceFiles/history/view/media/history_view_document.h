@@ -23,6 +23,8 @@ class String;
 
 namespace HistoryView {
 
+class DownloadEta;
+
 using TtlPaintCallback = Fn<void(QPainter&, QRect, QColor)>;
 
 class Document final
@@ -162,6 +164,7 @@ private:
 
 	not_null<DocumentData*> _data;
 	mutable std::shared_ptr<Data::DocumentMedia> _dataMedia;
+	mutable std::unique_ptr<DownloadEta> _downloadEta;
 	mutable QImage _iconCache;
 	mutable QImage _cornerDownloadCache;
 

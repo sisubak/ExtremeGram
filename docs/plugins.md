@@ -44,6 +44,21 @@ this file needs a desktop port. See the [porting guide](PLUGIN_PORT.md)
 for the available Qt controls, events and supported adapters, including
 Type Flow, 3D Cubes, Boykisser Corner and Chess.
 
+After enabling Download ETA or Don't Kill the Download, open **Настройки
+загрузки** in the plugin details. Download ETA shows progress under file
+names. Don't Kill the Download can ask the system to keep the app running
+during active downloads. This option starts off.
+
+For Dancing Frog, choose **Настроить лягушек**. For WPM Test, choose
+**Открыть тест**. Local Contact Override adds **Локальное имя** to the
+chat and profile menus. The name appears only in the chat list and header
+for the current account on this computer. Choose **Сбросить** to restore
+the original.
+
+In Edit Mode, choose **Настроить панель чата** to reorder or hide five
+optional buttons in the chat header. Choose **Сохранить** to apply your
+changes. Disabling the plugin restores the standard layout.
+
 ## Try a local word counter
 
 Import [word_count.py](../plugins/examples/word_count/word_count.py) and

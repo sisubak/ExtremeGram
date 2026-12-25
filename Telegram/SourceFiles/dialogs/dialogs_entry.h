@@ -215,7 +215,8 @@ private:
 	mutable Ui::PeerBadge _chatListPeerBadge;
 	mutable Ui::Text::String _chatListNameText;
 	mutable int _chatListNameVersion = 0;
-	mutable bool _previousMode;
+	mutable uint32 _localNameVersion = 0;
+	mutable bool _previousMode = false;
 	mutable DateTextCache _chatListDateCache;
 	TimeId _timeId = 0;
 	Flags _flags;

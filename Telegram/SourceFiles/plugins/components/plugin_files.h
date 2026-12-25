@@ -87,7 +87,11 @@ inline constexpr auto kMaxSourceBytes = 64 * 1024 * 1024;
 [[nodiscard]] inline bool UsesQtAdapter(const QJsonObject &flow, const QString &adapter) {
 	return !flow.isEmpty() || adapter == QStringLiteral("cubes")
 		|| adapter == QStringLiteral("pet") || adapter == QStringLiteral("command_scanner")
-		|| adapter == QStringLiteral("no_auto_play");
+		|| adapter == QStringLiteral("no_auto_play") || adapter == QStringLiteral("download_eta")
+		|| adapter == QStringLiteral("dancing_frog") || adapter == QStringLiteral("wpm_test")
+		|| adapter == QStringLiteral("local_contact_override")
+		|| adapter == QStringLiteral("edit_mode")
+		|| adapter == QStringLiteral("shareui_dkta_fixed");
 }
 
 [[nodiscard]] inline QString SourceApproval(const QString &digest, bool qtOnly) {
