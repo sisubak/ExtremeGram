@@ -326,6 +326,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/autistic/autistic_mode.h"
 #include "custom/autistic/layout_converter.h"
 #include "custom/bot_mode_manager.h"
+#include "plugins/plugin_manager.h"
 #include "custom/mention_pins.h"
 #include "custom/typing_indicator.h"
 #include "dialogs/dialogs_key.h"
@@ -347,6 +348,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QWindow>
 
 #include <algorithm>
+#include <tuple>
 
 #include <QtWidgets/QApplication>
 #include "components/chat_tools.h"
@@ -1414,7 +1416,7 @@ HistoryWidget::HistoryWidget(
 			});
 		} else {
 			fastShowAtEnd(action.history);
-			if (!_justMarkingAsRead
+			if (!action.pluginSend && !_justMarkingAsRead
 				&& cancelReplyOrSuggest(lastKeyboardUsed)
 				&& !action.clearDraft) {
 				saveCloudDraft();
@@ -6589,8 +6591,9 @@ void HistoryWidget::send(Api::SendOptions options) {
 		_voiceRecordBar->requestToSendWithOptions(options);
 		return;
 	}
+	auto fieldText = _field->getTextWithAppliedMarkdown();
+	auto candidate = fieldText;
 	if (!options.scheduled) {
-		const auto candidate = _field->getTextWithAppliedMarkdown();
 		if (Custom::BotModeFor(&session()).interceptCommand(
 				_history,
 				candidate.text,
@@ -6601,6 +6604,20 @@ void HistoryWidget::send(Api::SendOptions options) {
 			cancelFieldAreaState();
 			saveDraftWithTextNow();
 			return;
+		}
+		const auto result = Plugins::PrepareComposerMessage(_history, candidate.text);
+		if (result == Plugins::ComposerResult::Blocked) {
+			controller()->showToast(tr::lng_extremegram_anti_ad_blocked(tr::now));
+			return;
+		} else if (result == Plugins::ComposerResult::Consumed) {
+			clearFieldText();
+			if (!readyToForward()) {
+				cancelFieldAreaState();
+			}
+			saveDraftWithTextNow();
+			return;
+		} else if (result == Plugins::ComposerResult::Rewritten) {
+			candidate.tags.clear();
 		}
 		auto action = Api::SendAction(_history, options);
 		action.replyTo = replyTo();
@@ -6613,11 +6630,11 @@ void HistoryWidget::send(Api::SendOptions options) {
 	}
 
 	sendTextWithTags(
-		_field->getTextWithAppliedMarkdown(),
+		std::move(candidate),
 		true,
 		options,
 		nullptr,
-		true);
+		std::move(fieldText));
 }
 
 void HistoryWidget::sendRichDraft(
@@ -6753,7 +6770,7 @@ void HistoryWidget::sendTextWithTags(
 		bool useWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField) {
+		std::optional<TextWithTags> fieldText) {
 	if (!_history || !_peer || !_list || _history->peer != _peer) return;
 	if (!options.scheduled) {
 		_cornerButtons.clearReplyReturns();
@@ -6761,7 +6778,7 @@ void HistoryWidget::sendTextWithTags(
 
 	auto message = Api::MessageToSend(prepareSendAction(options));
 	message.textWithTags = textWithTags;
-	if (!options.scheduled
+	if (!options.scheduled && !fieldText
 		&& _history
 		&& Custom::BotModeFor(&session()).interceptCommand(
 			_history,
@@ -6799,6 +6816,14 @@ void HistoryWidget::sendTextWithTags(
 	if (useWebPageDraft && _preview) {
 		message.webPage = _preview->draftForSending();
 	}
+	if (fieldText && *fieldText != textWithTags) {
+		message.draftBeforeRewrite = std::make_shared<Data::Draft>(
+			_field.data(),
+			message.action.replyTo,
+			message.action.options.suggest,
+			message.webPage);
+		message.webPage = { .removed = true };
+	}
 	const auto ephemeral = session().ephemeralMessages().wouldSend(message);
 	if (options.scheduled && ephemeral) {
 		controller()->showToast(tr::lng_ephemeral_cant_schedule(tr::now));
@@ -6807,11 +6832,27 @@ void HistoryWidget::sendTextWithTags(
 
 	const auto ignoreSlowmodeCountdown = (options.scheduled != 0);
 	const auto originalList = _list;
+	const auto topicRootId = message.action.replyTo.topicRootId;
+	const auto monoforumPeerId = message.action.replyTo.monoforumPeerId;
+	const auto currentDraft = [=] {
+		return std::make_tuple(
+			_field->getTextWithTags(),
+			replyTo(),
+			suggestOptions(),
+			_history->forwardDraft(topicRootId, monoforumPeerId));
+	};
+	const auto originalDraft = fieldText
+		? std::make_optional(currentDraft())
+		: std::nullopt;
 	const auto withPaymentApproved = crl::guard(this, [=](int approved) {
 		if (!originalList || _list != originalList) return;
+		if (originalDraft && (_editMsgId || shownRichMessage()
+				|| currentDraft() != *originalDraft)) {
+			return;
+		}
 		auto copy = options;
 		copy.starsApproved = approved;
-		sendTextWithTags(textWithTags, useWebPageDraft, copy, done, fromField);
+		sendTextWithTags(textWithTags, useWebPageDraft, copy, done, fieldText);
 	});
 	if (showSendMessageError(
 			message.textWithTags,
@@ -6868,7 +6909,7 @@ void HistoryWidget::sendTextWithTags(
 		? session().data().message(_peer, *nextLocalMessageId)
 		: nullptr;
 	const auto key = Data::DraftKey::Local(MsgId(), PeerId());
-	const auto sent = (fromField && created) ? &textWithTags : nullptr;
+	const auto sent = (fieldText && created) ? &*fieldText : nullptr;
 	HistoryView::Controls::DropSentDraft(_history, key, _field, sent);
 	clearDraftNoForwards();
 	clearFieldText();

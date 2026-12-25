@@ -89,6 +89,7 @@ jobs:
               -D CMAKE_CONFIGURATION_TYPES=Release \
               -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
               -D DESKTOP_APP_USE_PANGO=OFF \
+              -D TDESKTOP_PLUGINS_PYTHON=ON \
               -D TDESKTOP_API_ID="$API_ID" -D TDESKTOP_API_HASH="$API_HASH"'
       - name: Install application
         run: |
@@ -291,7 +292,7 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           cd /d "%GITHUB_WORKSPACE%\TBuild\ExtremeGram\Telegram"
-          configure.bat -G "Ninja Multi-Config" -D CMAKE_CONFIGURATION_TYPES=Release -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON
+          configure.bat -G "Ninja Multi-Config" -D CMAKE_CONFIGURATION_TYPES=Release -D TDESKTOP_API_ID=%API_ID% -D TDESKTOP_API_HASH=%API_HASH% -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON -D TDESKTOP_PLUGINS_PYTHON=ON
       - name: Compile
         shell: cmd
         run: |

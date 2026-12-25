@@ -1,53 +1,93 @@
 # ExtremeGram plugins
 
-ExtremeGram loads plugins from the `tdata/plugins` directory inside the
-working directory of the client. Two backends are supported:
+Open **Settings → Plugins** (**Настройки → Плагины**) to install a Python
+plugin, enable a native library or change a plugin's settings. The manager
+uses `tdata/plugins` under the client's working directory. **Папка плагинов**
+opens that directory for the running client.
 
-- native shared libraries written against the C ABI described below;
-- exteraGram-style `.plugin` files, which are Python source files that import
-  `base_plugin`, `hook_utils`, `client_utils` and `plugin_settings`.
+**Only enable code you trust.** Python plugins and native libraries run in
+the client process without a sandbox. They can access your files, account
+data and messages. Before enabling executable code, check the filename and
+compare the SHA-256 digest in the confirmation dialog with a trusted copy
+from the author. The digest identifies the file. It cannot establish whether
+the author or the code is trustworthy.
 
-The Python backend embeds the system CPython when the build finds its
-development headers (`TDESKTOP_PLUGINS_PYTHON`). See
-[PLUGIN_PORT.md](PLUGIN_PORT.md) for the ported SDK surface and its limits.
+## Install and run a Python plugin
 
-## Enabling a plugin
+1. Choose **Добавить файл .plugin или .py** or drag one local file onto the
+   manager. For a `.py` or `.plugin` attachment you can save from a chat,
+   choose **Добавить плагин** in the document menu.
+2. Check the name, ID, version and compatibility information. The preview
+   reads metadata without running the module. Choose **Добавить** to copy
+   the source into `tdata/plugins/<id>.plugin`. **Обновить** replaces the
+   installed file at its existing path and disables the previous version.
+3. The manager refreshes and opens the plugin details. Turn on
+   **Включить плагин** and confirm if prompted. Ordinary Python plugins run
+   `on_plugin_load()` at this point. Use the command, menu or other action
+   provided by the plugin. Reopen its details to adjust its settings or
+   launch a [desktop adapter](PLUGIN_PORT.md#desktop-adapters).
+4. To stop the plugin, turn it off. **Удалить плагин** removes the installed
+   Python file and keeps its settings. Enable an updated file again after
+   reviewing the changes.
 
-Open the plugin manager and refresh the list after copying a file. New
-plugins start disabled. Before enabling executable code, check the filename
-and compare the SHA-256 digest in the confirmation dialog with a trusted
-copy from the author. A different digest requires a new confirmation.
-Approving a plugin grants it the same access to your files and messages
-as the client. Plugins run in the client process without a sandbox.
+To install manually, copy a single `.plugin` or `.py` source file into
+**Папка плагинов** and choose **Перезагрузить плагины**. If two files
+share an ID, the `.plugin` file takes priority over the `.py` file. The client
+loads a `BasePlugin` subclass or module-level event handlers registered by
+[decorators](PLUGIN_PORT.md#package-and-load-a-plugin). Run the file inside
+ExtremeGram to use the plugin API.
 
-The client lists native libraries by filename until you approve them.
-Reading their metadata would require executing code. Existing native
-libraries need one confirmation after upgrading from the old list of
-disabled plugins. The client stores approvals in `tdata/native_plugins.json`
-and loads a verified copy from a private temporary directory. Package each
-library so that it can run from that directory. Use `plugin_directory` to
-locate the plugin folder.
+If the import button is missing, check that the client was built with
+`TDESKTOP_PLUGINS_PYTHON`. For a failed load, open the plugin under
+**С ошибкой** and read its error. A **Требуется Android** message means
+this file needs a desktop port. See the [porting guide](PLUGIN_PORT.md)
+for the available Qt controls, events and supported adapters, including
+Type Flow, 3D Cubes, Boykisser Corner and Chess.
 
-Python approvals in `tdata/plugins/python_state.json` remain valid for
-unchanged files. The embedded interpreter no longer adds the plugin folder
-to `sys.path`. Keep custom Python code in the approved `.plugin` file.
-Files must be regular files. Symbolic links are skipped, and Python
-sources must be nonempty, contain no NUL bytes and fit within 64 MiB.
+## Try a local word counter
+
+Import [word_count.py](../plugins/examples/word_count/word_count.py) and
+enable **Word count**. The example adds a message menu action and handles
+a local command. Both paths show the same Qt dialog.
+
+In Saved Messages, right-click a text message and choose
+**example.word_count · Count words**. Then choose **Настройки** in the
+plugin details and enable **Also count characters**. Type `.count hello world`
+and press Send normally.
+With the plugin running, the dialog shows **2 words** and **11 characters**
+and the command stays local. Scheduled messages skip this hook.
+
+The [Hello example](../plugins/examples/hello_plugin/hello.plugin) demonstrates
+how to reply to incoming `/hello` messages using `client_utils.send_text`.
+
+## Files and approvals
+
+- Python approvals live in `tdata/plugins/python_state.json`. The client
+  reloads approved files whose contents match the stored digest. A changed
+  file needs a new approval. Settings live in `tdata/plugins/settings/<id>.json`.
+- The manager initially lists a native library by filename because reading
+  its metadata would execute code. Approvals live in `tdata/native_plugins.json`.
+  The client loads a verified copy from a private temporary directory.
+  Package the library so it can run there and use `plugin_directory` to find
+  the plugin folder.
+- Use regular files. The client skips symbolic links. Python sources must
+  contain UTF-8 text, be nonempty, contain no NUL bytes and fit within 64 MiB.
 
 ## Native plugins
 
-ExtremeGram loads native plugins from the `tdata/plugins` directory inside the
-working directory of the client.
+Use the shared library extension for your platform.
 
-Supported file extensions:
+| Platform | Library extension |
+| --- | --- |
+| Linux | `.so` |
+| Windows | `.dll` |
+| macOS | `.dylib` or `.so` |
 
-- Linux: `.so`
-- Windows: `.dll`
-- macOS: `.dylib` and `.so`
-
-A plugin is a shared library that exports four symbols:
+The C ABI defines four entry points.
 
 ```c
+#include "plugin_api.h"
+
 EG_PLUGIN_EXPORT const EGPluginInfo *eg_plugin_info(void);
 EG_PLUGIN_EXPORT int32_t eg_plugin_init(const EGHostApi *api);
 EG_PLUGIN_EXPORT void eg_plugin_finish(void);
@@ -62,10 +102,10 @@ visibility.
 `eg_plugin_event` are optional. `eg_plugin_init` must return `0` on success and
 any other value on failure.
 
-The public ABI lives in `Telegram/SourceFiles/plugins/plugin_api.h`. Use it
-unchanged so that the plugin keeps binary compatibility with the client.
+Use [plugin_api.h](../Telegram/SourceFiles/plugins/plugin_api.h) unchanged
+to keep binary compatibility with the client.
 
-## Minimal plugin
+### Minimal native plugin
 
 ```c
 #include "plugin_api.h"
@@ -76,7 +116,7 @@ static const EGPluginInfo kInfo = {
 	.name = "Hello",
 	.version = "1.0.0",
 	.author = "Example",
-	.description = "Sends a hello message",
+	.description = "Shows a toast on load",
 };
 
 EG_PLUGIN_EXPORT const EGPluginInfo *eg_plugin_info(void) {
@@ -98,9 +138,9 @@ EG_PLUGIN_EXPORT void eg_plugin_finish(void) {
 
 Build it as a shared library and place the result into `tdata/plugins`.
 
-## Host services
+### Host services
 
-All services are fields of `EGHostApi`:
+The client passes an `EGHostApi` table to `eg_plugin_init`.
 
 | Field | Purpose |
 | --- | --- |
@@ -125,9 +165,9 @@ null buffer to query the size.
 filter. The filter is controlled by the "Анти реклама" and "Сообщение без
 рекламы" settings.
 
-## Events
+### Events
 
-`eg_plugin_event` receives:
+The native event API defines three event types.
 
 - `EGPluginEventIncomingMessage` when a new incoming message arrives.
 - `EGPluginEventMessageSent` after a plugin message is accepted for sending.
@@ -136,15 +176,15 @@ filter. The filter is controlled by the "Анти реклама" and "Сооб�
 Each event carries `peer_id`, `message_id`, `text` and `sender_name`. Pointers
 are valid only during the callback. Copy anything that must outlive the call.
 
-## Settings storage
+### Settings storage
 
 Each plugin gets a JSON file at `tdata/plugins/settings/<plugin-id>.json`. The
 client writes it synchronously on every setter call. Treat the file as owned by
 the client and do not edit it while the client is running.
 
-## Anti-ad
+### Anti-ad
 
-The anti-ad filter detects:
+The anti-ad filter recognizes these Telegram links.
 
 - `t.me/<channel>` and `t.me/<channel>/<post>` links
 - `telegram.me` and `telegram.dog` links
@@ -159,7 +199,7 @@ message that contains such a link is blocked. With "Сообщение без р
 enabled, the link and pure advertising lines are removed and the remaining
 text is sent. If nothing remains, the message is blocked.
 
-## Example
+### Build the echo example
 
 A complete example lives in `plugins/examples/echo_plugin`.
 
@@ -170,41 +210,3 @@ cmake --build build/echo_plugin
 
 Copy `libecho_plugin.so` (or the platform equivalent) into `tdata/plugins`,
 refresh the list and enable it in the plugin manager.
-
-## exteraGram plugins
-
-A `.plugin` file declares its metadata in module dunders (`__id__`,
-`__name__`, `__description__`, `__author__`, `__version__`) and defines one
-`BasePlugin` subclass. Hooks receive a message object with `peer_id`,
-`message_id`, `text`, `sender_name` and `outgoing` fields; a hook may return a
-replacement string, `False` or `_eg_runtime.CANCEL` to drop the message.
-
-```python
-from base_plugin import BasePlugin
-from client_utils import send_text
-
-__id__ = "com.example.hello"
-__name__ = "Hello"
-
-class HelloPlugin(BasePlugin):
-    def on_plugin_load(self):
-        self.add_hook("message_incoming")
-
-    def message_incoming_hook(self, message):
-        if message.text.strip() == "/hello":
-            send_text(message.peer_id, "Hello from ExtremeGram Desktop")
-```
-
-The supported events are `message_incoming`, `message_outgoing`,
-`send_message_hook` and `chat_opened`. Settings are stored per plugin in
-`tdata/plugins/settings/<plugin-id>.json`; the enabled state lives in
-`tdata/plugins/python_state.json`. A complete example is in
-`plugins/examples/hello_plugin`.
-
-## Python plugins
-
-When the client is built with Python development headers available
-(`TDESKTOP_PLUGINS_PYTHON`), `*.plugin` files from the exteraGram ecosystem are
-loaded too, through an embedded CPython interpreter. They are listed in the
-same plugin manager next to native plugins. See `PLUGIN_PORT.md` for the
-supported API subset.

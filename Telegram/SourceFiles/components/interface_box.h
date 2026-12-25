@@ -76,7 +76,7 @@ inline Ui::InputField *by_utf8xbot_83606(Panel box, QString title, QString initi
 }
 
 inline void by_utf8xbot_83607(Panel box, QString title, QStringList names,
-		rpl::variable<int> *index) {
+		rpl::variable<int> *index, Fn<void(Panel)> opened = {}) {
 	const auto button = Settings::AddButtonWithLabel(box->verticalLayout(),
 		rpl::single(title), index->value() | rpl::map([=](int value) {
 			return names.value(value);
@@ -85,6 +85,7 @@ inline void by_utf8xbot_83607(Panel box, QString title, QStringList names,
 	button->setClickedCallback([=] {
 		box->getDelegate()->show(Box([=](Panel options) {
 			by_utf8xbot_83603(options, title);
+			if (opened) opened(options);
 			for (auto i = 0; i != names.size(); ++i) {
 				const auto item = Settings::AddButtonWithIcon(options->verticalLayout(),
 					rpl::single(names.at(i)), st::settingsButtonNoIcon);
@@ -92,7 +93,7 @@ inline void by_utf8xbot_83607(Panel box, QString title, QStringList names,
 					item->setColorOverride(st::windowActiveTextFg->c);
 					options->setInitScrollCallback([=] { options->scrollToWidget(item); });
 				}
-				item->setClickedCallback(crl::guard(box, [=] {
+				item->setClickedCallback(crl::guard(button, [=] {
 					*index = i;
 					options->closeBox();
 				}));

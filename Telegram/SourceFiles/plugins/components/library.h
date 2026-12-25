@@ -1,7 +1,9 @@
 #pragma once
 
 #include "components/interface_box.h"
+#include "ui/vertical_list.h"
 #include <QtCore/QMimeData>
+#include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
 #include <QtGui/QDropEvent>
 #include <optional>
@@ -11,75 +13,42 @@ namespace {
 
 using namespace Custom::Inline;
 
-void by_utf8xbot_82411(Panel box, PluginInfo info) {
-	by_utf8xbot_83603(box, u"Type Flow"_q);
-	const auto path = SettingsPath(info.id);
-	const auto prefs = ReadJsonObject(path);
-	const auto result = std::make_shared<QJsonObject>(prefs);
-	const auto check = [=](QString title, QString key, bool fallback) {
-		const auto state = box->lifetime().make_state<rpl::variable<bool>>(
-			prefs.value(key).toBool(fallback));
-		by_utf8xbot_83608(box, title, state);
-		state->value() | rpl::on_next([=](bool value) {
-			result->insert(key, value);
-		}, box->lifetime());
-	};
-	const auto choose = [=](QString title, QString key, QStringList names, int fallback, int offset = 0) {
-		if (names.isEmpty()) return;
-		const auto state = box->lifetime().make_state<rpl::variable<int>>(
-			std::clamp(prefs.value(key).toInt(fallback) - offset, 0, int(names.size()) - 1));
-		by_utf8xbot_83607(box, title, names, state);
-		state->value() | rpl::on_next([=](int value) {
-			result->insert(key, value + offset);
-		}, box->lifetime());
-	};
-	const auto input = [=](QString title, QString key) {
-		const auto field = by_utf8xbot_83606(box, title, prefs.value(key).toString());
-		field->setMaxLength(80);
-		field->changes() | rpl::on_next([=] {
-			result->insert(key, field->getLastText());
-		}, field->lifetime());
-		return field;
-	};
-	check(u"Анимация набора"_q, u"type_enabled"_q, true);
-	auto styles = QStringList();
-	for (const auto &name : info.flow.value(u"styles"_q).toArray()) styles.push_back(name.toString());
-	choose(u"Движение"_q, u"type_style"_q, styles, 1);
-	auto speeds = QStringList();
-	for (const auto &ms : info.flow.value(u"durations"_q).toArray()) speeds.push_back(u"%1 мс"_q.arg(ms.toInt()));
-	choose(u"Длительность"_q, u"type_speed"_q, speeds, 3);
-	check(u"Эффект стирания"_q, u"delete_enabled"_q, true);
-	check(u"Частицы"_q, u"particles_enabled"_q, false);
-	choose(u"Число частиц"_q, u"particle_count"_q, { u"1"_q, u"2"_q, u"3"_q, u"4"_q, u"5"_q }, 3, 1);
-	input(u"Символы через пробел"_q, u"particle_custom_symbols"_q);
-	check(u"Скользящий курсор"_q, u"cursor_enabled"_q, true);
-	check(u"Шлейф курсора"_q, u"cursor_trail"_q, true);
-	const auto color = input(u"Цвет эффектов, например #69B9F7"_q, u"cursor_custom_hex"_q);
-	input(u"Подсказка в чате"_q, u"hint_custom_text"_q);
-	box->addButton(tr::lng_settings_save(), [=] {
-		const auto hex = color->getLastText().trimmed();
-		if (!hex.isEmpty() && !QColor(hex).isValid()) {
-			color->showError();
-			return;
-		}
-		result->insert(u"cursor_custom_hex"_q, hex);
-		auto output = QSaveFile(path);
-		const auto bytes = QJsonDocument(*result).toJson();
-		if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
-			box->showToast(output.errorString());
-			return;
-		}
-		if (info.loaded) Flow::by_utf8xbot_82402(info.flow, *result);
-		box->closeBox();
-	});
-	box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+#include "plugins/components/type_flow_settings.h"
+#include "plugins/components/python_settings.h"
+
+bool UsesOnlyQt(const PluginInfo &info) {
+	return Files::UsesQtAdapter(info.flow, info.adapter);
+}
+
+QString AdapterDescription(const QString &adapter) {
+	if (adapter == u"chess"_q) {
+		return u"Шахматный движок и команды работают на Python. Доску можно открыть здесь, в меню чата или командой .chess."_q;
+	} else if (adapter == u"cubes"_q) {
+		return u"Бросайте кубики здесь или из меню чата. Интерфейс работает на Qt, без запуска Android-кода."_q;
+	} else if (adapter == u"pet"_q) {
+		return u"Питомец появится в окне клиента. Движение, реакции и изображения можно настроить после включения. Версия для Qt работает без звука."_q;
+	}
+	return {};
+}
+
+QString SourceRevision(const PluginInfo &info) {
+	// Invalid or unsupported sources have no enable digest, but they still
+	// need a specific file revision before replacement or removal.
+	return info.digest.isEmpty() ? Files::SourceFileRevision(info.path) : info.digest;
+}
+
+bool CanEditSource(const PluginInfo &info, const QString &revision) {
+	return !revision.isEmpty() && Files::SourceMatches(info.path, revision)
+		&& std::any_of(gPlugins.begin(), gPlugins.end(), [&](const auto &current) {
+			return current.python && current.path == info.path && current.id == info.id
+				&& current.digest == info.digest && current.loaded == info.loaded;
+		});
 }
 
 void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 	const auto file = QFileInfo(path);
-	if (!file.isFile() || file.isSymLink() || file.suffix().toLower() != u"plugin"_q
-		|| file.size() <= 0 || file.size() > Files::kMaxSourceBytes) {
-		box->showToast(u"Выберите файл .plugin размером до 64 МБ."_q);
+	if (!file.isFile() || file.isSymLink() || !IsPluginDocument(path, file.size())) {
+		box->showToast(u"Выберите файл .plugin или .py размером до 64 МБ."_q);
 		return;
 	}
 	const auto bytes = Files::ReadSource(path);
@@ -88,7 +57,7 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 		return;
 	}
 	const auto info = InspectPythonPlugin(path, bytes);
-	if (!info.error.isEmpty() || info.id.isEmpty() || info.id.startsWith(u"."_q) || info.id != SanitizeId(info.id)) {
+	if (!info.error.isEmpty() || info.id.isEmpty() || !Files::ValidId(info.id)) {
 		box->showToast(info.error.isEmpty() ? u"Недопустимый ID плагина."_q : info.error.left(240));
 		return;
 	}
@@ -101,34 +70,49 @@ void by_utf8xbot_82410(Panel box, QString path, Fn<void(QString)> imported) {
 	}
 	const auto previous = update ? *existing : PluginInfo();
 	const auto dest = update ? previous.path : QDir(Directory()).filePath(info.id + u".plugin"_q);
-	if ((!update && QFileInfo::exists(dest)) || QFileInfo(dest).isSymLink()) {
-		box->showToast(u"Имя файла уже занято."_q);
+	const auto revision = update ? SourceRevision(previous) : QString();
+	const auto canWrite = [=] {
+		if (update) return CanEditSource(previous, revision);
+		return Files::SourceMatches(dest, {})
+			&& std::none_of(gPlugins.begin(), gPlugins.end(), [&](const auto &current) {
+				return current.id == info.id;
+			});
+	};
+	if (!canWrite()) {
+		box->showToast(update ? u"Файл изменился. Перезагрузите список плагинов."_q
+			: u"Имя файла уже занято."_q);
 		return;
 	}
 	auto meta = QStringList{ info.id, info.version, info.author };
 	meta.removeAll(QString());
 	const auto details = meta.join(u" · "_q) + u"\n\n"_q
-		+ (info.flow.isEmpty() ? u"Python · включение вручную после импорта."_q
-			: u"Эффекты набора будут работать через адаптер Qt."_q)
+		+ (!info.adapter.isEmpty() ? AdapterDescription(info.adapter)
+			: !info.flow.isEmpty() ? u"Эффекты набора будут работать через адаптер Qt."_q
+			: u"Python · включение вручную после импорта."_q)
 		+ u"\n\n"_q + info.description.left(560);
 	by_utf8xbot_83609(box, info.name.isEmpty() ? info.id : info.name,
 		details, update ? u"Обновить"_q : u"Добавить"_q, [=] {
-			if (Files::ReadSource(path) != bytes
-				|| QFileInfo(dest).isSymLink() || (!update && QFileInfo::exists(dest))) {
+			if (Files::ReadSource(path) != bytes || !canWrite()) {
 				box->showToast(u"Файл изменился. Повторите импорт."_q);
 				return;
 			}
 			auto output = QSaveFile(dest);
-			if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size()) {
-				box->showToast(output.errorString());
+			if (!Files::WritePrivateFile(output, bytes)) {
+				box->showToast(u"Не удалось записать файл плагина."_q);
 				return;
 			}
-			if (update && !SetEnabled(previous, false)) {
+			if (!(update ? SetEnabled(previous, false) : ForgetMissingPythonPlugin(info.id))) {
 				box->showToast(tr::lng_extremegram_plugin_failed(tr::now));
 				return;
 			}
-			if (!output.commit()) {
-				box->showToast(output.errorString());
+			// on_plugin_unload may itself change files. Do not overwrite those changes.
+			const auto unchanged = Files::SourceMatches(dest, revision);
+			if (!unchanged || !output.commit()) {
+				if (previous.loaded && Files::SourceMatches(dest, revision)) {
+					SetEnabled(previous, true);
+				}
+				imported({});
+				box->showToast(unchanged ? output.errorString() : u"Файл изменился. Повторите импорт."_q);
 				return;
 			}
 			Reload();
@@ -141,15 +125,9 @@ void by_utf8xbot_83612(Panel box, PluginInfo info) {
 	const auto path = SettingsPath(info.id);
 	const auto read = [=]() -> std::optional<QByteArray> {
 		const auto file = QFileInfo(path);
-		if (file.isSymLink()) return std::nullopt;
+		if (file.isSymLink() || QFileInfo(file.absolutePath()).isSymLink()) return std::nullopt;
 		if (!file.exists()) return QByteArray();
-		auto input = QFile(path);
-		if (!file.isFile() || !input.open(QIODevice::ReadOnly)) return std::nullopt;
-		const auto bytes = input.read(65537);
-		if (bytes.size() > 65536 || !input.atEnd() || input.error() != QFileDevice::NoError) {
-			return std::nullopt;
-		}
-		return bytes;
+		return Files::ReadFileBytes(path, 65536);
 	};
 	const auto original = read();
 	const auto list = box->verticalLayout();
@@ -175,13 +153,15 @@ void by_utf8xbot_83612(Panel box, PluginInfo info) {
 			}
 			const auto current = std::find_if(gPlugins.begin(), gPlugins.end(),
 				[&](const auto &item) { return item.id == info.id && item.path == info.path; });
-			if (current == gPlugins.end() || current->enabled || current->loaded || read() != original) {
+			auto lock = QLockFile(path + u".lock"_q);
+			if (current == gPlugins.end() || current->enabled || current->loaded
+				|| current->digest != info.digest || QFileInfo(QFileInfo(path).absolutePath()).isSymLink()
+				|| !lock.tryLock(0) || read() != original) {
 				box->showToast(u"Плагин или файл изменился. Откройте настройки заново."_q);
 				return;
 			}
-			auto output = QSaveFile(path);
-			if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
-				box->showToast(output.errorString());
+			if (!Files::SaveSettings(path, document.object())) {
+				box->showToast(u"Не удалось записать настройки плагина."_q);
 				return;
 			}
 			box->closeBox();
@@ -207,7 +187,8 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 		}
 	}
 	by_utf8xbot_83603(box, info.name.isEmpty() ? info.id : info.name);
-	auto meta = QStringList{ !info.flow.isEmpty() ? u"exteraGram · Qt"_q
+	auto meta = QStringList{ UsesOnlyQt(info) ? u"exteraGram · Qt"_q
+		: info.adapter == u"chess"_q ? u"Python · Qt"_q
 		: info.python ? u"Python"_q : QFileInfo(info.path).suffix().toUpper(),
 		info.version, info.author };
 	meta.removeAll(QString());
@@ -222,12 +203,15 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 		button->setClickedCallback([=] {
 			const auto change = [=] {
 				if (!SetEnabled(info, !info.enabled)) {
-					box->showToast(tr::lng_extremegram_plugin_failed(tr::now));
+					const auto current = std::find_if(gPlugins.begin(), gPlugins.end(),
+						[&](const auto &item) { return item.path == info.path; });
+					box->showToast((current != gPlugins.end() && !current->error.isEmpty())
+						? current->error.left(320) : tr::lng_extremegram_plugin_failed(tr::now));
 				}
 				refresh();
 				box->closeBox();
 			};
-			if (info.enabled || !info.flow.isEmpty()) {
+			if (info.enabled || UsesOnlyQt(info)) {
 				change();
 			} else {
 				by_utf8xbot_83609(box, tr::lng_extremegram_plugin_enable(tr::now),
@@ -241,14 +225,43 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 	by_utf8xbot_83605(list, info.error);
 	by_utf8xbot_83605(list, !info.flow.isEmpty()
 		? u"Набор и стирание текста, частицы, курсор и подсказка. Эффекты можно настроить здесь."_q
-		: info.description);
-	if (info.android.isEmpty() && !info.id.isEmpty()) {
-		by_utf8xbot_83604(list, u"Настройки"_q, &st::menuIconSettings, [=] {
-			if (!info.flow.isEmpty()) {
+		: !info.adapter.isEmpty() ? AdapterDescription(info.adapter) : info.description);
+	if (info.loaded && !info.adapter.isEmpty()) {
+		const auto pet = (info.adapter == u"pet"_q);
+		const auto label = pet ? u"Настроить питомца"_q
+			: info.adapter == u"chess"_q ? u"Открыть шахматы"_q : u"Бросить кубики"_q;
+		by_utf8xbot_83604(list, label, pet ? &st::menuIconSettings : &st::menuIconEgAddons, [=] {
+			box->closeBox();
+			crl::on_main([id = info.id] { ShowPythonAdapter(id); });
+		});
+	}
+	const auto configurable = info.android.isEmpty() && Files::ValidId(info.id);
+	// A malformed file prevents loading, so the adapter UI cannot repair it.
+	const auto repair = configurable && !info.loaded && !info.enabled
+		&& !Files::ReadSettingsChecked(SettingsPath(info.id));
+	if (configurable && (repair || info.adapter.isEmpty() || info.adapter == u"chess"_q)) {
+		const auto label = repair ? u"Исправить настройки JSON"_q : u"Настройки"_q;
+		by_utf8xbot_83604(list, label, &st::menuIconSettings, [=] {
+			if (!repair && !info.flow.isEmpty()) {
 				box->getDelegate()->show(Box(by_utf8xbot_82411, info));
-			} else {
-				box->getDelegate()->show(Box(by_utf8xbot_83612, info));
+				return;
 			}
+			if (info.python && info.loaded) {
+				const auto page = PythonSettings(info.id, { { u"action"_q, u"open"_q } });
+				if (page.contains(u"error"_q)) {
+					box->showToast(page.value(u"error"_q).toString());
+					return;
+				}
+				if (!page.value(u"rows"_q).toArray().isEmpty()) {
+					const auto title = info.name.isEmpty() ? info.id : info.name;
+					box->getDelegate()->show(Box(DesktopSettingsBox, info.id, title, page, 0));
+					return;
+				}
+				(void)PythonSettings(info.id, {
+					{ u"action"_q, u"close"_q }, { u"page"_q, page.value(u"page"_q) },
+				});
+			}
+			box->getDelegate()->show(Box(by_utf8xbot_83612, info));
 		});
 	}
 	by_utf8xbot_83605(list, info.id.isEmpty()
@@ -256,10 +269,22 @@ void by_utf8xbot_83610(Panel box, PluginInfo info, Fn<void()> refresh) {
 		: info.id + u"\n"_q + info.path);
 	if (info.python) {
 		by_utf8xbot_83604(list, u"Удалить плагин"_q, &st::menuIconDelete, [=] {
+			const auto revision = SourceRevision(info);
 			by_utf8xbot_83609(box, u"Удалить плагин?"_q,
 				u"Файл %1 будет удалён. Настройки сохранятся."_q.arg(QFileInfo(info.path).fileName()),
 				u"Удалить"_q, [=] {
-					if (!SetEnabled(info, false) || !QFile::remove(info.path)) {
+					if (!CanEditSource(info, revision)) {
+						box->showToast(u"Файл или плагин изменился. Перезагрузите список плагинов."_q);
+						return;
+					}
+					if (!SetEnabled(info, false)) {
+						box->showToast(tr::lng_extremegram_plugin_failed(tr::now));
+						return;
+					}
+					if (!Files::SourceMatches(info.path, revision) || !QFile::remove(info.path)) {
+						if (info.loaded && Files::SourceMatches(info.path, revision)) {
+							SetEnabled(info, true);
+						}
 						box->showToast(u"Не удалось удалить файл."_q);
 					}
 					Reload();
@@ -307,6 +332,10 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 			? u"Здесь появятся установленные плагины."_q : u"Ничего не найдено."_q);
 	});
 	const auto imported = crl::guard(box, [=](QString id) {
+		if (id.isEmpty()) {
+			refresh();
+			return;
+		}
 		search->setText(id);
 		*filter = 0;
 		refresh();
@@ -324,9 +353,9 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 		if (!importPath.isEmpty()) {
 			crl::on_main(box, [=] { by_utf8xbot_82410(box, importPath, imported); });
 		}
-		by_utf8xbot_83604(layout, u"Добавить файл .plugin"_q, &st::menuIconAddToFolder, [=] {
+		by_utf8xbot_83604(layout, u"Добавить файл .plugin или .py"_q, &st::menuIconAddToFolder, [=] {
 			FileDialog::GetOpenPath(box.get(), tr::lng_extremegram_plugin_import(tr::now),
-				u"exteraGram (*.plugin)"_q, crl::guard(box, [=](FileDialog::OpenResult &&result) {
+				u"exteraGram / Python (*.plugin *.py)"_q, crl::guard(box, [=](FileDialog::OpenResult &&result) {
 					if (!result.paths.isEmpty()) by_utf8xbot_82410(box, result.paths.front(), imported);
 				}));
 		});
@@ -339,7 +368,7 @@ void by_utf8xbot_83611(Panel box, QString importPath) {
 			const auto urls = drop->mimeData()->urls();
 			if (urls.size() != 1 || !urls.front().isLocalFile()) return Result::Continue;
 			const auto path = urls.front().toLocalFile();
-			if (!path.endsWith(u".plugin"_q, Qt::CaseInsensitive)) return Result::Continue;
+			if (!Files::IsSourceFile(path)) return Result::Continue;
 			drop->setDropAction(Qt::CopyAction);
 			drop->accept();
 			if (event->type() == QEvent::Drop) by_utf8xbot_82410(box, path, imported);

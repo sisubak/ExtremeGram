@@ -144,6 +144,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
+#include "plugins/plugin_python.h"
 #include "mainwidget.h"
 #include "media/player/media_player_instance.h"
 #include "media/stories/media_stories_post.h"
@@ -2657,6 +2658,9 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
 	}
 	if (const auto thread = row.key.thread()) {
 		session().recentPeers().chatOpenPush(thread);
+		if (was.key != row.key) {
+			Plugins::PythonChatOpened(thread);
+		}
 	}
 	if (session().supportMode()) {
 		pushToChatEntryHistory(row);

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 
 #include "plugins/plugin_manager.h"
+#include "plugins/components/message_events.h"
 #include "plugins/components/plugin_files.h"
 #include "plugins/components/type_flow.h"
 #include "plugins/plugin_pyshims.h"
@@ -45,7 +46,21 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <memory>
 
 #if TDESKTOP_USE_PYTHON_PLUGINS
-#include <Python.h>
+#include "custom/slowmode_queue.h"
+#include "custom/smooth_animations.h"
+#include "ui/style/style_core_scale.h"
+#include "mainwindow.h"
+#include "plugins/components/chess.h"
+#include "plugins/components/chess_bridge.h"
+#include "plugins/components/corner_pet.h"
+#include "plugins/components/cubes.h"
+#include "plugins/components/plugin_alert.h"
+#include "plugins/components/python_embed.h"
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
+#include <QtCore/QThread>
+#include <QtGui/QWindow>
+#include <QtWidgets/QApplication>
 #endif
 
 namespace Plugins {
@@ -56,36 +71,7 @@ PluginPythonResult PythonDispatch(
 
 namespace {
 
-QString CopyString(const char *value) {
-	return value ? QString::fromUtf8(value) : QString();
-}
-
 QString gLastError;
-
-QString SanitizeId(const QString &id) {
-	static const auto pattern = QRegularExpression(u"[^A-Za-z0-9._-]"_q);
-	auto result = id;
-	result.replace(pattern, u"_"_q);
-	return result.isEmpty() ? u"plugin"_q : result;
-}
-
-QJsonObject ReadJsonObject(const QString &path) {
-	auto file = QFile(path);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return {};
-	}
-	const auto document = QJsonDocument::fromJson(file.readAll());
-	return document.isObject() ? document.object() : QJsonObject();
-}
-
-void WriteJsonObject(const QString &path, const QJsonObject &object) {
-	QDir().mkpath(QFileInfo(path).absolutePath());
-	auto file = QFile(path);
-	if (!file.open(QIODevice::WriteOnly)) {
-		return;
-	}
-	file.write(QJsonDocument(object).toJson(QJsonDocument::Indented));
-}
 
 QString MetadataValue(const QString &source, const QString &key) {
 	const auto pattern = QRegularExpression(
@@ -98,10 +84,7 @@ QString MetadataValue(const QString &source, const QString &key) {
 std::vector<PythonPluginInfo> ScanPluginFiles(const QString &directory) {
 	auto result = std::vector<PythonPluginInfo>();
 	auto seen = QSet<QString>();
-	const auto entries = QDir(directory).entryInfoList(
-		QStringList{ u"*.plugin"_q },
-		QDir::Files | QDir::Readable | QDir::NoSymLinks,
-		QDir::Name);
+	const auto entries = Files::SourceEntries(directory);
 	for (const auto &entry : entries) {
 		auto info = PythonPluginInfo();
 		info.path = entry.absoluteFilePath();
@@ -129,6 +112,12 @@ std::vector<PythonPluginInfo> ScanPluginFiles(const QString &directory) {
 
 #if TDESKTOP_USE_PYTHON_PLUGINS
 
+using namespace PythonEmbed;
+
+QString CopyString(const char *value) {
+	return value ? QString::fromUtf8(value) : QString();
+}
+
 struct PythonPlugin {
 	QString id;
 	QString path;
@@ -137,8 +126,14 @@ struct PythonPlugin {
 	QString author;
 	QString description;
 	QJsonObject flow;
+	QString adapter;
 	QString android;
 	QJsonObject settings;
+	int generation = 0;
+	QPointer<QWidget> alert;
+	long long alertToken = 0;
+	rpl::event_stream<bool> settingsChanges;
+	bool refreshQueued = false;
 	PyObject *module = nullptr;
 	PyObject *instance = nullptr;
 	QString digest;
@@ -149,13 +144,14 @@ struct PythonPlugin {
 struct PythonRuntime {
 	QString directory;
 	std::map<QString, std::unique_ptr<PythonPlugin>> plugins;
-	QJsonObject approvedHashes;
 	QSet<Main::Session*> sessions;
+	PythonPlugin *pet = nullptr;
 	rpl::lifetime lifetime;
 	int generation = 0;
 	int active = 0;
 	bool started = false;
 	bool inSend = false;
+	bool paused = false;
 };
 
 std::unique_ptr<PythonRuntime> gRuntime;
@@ -178,77 +174,10 @@ private:
 	PyGILState_STATE _state;
 };
 
-QString FromPyObject(PyObject *object) {
-	if (!object || object == Py_None) {
-		return QString();
-	}
-	const auto text = PyObject_Str(object);
-	if (!text) {
-		PyErr_Clear();
-		return QString();
-	}
-	auto size = Py_ssize_t(0);
-	const auto utf8 = PyUnicode_AsUTF8AndSize(text, &size);
-	auto result = utf8 ? QString::fromUtf8(utf8, int(size)) : QString();
-	Py_DECREF(text);
-	return result;
-}
-
-PyObject *ToPyString(const QString &value) {
-	const auto utf8 = value.toUtf8();
-	return PyUnicode_FromStringAndSize(utf8.constData(), utf8.size());
-}
-
-PyObject *ToPyPath(const QString &path) {
-	const auto encoded = QFile::encodeName(path);
-	return PyUnicode_DecodeFSDefaultAndSize(encoded.constData(), encoded.size());
-}
-
-QString TakePythonError() {
-	if (!PyErr_Occurred()) {
-		return QString();
-	}
-	auto type = (PyObject*)nullptr;
-	auto value = (PyObject*)nullptr;
-	auto traceback = (PyObject*)nullptr;
-	PyErr_Fetch(&type, &value, &traceback);
-	PyErr_NormalizeException(&type, &value, &traceback);
-	auto result = FromPyObject(type);
-	const auto text = FromPyObject(value);
-	if (!text.isEmpty()) {
-		result += u": "_q + text;
-	}
-	if (traceback) {
-		const auto module = PyImport_ImportModule("traceback");
-		if (module) {
-			const auto lines = PyObject_CallMethod(
-				module,
-				"format_exception",
-				"OOO",
-				type ? type : Py_None,
-				value ? value : Py_None,
-				traceback);
-			if (lines && PyList_Check(lines)) {
-				const auto count = PyList_Size(lines);
-				for (auto i = Py_ssize_t(0); i != count; ++i) {
-					result += FromPyObject(PyList_GetItem(lines, i));
-				}
-			}
-			Py_XDECREF(lines);
-			Py_DECREF(module);
-		}
-		PyErr_Clear();
-	}
-	Py_XDECREF(type);
-	Py_XDECREF(value);
-	Py_XDECREF(traceback);
-	return result.trimmed();
-}
-
-void LogError(const QString &context) {
-	const auto error = TakePythonError();
+void LogError(const QString &context, const QString &owner) {
+	const auto error = TakePythonError(false);
 	if (!error.isEmpty()) {
-		LOG(("%1: %2").arg(context, error));
+		LOG(("%1 [%2]: %3").arg(context, owner, error));
 	}
 }
 
@@ -258,9 +187,7 @@ PythonPlugin *ResolvePlugin(const char *pluginId) {
 	}
 	if (pluginId && *pluginId) {
 		const auto i = gRuntime->plugins.find(QString::fromUtf8(pluginId));
-		if (i != gRuntime->plugins.end()) {
-			return i->second.get();
-		}
+		return (i != gRuntime->plugins.end()) ? i->second.get() : nullptr;
 	}
 	return gCurrentPlugin;
 }
@@ -268,21 +195,42 @@ PythonPlugin *ResolvePlugin(const char *pluginId) {
 QString SettingsPath(const PythonPlugin &plugin) {
 	return gRuntime->directory
 		+ u"/settings/"_q
-		+ SanitizeId(plugin.id)
+		+ plugin.id
 		+ u".json"_q;
 }
 
-void SaveSettings(PythonPlugin &plugin) {
-	WriteJsonObject(SettingsPath(plugin), plugin.settings);
+bool UpdateSettings(PythonPlugin &plugin, QJsonObject settings) {
+	if (plugin.settings == settings) {
+		return true;
+	}
+	if (!Files::SaveSettingsIfUnchanged(SettingsPath(plugin), plugin.settings, settings)) {
+		return false;
+	}
+	plugin.settings = std::move(settings);
+	return true;
 }
 
-QJsonValue JsonFromString(const QString &text) {
-	const auto document = QJsonDocument::fromJson("[" + text.toUtf8() + "]");
-	if (!document.isArray()) {
-		return {};
+PyObject *StoreSettings(PythonPlugin &plugin, QJsonObject settings) {
+	if (!UpdateSettings(plugin, std::move(settings))) {
+		PyErr_SetString(PyExc_OSError, "Settings changed on disk or cannot be saved (limit 1 MiB)");
+		return nullptr;
 	}
-	const auto array = document.array();
-	return array.isEmpty() ? QJsonValue() : array.at(0);
+	Py_RETURN_NONE;
+}
+
+bool HostOnMainThread() {
+	const auto app = QCoreApplication::instance();
+	if (app && QThread::currentThread() == app->thread()) return true;
+	PyErr_SetString(PyExc_RuntimeError, "Use run_on_ui_thread for this operation");
+	return false;
+}
+
+PythonPlugin *SettingsOwner(const char *id) {
+	if (!HostOnMainThread()) return nullptr;
+	const auto plugin = ResolvePlugin(id);
+	if (plugin && plugin == gCurrentPlugin) return plugin;
+	PyErr_SetString(PyExc_RuntimeError, "Settings require the current plugin context");
+	return nullptr;
 }
 
 QString JsonToString(const QJsonValue &value) {
@@ -312,6 +260,7 @@ PyObject *HostLog(PyObject *, PyObject *args) {
 }
 
 PyObject *HostBindPlugin(PyObject *, PyObject *args) {
+	if (!HostOnMainThread()) return nullptr;
 	const char *pluginId = nullptr;
 	if (!PyArg_ParseTuple(args, "z", &pluginId)) {
 		return nullptr;
@@ -321,11 +270,13 @@ PyObject *HostBindPlugin(PyObject *, PyObject *args) {
 }
 
 PyObject *HostPluginId(PyObject *, PyObject *) {
+	if (!HostOnMainThread()) return nullptr;
 	const auto id = gCurrentPlugin ? gCurrentPlugin->id : QString();
 	return ToPyString(id);
 }
 
 PyObject *HostPluginDirectory(PyObject *, PyObject *) {
+	if (!HostOnMainThread()) return nullptr;
 	const auto directory = gRuntime ? gRuntime->directory : QString();
 	return ToPyString(directory);
 }
@@ -334,33 +285,32 @@ PyObject *HostGetSetting(PyObject *, PyObject *args) {
 	const char *pluginId = nullptr;
 	const char *key = nullptr;
 	const char *fallback = nullptr;
-	if (!PyArg_ParseTuple(args, "zzz", &pluginId, &key, &fallback)) {
+	if (!PyArg_ParseTuple(args, "zss", &pluginId, &key, &fallback)) {
 		return nullptr;
 	}
-	const auto plugin = ResolvePlugin(pluginId);
-	auto value = plugin
-		? plugin->settings.value(QString::fromUtf8(key ? key : ""))
-		: QJsonValue();
-	if (value.isUndefined()) {
-		value = JsonFromString(CopyString(fallback));
-	}
-	return ToPyString(JsonToString(value));
+	const auto plugin = SettingsOwner(pluginId);
+	if (!plugin) return nullptr;
+	const auto value = plugin->settings.value(CopyString(key));
+	return ToPyString(value.isUndefined() ? CopyString(fallback) : JsonToString(value));
 }
 
 PyObject *HostSetSetting(PyObject *, PyObject *args) {
 	const char *pluginId = nullptr;
 	const char *key = nullptr;
 	const char *value = nullptr;
-	if (!PyArg_ParseTuple(args, "zzz", &pluginId, &key, &value)) {
+	if (!PyArg_ParseTuple(args, "zss", &pluginId, &key, &value)) {
 		return nullptr;
 	}
-	if (const auto plugin = ResolvePlugin(pluginId)) {
-		plugin->settings.insert(
-			QString::fromUtf8(key ? key : ""),
-			JsonFromString(CopyString(value)));
-		SaveSettings(*plugin);
+	const auto plugin = SettingsOwner(pluginId);
+	if (!plugin) return nullptr;
+	const auto parsed = Files::ParseSetting(QByteArray(value));
+	if (!parsed) {
+		PyErr_SetString(PyExc_ValueError, "Expected one JSON value");
+		return nullptr;
 	}
-	Py_RETURN_NONE;
+	auto settings = plugin->settings;
+	settings.insert(CopyString(key), *parsed);
+	return StoreSettings(*plugin, std::move(settings));
 }
 
 PyObject *HostGetAllSettings(PyObject *, PyObject *args) {
@@ -368,24 +318,26 @@ PyObject *HostGetAllSettings(PyObject *, PyObject *args) {
 	if (!PyArg_ParseTuple(args, "z", &pluginId)) {
 		return nullptr;
 	}
-	const auto plugin = ResolvePlugin(pluginId);
-	const auto object = plugin ? plugin->settings : QJsonObject();
-	const auto json = QJsonDocument(object).toJson(QJsonDocument::Compact);
+	const auto plugin = SettingsOwner(pluginId);
+	if (!plugin) return nullptr;
+	const auto json = QJsonDocument(plugin->settings).toJson(QJsonDocument::Compact);
 	return PyUnicode_FromStringAndSize(json.constData(), json.size());
 }
 
 PyObject *HostSetAllSettings(PyObject *, PyObject *args) {
 	const char *pluginId = nullptr;
 	const char *settings = nullptr;
-	if (!PyArg_ParseTuple(args, "zz", &pluginId, &settings)) {
+	if (!PyArg_ParseTuple(args, "zs", &pluginId, &settings)) {
 		return nullptr;
 	}
-	if (const auto plugin = ResolvePlugin(pluginId)) {
-		const auto document = QJsonDocument::fromJson(CopyString(settings).toUtf8());
-		plugin->settings = document.isObject() ? document.object() : QJsonObject();
-		SaveSettings(*plugin);
+	const auto plugin = SettingsOwner(pluginId);
+	if (!plugin) return nullptr;
+	const auto document = QJsonDocument::fromJson(QByteArray(settings));
+	if (!document.isObject()) {
+		PyErr_SetString(PyExc_ValueError, "Expected a JSON object");
+		return nullptr;
 	}
-	Py_RETURN_NONE;
+	return StoreSettings(*plugin, document.object());
 }
 
 PyObject *HostClearSettings(PyObject *, PyObject *args) {
@@ -393,54 +345,24 @@ PyObject *HostClearSettings(PyObject *, PyObject *args) {
 	if (!PyArg_ParseTuple(args, "z", &pluginId)) {
 		return nullptr;
 	}
-	if (const auto plugin = ResolvePlugin(pluginId)) {
-		plugin->settings = {};
-		SaveSettings(*plugin);
-	}
-	Py_RETURN_NONE;
+	const auto plugin = SettingsOwner(pluginId);
+	return plugin ? StoreSettings(*plugin, {}) : nullptr;
 }
 
+int AccountIndex(Main::Session *session);
+
 Window::SessionController *ActiveController() {
+	if (!qApp || QThread::currentThread() != qApp->thread()
+		|| Core::App().passcodeLocked() || Core::App().screenIsLocked()) {
+		return nullptr;
+	}
 	const auto window = Core::App().activeWindow();
 	return window ? window->sessionController() : nullptr;
 }
 
-bool SendWithHooks(QString text, qint64 peerId, bool toPeer) {
-	auto finalPeerId = peerId;
-	const auto hooking = gRuntime && gRuntime->started && !gRuntime->inSend;
-	auto data = PluginPythonEvent();
-	if (hooking) {
-		gRuntime->inSend = true;
-		data.peerId = QString::number(peerId);
-		data.text = text;
-		data.outgoing = true;
-		const auto result = PythonDispatch(u"send_message_hook"_q, data);
-		if (result.cancelled) {
-			gRuntime->inSend = false;
-			return false;
-		}
-		if (!result.text.isEmpty()) {
-			text = result.text;
-		}
-		const auto hookedPeerId = result.peerId.toLongLong();
-		if (hookedPeerId) {
-			finalPeerId = hookedPeerId;
-			toPeer = true;
-		}
-	}
-	const auto sent = toPeer
-		? SendTextTo(finalPeerId, text)
-		: SendText(text);
-	if (hooking) {
-		gRuntime->inSend = false;
-		if (sent) {
-			data.peerId = QString::number(finalPeerId);
-			data.text = text;
-			data.phase = u"post"_q;
-			PythonDispatch(u"send_message_hook"_q, data);
-		}
-	}
-	return sent;
+PyObject *HostSelectedAccount(PyObject *, PyObject *) {
+	const auto controller = ActiveController();
+	return PyLong_FromLong(controller ? AccountIndex(&controller->session()) : -1);
 }
 
 PyObject *HostSendText(PyObject *, PyObject *args) {
@@ -448,7 +370,7 @@ PyObject *HostSendText(PyObject *, PyObject *args) {
 	if (!PyArg_ParseTuple(args, "z", &text)) {
 		return nullptr;
 	}
-	const auto sent = SendWithHooks(CopyString(text), 0, false);
+	const auto sent = SendText(CopyString(text));
 	return PyBool_FromLong(sent ? 1 : 0);
 }
 
@@ -458,7 +380,21 @@ PyObject *HostSendTextTo(PyObject *, PyObject *args) {
 	if (!PyArg_ParseTuple(args, "Lz", &peerId, &text)) {
 		return nullptr;
 	}
-	const auto sent = SendWithHooks(CopyString(text), qint64(peerId), true);
+	const auto sent = SendTextTo(qint64(peerId), CopyString(text));
+	return PyBool_FromLong(sent ? 1 : 0);
+}
+
+PyObject *HostSendTextToTopic(PyObject *, PyObject *args) {
+	long long peerId = 0;
+	long long topicRootId = 0;
+	const char *text = nullptr;
+	if (!PyArg_ParseTuple(args, "LLz", &peerId, &topicRootId, &text)) {
+		return nullptr;
+	}
+	const auto sent = SendTextToTopic(
+		qint64(peerId),
+		qint64(topicRootId),
+		CopyString(text));
 	return PyBool_FromLong(sent ? 1 : 0);
 }
 
@@ -470,6 +406,10 @@ PyObject *HostActiveChatPeerId(PyObject *, PyObject *) {
 	const auto thread = controller->activeChatCurrent().thread();
 	return PyLong_FromLongLong(
 		thread ? qint64(thread->peer()->id.value) : 0);
+}
+
+PyObject *HostActiveChatTopicRootId(PyObject *, PyObject *) {
+	return PyLong_FromLongLong(ActiveChatTopicRootId());
 }
 
 PyObject *HostToast(PyObject *, PyObject *args) {
@@ -499,37 +439,61 @@ PyObject *HostStripTelegramLinks(PyObject *, PyObject *args) {
 	return ToPyString(StripTelegramAd(CopyString(text)));
 }
 
-PyObject *HostShimSource(PyObject *, PyObject *args) {
-	const char *name = nullptr;
-	if (!PyArg_ParseTuple(args, "z", &name)) {
+void ShowAdapter(const QString &id, int generation);
+
+PyObject *HostOpenChess(PyObject *, PyObject *) {
+	if (!HostOnMainThread()) return nullptr;
+	if (!gCurrentPlugin || gCurrentPlugin->adapter != u"chess"_q) {
+		PyErr_SetString(PyExc_RuntimeError, "No active chess plugin");
 		return nullptr;
 	}
-	const auto source = PythonShims::Module(CopyString(name));
-	if (source.isEmpty()) {
-		Py_RETURN_NONE;
-	}
-	return PyUnicode_FromStringAndSize(source.constData(), source.size());
+	const auto id = gCurrentPlugin->id;
+	const auto generation = gCurrentPlugin->generation;
+	QTimer::singleShot(0, QCoreApplication::instance(), [=] {
+		ShowAdapter(id, generation);
+	});
+	Py_RETURN_NONE;
 }
 
-PyObject *HostShimNames(PyObject *, PyObject *) {
-	const auto names = PythonShims::Names();
-	const auto count = Py_ssize_t(names.size());
-	const auto result = PyList_New(count);
-	if (!result) {
+PyObject *HostSchedule(PyObject *, PyObject *args) {
+	const char *owner = nullptr;
+	long long token = 0;
+	int delay = 0;
+	if (!PyArg_ParseTuple(args, "sLi", &owner, &token, &delay)) {
 		return nullptr;
 	}
-	for (auto i = Py_ssize_t(0); i != count; ++i) {
-		const auto value = ToPyString(names[i]);
-		if (!value) {
+	const auto id = CopyString(owner);
+	// No PyObject is captured by the timer. Unloading drops the callable and
+	// a new instance gets a different token even if it has the same id.
+	QTimer::singleShot(std::clamp(delay, 0, 86400000), QCoreApplication::instance(), [=] {
+		if (!gRuntime || !gRuntime->started) return;
+		const auto lock = GilLock();
+		const auto plugin = ResolvePlugin(id.toUtf8().constData());
+		if (!plugin || !plugin->loaded || !plugin->instance) return;
+		const auto runtime = PyImport_ImportModule("_eg_runtime");
+		const auto result = runtime ? PyObject_CallMethod(runtime,
+			"run_scheduled", "sL", id.toUtf8().constData(), token) : nullptr;
+		Py_XDECREF(runtime);
+		if (!result) {
+			LogError(u"Plugin callback"_q, id);
+		} else {
 			Py_DECREF(result);
-			return nullptr;
 		}
-		PyList_SetItem(result, i, value);
-	}
-	return result;
+	});
+	Py_RETURN_NONE;
 }
+
+PyObject *HostShowAlert(PyObject *, PyObject *args);
+PyObject *HostDismissAlert(PyObject *, PyObject *args);
+PyObject *HostReloadSettings(PyObject *, PyObject *args);
 
 PyMethodDef kHostMethods[] = {
+	{ "hooks_changed", &HostHooksChanged, METH_VARARGS, nullptr },
+	{ "reload_settings", &HostReloadSettings, METH_VARARGS, nullptr },
+	{ "show_alert", &HostShowAlert, METH_VARARGS, nullptr },
+	{ "dismiss_alert", &HostDismissAlert, METH_VARARGS, nullptr },
+	{ "open_chess", &HostOpenChess, METH_NOARGS, nullptr },
+	{ "schedule", &HostSchedule, METH_VARARGS, nullptr },
 	{ "log", &HostLog, METH_VARARGS, nullptr },
 	{ "bind_plugin", &HostBindPlugin, METH_VARARGS, nullptr },
 	{ "plugin_id", &HostPluginId, METH_NOARGS, nullptr },
@@ -539,9 +503,12 @@ PyMethodDef kHostMethods[] = {
 	{ "get_all_settings", &HostGetAllSettings, METH_VARARGS, nullptr },
 	{ "set_all_settings", &HostSetAllSettings, METH_VARARGS, nullptr },
 	{ "clear_settings", &HostClearSettings, METH_VARARGS, nullptr },
+	{ "selected_account", &HostSelectedAccount, METH_NOARGS, nullptr },
 	{ "send_text", &HostSendText, METH_VARARGS, nullptr },
 	{ "send_text_to", &HostSendTextTo, METH_VARARGS, nullptr },
+	{ "send_text_to_topic", &HostSendTextToTopic, METH_VARARGS, nullptr },
 	{ "active_chat_peer_id", &HostActiveChatPeerId, METH_NOARGS, nullptr },
+	{ "active_chat_topic_root_id", &HostActiveChatTopicRootId, METH_NOARGS, nullptr },
 	{ "toast", &HostToast, METH_VARARGS, nullptr },
 	{ "contains_telegram_link", &HostContainsTelegramLink, METH_VARARGS, nullptr },
 	{ "strip_telegram_links", &HostStripTelegramLinks, METH_VARARGS, nullptr },
@@ -549,120 +516,6 @@ PyMethodDef kHostMethods[] = {
 	{ "shim_names", &HostShimNames, METH_NOARGS, nullptr },
 	{ nullptr, nullptr, 0, nullptr },
 };
-
-const char kBootstrap[] = R"PY(
-import sys
-import importlib.abc
-import importlib.machinery
-import _eg_host
-
-sys.dont_write_bytecode = True
-
-_GENERIC_ROOTS = (
-    "java", "javax", "android", "androidx", "com", "org",
-    "de", "dalvik", "kotlin", "chaquopy")
-
-
-class _Unsupported:
-    def __init__(self, name):
-        self._name = name
-
-    def __getattr__(self, item):
-        return _Unsupported(self._name + "." + item)
-
-    def __call__(self, *args, **kwargs):
-        raise NotImplementedError(
-            "%s is not available on desktop" % self._name)
-
-
-def _generic_attribute(module_name):
-    def __getattr__(name):
-        return _Unsupported(module_name + "." + name)
-    return __getattr__
-
-
-def _has_shim(name):
-    if _eg_host.shim_source(name) is not None:
-        return True
-    prefix = name + "."
-    return any(entry.startswith(prefix) for entry in _eg_host.shim_names())
-
-
-def _is_generic(name):
-    return name.split(".")[0] in _GENERIC_ROOTS
-
-
-class _ExtremeGramLoader(importlib.abc.Loader):
-    def __init__(self, name):
-        self.name = name
-
-    def create_module(self, spec):
-        return None
-
-    def exec_module(self, module):
-        source = _eg_host.shim_source(self.name)
-        if source is None:
-            module.__getattr__ = _generic_attribute(self.name)
-            return
-        module.__file__ = "<extremegram:%s>" % self.name
-        exec(compile(source, module.__file__, "exec"), module.__dict__)
-
-
-class _ExtremeGramFinder(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if not _has_shim(fullname) and not _is_generic(fullname):
-            return None
-        spec = importlib.machinery.ModuleSpec(
-            fullname, _ExtremeGramLoader(fullname), is_package=True)
-        spec.submodule_search_locations = []
-        return spec
-
-
-if not any(isinstance(entry, _ExtremeGramFinder) for entry in sys.meta_path):
-    sys.meta_path.insert(0, _ExtremeGramFinder())
-)PY";
-
-bool RegisterHostModule() {
-	static auto definition = PyModuleDef{
-		PyModuleDef_HEAD_INIT,
-		"_eg_host",
-		nullptr,
-		-1,
-		kHostMethods,
-		nullptr,
-		nullptr,
-		nullptr,
-		nullptr,
-	};
-	const auto module = PyModule_Create(&definition);
-	if (!module) {
-		return false;
-	}
-	const auto modules = PyImport_GetModuleDict();
-	for (const auto name : { "_eg_host", "py", "eg_host" }) {
-		PyDict_SetItemString(modules, name, module);
-	}
-	Py_DECREF(module);
-	return true;
-}
-
-bool RunBootstrap() {
-	const auto main = PyImport_AddModule("__main__");
-	if (!main) {
-		return false;
-	}
-	const auto globals = PyModule_GetDict(main);
-	const auto result = PyRun_String(
-		kBootstrap,
-		Py_file_input,
-		globals,
-		globals);
-	if (!result) {
-		return false;
-	}
-	Py_DECREF(result);
-	return true;
-}
 
 bool InitializeInterpreter() {
 	if (gInterpreterReady) {
@@ -715,7 +568,7 @@ bool InitializeInterpreter() {
 	}
 	PyConfig_Clear(&config);
 	if (!PyStatus_Exception(status)) {
-		gInterpreterReady = RegisterHostModule() && RunBootstrap();
+		gInterpreterReady = RegisterHostModule(kHostMethods) && RunBootstrap();
 		if (!gInterpreterReady) gLastError = TakePythonError();
 		gMainThreadState = PyEval_SaveThread();
 	}
@@ -726,7 +579,7 @@ bool InitializeInterpreter() {
 }
 
 QString ApprovalPath() {
-	return gRuntime->directory + u"/python_state.json"_q;
+	return (gRuntime ? gRuntime->directory : Directory()) + u"/python_state.json"_q;
 }
 
 void ReadMetadata(PythonPlugin &plugin, const QByteArray &source) {
@@ -739,7 +592,7 @@ void ReadMetadata(PythonPlugin &plugin, const QByteArray &source) {
 		plugin.error = TakePythonError();
 		return;
 	}
-	const auto path = ToPyPath(plugin.path);
+	const auto path = ToPyString(plugin.path);
 	const auto bytes = PyBytes_FromStringAndSize(source.constData(), source.size());
 	const auto metadata = (path && bytes)
 		? PyObject_CallMethod(parser, "get_metadata", "OO", path, bytes)
@@ -765,8 +618,11 @@ void ReadMetadata(PythonPlugin &plugin, const QByteArray &source) {
 		plugin.author = read("author");
 		plugin.description = read("description");
 		plugin.flow = QJsonDocument::fromJson(read("flow").toUtf8()).object();
+		plugin.adapter = read("adapter");
 		plugin.android = read("android");
-		if (!plugin.android.isEmpty()) {
+		if (!Files::ValidId(plugin.id)) {
+			plugin.error = u"Недопустимый ID плагина."_q;
+		} else if (!plugin.android.isEmpty()) {
 			plugin.error = u"Требуется Android · %1"_q.arg(plugin.android);
 		} else {
 			plugin.digest = Files::Digest(source);
@@ -797,6 +653,199 @@ void RestorePlugin(PythonPlugin *previous) {
 	gCurrentPlugin = previous;
 }
 
+PythonPlugin *LoadedPlugin(const QString &id, int generation = 0) {
+	if (!gRuntime || !gRuntime->started) return nullptr;
+	const auto it = gRuntime->plugins.find(id);
+	if (it == gRuntime->plugins.end() || !it->second->loaded
+		|| (generation && generation != it->second->generation)) {
+		return nullptr;
+	}
+	return it->second.get();
+}
+
+QWidget *PluginWindow() {
+	if (Core::App().passcodeLocked() || Core::App().screenIsLocked()) {
+		return nullptr;
+	}
+	const auto window = Core::App().activeWindow();
+	return (window && window->sessionController()) ? window->widget().get() : nullptr;
+}
+
+PyObject *HostReloadSettings(PyObject *, PyObject *args) {
+	const char *owner = nullptr;
+	if (!PyArg_ParseTuple(args, "s", &owner)) return nullptr;
+	const auto id = CopyString(owner);
+	if (!ActiveController() || !gCurrentPlugin || gCurrentPlugin->id != id
+		|| gCurrentPlugin->refreshQueued) {
+		Py_RETURN_NONE;
+	}
+	// Defer rebuilding until the control that issued the change is idle.
+	const auto generation = gCurrentPlugin->generation;
+	gCurrentPlugin->refreshQueued = true;
+	QTimer::singleShot(0, qApp, [=] {
+		if (const auto plugin = LoadedPlugin(id, generation)) {
+			plugin->settingsChanges.fire(true);
+			plugin->refreshQueued = false;
+		}
+	});
+	Py_RETURN_NONE;
+}
+
+void CloseAlert(PythonPlugin &plugin) {
+	plugin.alertToken = 0;
+	if (plugin.alert) {
+		plugin.alert->close();
+		plugin.alert.clear();
+	}
+}
+
+void DiscardAlerts() {
+	if (!gRuntime || !gRuntime->active) return;
+	const auto lock = GilLock();
+	for (const auto &[id, plugin] : gRuntime->plugins) {
+		if (!plugin->alertToken) continue;
+		CloseAlert(*plugin);
+		if (!CallPluginRuntime("discard_alert", id)) {
+			LogError(u"Plugin dialog cleanup"_q, id);
+		}
+	}
+}
+
+PyObject *HostShowAlert(PyObject *, PyObject *args) {
+	if (!HostOnMainThread()) return nullptr;
+	const char *owner = nullptr;
+	const char *json = nullptr;
+	long long token = 0;
+	if (!PyArg_ParseTuple(args, "sLs", &owner, &token, &json)) {
+		return nullptr;
+	}
+	const auto active = ActiveController();
+	const auto parent = active ? PluginWindow() : nullptr;
+	const auto id = CopyString(owner);
+	const auto plugin = gCurrentPlugin;
+	if (!parent || !plugin || plugin->id != id || plugin->alertToken || token <= 0) {
+		Py_RETURN_FALSE;
+	}
+	const auto options = QJsonDocument::fromJson(QByteArray(json));
+	if (!options.isObject()) Py_RETURN_FALSE;
+	const auto generation = plugin->generation;
+	const auto session = base::make_weak(&active->session());
+	plugin->alertToken = token;
+	plugin->alert = Alert::Show(parent, id, options.object(), [=](int choice) {
+		// Leave the close event before running a callback that may open a new dialog.
+		QTimer::singleShot(0, qApp, [=] {
+			const auto current = LoadedPlugin(id, generation);
+			if (!current || current->alertToken != token) return;
+			current->alertToken = 0;
+			current->alert.clear();
+			const auto lock = GilLock();
+			const auto controller = ActiveController();
+			if (!controller || &controller->session() != session.get()) {
+				if (!CallPluginRuntime("discard_alert", id)) {
+					LogError(u"Plugin dialog cleanup"_q, id);
+				}
+				return;
+			}
+			const auto runtime = PyImport_ImportModule("_eg_runtime");
+			const auto result = runtime ? PyObject_CallMethod(runtime,
+				"finish_alert", "sLi", id.toUtf8().constData(), token, choice) : nullptr;
+			Py_XDECREF(runtime);
+			if (!result) LogError(u"Plugin dialog"_q, id);
+			Py_XDECREF(result);
+		});
+	});
+	Py_RETURN_TRUE;
+}
+
+PyObject *HostDismissAlert(PyObject *, PyObject *args) {
+	const char *owner = nullptr;
+	long long token = 0;
+	if (!PyArg_ParseTuple(args, "sL", &owner, &token)) return nullptr;
+	if (ActiveController() && gCurrentPlugin && gCurrentPlugin->id == CopyString(owner)
+		&& gCurrentPlugin->alertToken == token && gCurrentPlugin->alert) {
+		gCurrentPlugin->alert->close();
+	}
+	Py_RETURN_NONE;
+}
+
+void RefreshPet() {
+	if (!gRuntime || !gRuntime->started || !gRuntime->pet) return;
+	const auto parent = PluginWindow();
+	if (!parent) {
+		CornerPet::Close();
+		return;
+	}
+	const auto &pet = *gRuntime->pet;
+	const auto id = pet.id;
+	const auto generation = pet.generation;
+	CornerPet::Attach(parent, pet.settings, [=](QJsonObject settings) {
+		const auto current = LoadedPlugin(id, generation);
+		if (!current) return false;
+		if (UpdateSettings(*current, std::move(settings))) return true;
+		ShowToast(u"Не удалось сохранить настройки питомца."_q);
+		return false;
+	}, style::Scale(), generation);
+}
+
+void QueuePetRefresh() {
+	if (!gRuntime || !gRuntime->pet) return;
+	const auto generation = gRuntime->generation;
+	QTimer::singleShot(0, QCoreApplication::instance(), [=] {
+		if (gRuntime && gRuntime->generation == generation) RefreshPet();
+	});
+}
+
+QJsonObject InvokeDesktop(
+		PythonPlugin &plugin,
+		const QJsonObject &payload,
+		const QString &chessAction = {}) {
+	const auto lock = GilLock();
+	const auto previous = gCurrentPlugin;
+	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
+	const auto data = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+	PyObject *result = nullptr;
+	if (CallPluginRuntime("bind_plugin", plugin.id)) {
+		result = chessAction.isEmpty()
+			? PyObject_CallMethod(plugin.instance, "_desktop_settings", "s", data.constData())
+			: PyObject_CallMethod(plugin.module, "desktop_action", "Oss",
+				plugin.instance, chessAction.toUtf8().constData(), data.constData());
+	}
+	if (!result) {
+		gLastError = TakePythonError();
+		return { { u"error"_q, gLastError.left(320) } };
+	}
+	const auto text = FromPyObject(result);
+	Py_DECREF(result);
+	return QJsonDocument::fromJson(text.toUtf8()).object();
+}
+
+void ShowAdapter(const QString &id, int generation) {
+	const auto plugin = LoadedPlugin(id, generation);
+	if (!plugin) return;
+	const auto parent = PluginWindow();
+	if (!parent) return;
+	if (plugin->adapter == u"cubes"_q) {
+		Cubes::Show(parent, Custom::Animations::by_utf8xbot_58742(),
+			plugin->settings, [=](QJsonObject settings) {
+				const auto current = LoadedPlugin(id, generation);
+				return current && UpdateSettings(*current, std::move(settings));
+			});
+	} else if (plugin->adapter == u"pet"_q) {
+		RefreshPet();
+		CornerPet::ShowSettings(parent);
+	} else if (plugin->adapter == u"chess"_q && plugin->instance) {
+		Chess::Show(parent, [=](QString action, QJsonObject payload) {
+			const auto current = LoadedPlugin(id, generation);
+			if (!current || !current->instance) return QJsonObject();
+			const auto result = InvokeDesktop(*current, payload, action);
+			if (result.contains(u"error"_q) && action != u"close"_q) {
+				ShowToast(result.value(u"error"_q).toString());
+			}
+			return result;
+		});
+	}
+}
+
 bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 	if (plugin.loaded) {
 		return true;
@@ -805,10 +854,22 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		return false;
 	}
 	plugin.error.clear();
-	plugin.settings = ReadJsonObject(SettingsPath(plugin));
-	if (!plugin.flow.isEmpty()) {
-		Flow::by_utf8xbot_82402(plugin.flow, plugin.settings);
+	const auto settings = Files::ReadSettingsChecked(SettingsPath(plugin));
+	if (!settings) {
+		plugin.error = u"Не удалось прочитать настройки. Проверьте формат JSON и размер файла (до 1 МиБ)."_q;
+		return false;
+	}
+	plugin.settings = *settings;
+	plugin.generation = ++gNextGeneration;
+	plugin.refreshQueued = false;
+	if (Files::UsesQtAdapter(plugin.flow, plugin.adapter)) {
 		plugin.loaded = true;
+		if (!plugin.flow.isEmpty()) {
+			Flow::by_utf8xbot_82402(plugin.flow, plugin.settings);
+		} else if (plugin.adapter == u"pet"_q) {
+			gRuntime->pet = &plugin;
+			QueuePetRefresh();
+		}
 		return true;
 	}
 	const auto moduleName = plugin.id.toUtf8();
@@ -829,7 +890,7 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		return false;
 	}
 	const auto dict = PyModule_GetDict(module);
-	const auto pathObject = ToPyPath(plugin.path);
+	const auto pathObject = ToPyString(plugin.path);
 	const auto registered = pathObject
 		&& PyDict_SetItemString(dict, "__file__", pathObject) == 0
 		&& PyDict_SetItemString(
@@ -843,27 +904,17 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		return false;
 	}
 
-	auto failed = false;
-	PyObject *code = nullptr;
-	if (!failed) {
-		code = Py_CompileString(
-			source.constData(),
-			plugin.path.toUtf8().constData(),
-			Py_file_input);
-		if (!code) {
-			failed = true;
-			plugin.error = TakePythonError();
-		}
+	auto failed = !ExecutePlugin(module, source);
+	if (failed) {
+		plugin.error = TakePythonError();
 	}
-	if (!failed) {
-		const auto result = PyEval_EvalCode(code, dict, dict);
-		Py_DECREF(code);
-		if (!result) {
+	if (!failed && plugin.adapter == u"chess"_q) {
+		const auto bridge = PyRun_String(Chess::Bridge, Py_file_input, dict, dict);
+		if (!bridge) {
 			failed = true;
 			plugin.error = TakePythonError();
-		} else {
-			Py_DECREF(result);
 		}
+		Py_XDECREF(bridge);
 	}
 	PyObject *instance = nullptr;
 	if (!failed) {
@@ -880,7 +931,7 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 			Py_XDECREF(pluginClass);
 			PyErr_Clear();
 			failed = true;
-			plugin.error = u"Could not find a BasePlugin subclass"_q;
+			plugin.error = u"Не найден класс BasePlugin или обработчик событий плагина."_q;
 		} else {
 			instance = PyObject_CallObject(pluginClass, nullptr);
 			Py_DECREF(pluginClass);
@@ -891,24 +942,36 @@ bool LoadPluginModule(PythonPlugin &plugin, const QByteArray &source) {
 		}
 	}
 	if (!failed) {
-		SetAttribute(instance, "id", plugin.id);
+		const auto setup = PyObject_CallMethod(instance, "_eg_setup", "ssss",
+			moduleName.constData(), plugin.path.toUtf8().constData(),
+			gRuntime->directory.toUtf8().constData(), moduleName.constData());
+		if (!setup) {
+			failed = true;
+			plugin.error = TakePythonError();
+		}
+		Py_XDECREF(setup);
+	}
+	if (!failed) {
 		SetAttribute(instance, "name", plugin.name.isEmpty() ? plugin.id : plugin.name);
 		SetAttribute(instance, "version", plugin.version);
 		SetAttribute(instance, "author", plugin.author);
 		SetAttribute(instance, "description", plugin.description);
-		const auto load = PyObject_GetAttrString(instance, "on_plugin_load");
-		if (load && PyCallable_Check(load)) {
-			const auto result = PyObject_CallObject(load, nullptr);
-			if (!result) {
-				failed = true;
-				plugin.error = TakePythonError();
-			} else {
-				Py_DECREF(result);
-			}
+		const auto load = PyErr_Occurred() ? nullptr
+			: PyObject_CallMethod(instance, "_invoke_plugin_load", "O",
+				gRuntime->paused ? Py_True : Py_False);
+		if (!load) {
+			failed = true;
+			plugin.error = TakePythonError();
 		}
 		Py_XDECREF(load);
 	}
 	if (failed) {
+		if (instance) {
+			const auto cleanup = PyObject_CallMethod(instance, "_invoke_plugin_unload", nullptr);
+			Py_XDECREF(cleanup);
+			PyErr_Clear();
+		}
+		CloseAlert(plugin);
 		CallPluginRuntime("unregister_hooks", plugin.id);
 		Py_XDECREF(instance);
 		PyDict_DelItemString(PyImport_GetModuleDict(), moduleName.constData());
@@ -927,10 +990,21 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 	if (!plugin.loaded) {
 		return;
 	}
-	if (!plugin.flow.isEmpty()) {
-		Flow::by_utf8xbot_82402({}, {});
+	if (!plugin.module) {
+		if (!plugin.flow.isEmpty()) {
+			Flow::by_utf8xbot_82402({}, {});
+		} else if (plugin.adapter == u"pet"_q) {
+			CornerPet::Close();
+			gRuntime->pet = nullptr;
+		} else if (plugin.adapter == u"cubes"_q) {
+			Cubes::Close();
+		}
 		plugin.loaded = false;
 		return;
+	}
+	plugin.settingsChanges.fire(false);
+	if (plugin.adapter == u"chess"_q) {
+		Chess::Close();
 	}
 	const auto previous = (gCurrentPlugin == &plugin) ? nullptr : gCurrentPlugin;
 	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
@@ -944,7 +1018,7 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 		if (unload && PyCallable_Check(unload)) {
 			const auto result = PyObject_CallObject(unload, nullptr);
 			if (!result) {
-				LogError(u"Plugin unload failed"_q);
+				LogError(u"Plugin unload failed"_q, plugin.id);
 			} else {
 				Py_DECREF(result);
 			}
@@ -953,6 +1027,7 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 		Py_DECREF(plugin.instance);
 		plugin.instance = nullptr;
 	}
+	CloseAlert(plugin);
 	CallPluginRuntime("unregister_hooks", plugin.id);
 	PyErr_Clear();
 	if (plugin.module) {
@@ -969,10 +1044,8 @@ void UnloadPluginModule(PythonPlugin &plugin) {
 }
 
 void Scan() {
-	const auto entries = QDir(gRuntime->directory).entryInfoList(
-		QStringList{ u"*.plugin"_q },
-		QDir::Files | QDir::Readable | QDir::NoSymLinks,
-		QDir::Name);
+	const auto approvedHashes = Files::ReadApprovals(ApprovalPath());
+	const auto entries = Files::SourceEntries(gRuntime->directory);
 	for (const auto &entry : entries) {
 		auto plugin = std::make_unique<PythonPlugin>();
 		plugin->path = entry.absoluteFilePath();
@@ -985,9 +1058,10 @@ void Scan() {
 			continue;
 		}
 		auto &current = *i->second;
-		const auto approved = gRuntime->approvedHashes.value(id).toString();
+		const auto approved = approvedHashes.value(id).toString();
 		if (!approved.isEmpty() && current.error.isEmpty()) {
-			if (approved == current.digest) {
+			if (Files::SourceApproved(approved, id, current.digest,
+					Files::UsesQtAdapter(current.flow, current.adapter))) {
 				LoadPluginModule(current, source);
 			} else {
 				current.error = tr::lng_extremegram_plugin_changed(tr::now);
@@ -998,25 +1072,41 @@ void Scan() {
 
 int AccountIndex(Main::Session *session) {
 	if (!session) {
-		return 0;
+		return -1;
 	}
 	for (const auto &entry : Core::App().domain().accounts()) {
 		if (entry.account.get() == &session->account()) {
 			return entry.index;
 		}
 	}
-	return 0;
+	return -1;
 }
 
-void DispatchItem(Main::Session *session, not_null<HistoryItem*> item) {
-	if (!gRuntime || !gRuntime->started || !gRuntime->active || item->isService()) {
+void DispatchItem(
+		Main::Session *session,
+		not_null<HistoryItem*> item,
+		MessageEvent event) {
+	if (!gRuntime || !gRuntime->started || item->isService()) {
+		return;
+	}
+	if (gRuntime->pet && !Core::App().passcodeLocked() && !Core::App().screenIsLocked()) {
+		const auto controller = ActiveController();
+		if (controller && &controller->session() == session) {
+			CornerPet::React(item->originalText().text, event == MessageEvent::Outgoing);
+		}
+	}
+	const auto wanted = CurrentHookInterest();
+	if (!gRuntime->active || (event == MessageEvent::Outgoing
+			? (!wanted.outgoing || gRuntime->inSend)
+			: !wanted.incoming)) {
 		return;
 	}
 	auto data = PluginPythonEvent();
 	data.peerId = QString::number(qint64(item->history()->peer->id.value));
+	data.topicRootId = QString::number(qint64(item->topicRootId().bare));
 	data.messageId = QString::number(qint64(item->id.bare));
 	data.text = item->originalText().text;
-	data.outgoing = item->out();
+	data.outgoing = (event == MessageEvent::Outgoing);
 	data.account = AccountIndex(session);
 	if (!data.outgoing) {
 		const auto from = item->displayFrom();
@@ -1037,9 +1127,8 @@ void DispatchItem(Main::Session *session, not_null<HistoryItem*> item) {
 		return;
 	}
 	data.phase = u"post"_q;
-	if (gRuntime->inSend) {
-		return;
-	}
+	gRuntime->inSend = true;
+	const auto reset = gsl::finally([] { gRuntime->inSend = false; });
 	PythonDispatch(u"message_outgoing"_q, data);
 	PythonDispatch(u"send_message_hook"_q, data);
 }
@@ -1050,24 +1139,34 @@ void AttachSession(Main::Session *session) {
 	}
 	gRuntime->sessions.insert(session);
 	const auto generation = gRuntime->generation;
+	const auto events = std::make_shared<MessageEvents<HistoryItem>>();
+	session->data().itemRemoved() | rpl::on_next([=](not_null<const HistoryItem*> item) {
+		events->removed(item.get());
+	}, gRuntime->lifetime);
 	session->data().newItemAdded()
 		| rpl::on_next_done([=](not_null<HistoryItem*> item) {
-			if (!gRuntime || !gRuntime->active || gRuntime->generation != generation) {
+			if (!gRuntime || (!gRuntime->active && !gRuntime->pet)
+				|| gRuntime->generation != generation) {
 				return;
 			}
-			if (item->out()) {
-				DispatchItem(session, item);
+			const auto wanted = CurrentHookInterest();
+			if (!gRuntime->pet && !wanted.incoming && !wanted.outgoing) return;
+			const auto event = events->added(
+				item.get(),
+				Custom::IsSlowmodePlaceholder(session, item->fullId()));
+			if (event == MessageEvent::Skip) return;
+			if (event == MessageEvent::Outgoing) {
+				DispatchItem(session, item, event);
 				return;
 			}
+			if (!gRuntime->pet && !wanted.incoming) return;
 			const auto fullId = item->fullId();
-			crl::on_main([=] {
-				if (!gRuntime
-					|| gRuntime->generation != generation
-					|| !gRuntime->sessions.contains(session)) {
+			crl::on_main(session, [=] {
+				if (!gRuntime || gRuntime->generation != generation) {
 					return;
 				}
 				if (const auto item = session->data().message(fullId)) {
-					DispatchItem(session, not_null<HistoryItem*>(item));
+					DispatchItem(session, not_null<HistoryItem*>(item), event);
 				}
 			});
 		}, [=] {
@@ -1088,10 +1187,52 @@ void AttachKnownSessions() {
 	}
 }
 
+void SetPaused(bool paused) {
+	if (!gRuntime || gRuntime->paused == paused) return;
+	gRuntime->paused = paused;
+	if (!gRuntime->started || !gRuntime->active) return;
+	const auto lock = GilLock();
+	const auto previous = gCurrentPlugin;
+	const auto restore = gsl::finally([=] { RestorePlugin(previous); });
+	for (const auto &[id, plugin] : gRuntime->plugins) {
+		if (!plugin->loaded || !plugin->instance) continue;
+		const auto result = CallPluginRuntime("bind_plugin", id)
+			? PyObject_CallMethod(plugin->instance, "_app_event", "s",
+				paused ? "app_pause" : "app_resume")
+			: nullptr;
+		if (!result) LogError(u"Plugin app event"_q, id);
+		Py_XDECREF(result);
+	}
+}
+
 void AttachSessions() {
+	rpl::combine(
+		Core::App().appDeactivatedValue(),
+		Core::App().passcodeLockValue(),
+		Core::App().screenIsLockedValue()
+	) | rpl::on_next([](bool deactivated, bool locked, bool screenLocked) {
+		SetPaused(deactivated || locked || screenLocked);
+	}, gRuntime->lifetime);
+	const auto onLock = [](bool locked) {
+		if (locked) {
+			DiscardAlerts();
+			Chess::Close();
+			Cubes::Close();
+			CornerPet::Close();
+		} else {
+			QueuePetRefresh();
+		}
+	};
+	Core::App().passcodeLockChanges() | rpl::on_next(onLock, gRuntime->lifetime);
+	Core::App().screenIsLockedValue() | rpl::on_next(onLock, gRuntime->lifetime);
+	const auto focus = QObject::connect(qApp, &QGuiApplication::focusWindowChanged,
+		qApp, [](QWindow*) { QueuePetRefresh(); });
+	gRuntime->lifetime.add([=] { QObject::disconnect(focus); });
 	Core::App().domain().activeSessionChanges()
 		| rpl::on_next([](Main::Session *session) {
+			DiscardAlerts();
 			AttachSession(session);
+			QueuePetRefresh();
 		}, gRuntime->lifetime);
 	Core::App().domain().accountsChanges()
 		| rpl::on_next([] {
@@ -1121,6 +1262,7 @@ PythonPluginInfo InspectPythonPlugin(const QString &path, const QByteArray &sour
 		result.author = plugin.author;
 		result.description = plugin.description;
 		result.flow = plugin.flow;
+		result.adapter = plugin.adapter;
 		result.android = plugin.android;
 		result.digest = plugin.digest;
 		result.error = plugin.error;
@@ -1163,7 +1305,6 @@ bool PythonStart(const QString &directory) {
 	gRuntime->generation = ++gNextGeneration;
 	QDir().mkpath(directory);
 	QDir().mkpath(directory + u"/settings"_q);
-	gRuntime->approvedHashes = Files::ReadApprovals(ApprovalPath());
 	AttachSessions();
 	Scan();
 	gRuntime->started = true;
@@ -1185,9 +1326,12 @@ void PythonFinish() {
 	if (!gRuntime) {
 		return;
 	}
+	gRuntime->lifetime.destroy();
+	Chess::Close();
+	Cubes::Close();
+	CornerPet::Close();
 	{
 		const auto lock = GilLock();
-		gRuntime->lifetime.destroy();
 		auto ids = std::vector<QString>();
 		ids.reserve(gRuntime->plugins.size());
 		for (const auto &entry : gRuntime->plugins) {
@@ -1212,6 +1356,18 @@ void PythonReload(const QString &directory) {
 #endif
 }
 
+bool ForgetMissingPythonPlugin(const QString &id) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	// A previously approved file may have been removed outside the client.
+	// Importing it again should leave it disabled, just like a new plugin.
+	if (gRuntime && gRuntime->plugins.contains(id)) return false;
+	return Files::SetApproval(ApprovalPath(), id, {});
+#else
+	Q_UNUSED(id);
+	return false;
+#endif
+}
+
 bool PythonSetEnabled(const QString &id, bool enabled) {
 #if TDESKTOP_USE_PYTHON_PLUGINS
 	if (!gRuntime) {
@@ -1221,12 +1377,12 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 	if (i == gRuntime->plugins.end()) {
 		return false;
 	}
-	const auto lock = GilLock();
 	auto &plugin = *i->second;
-	if (plugin.loaded == enabled) {
+	if (enabled && plugin.loaded) {
 		return true;
 	}
-	auto approved = gRuntime->approvedHashes;
+	const auto lock = GilLock();
+	auto approval = QString();
 	if (enabled) {
 		const auto source = Files::ReadSource(plugin.path);
 		if (plugin.digest.isEmpty() || Files::Digest(source) != plugin.digest) {
@@ -1236,18 +1392,16 @@ bool PythonSetEnabled(const QString &id, bool enabled) {
 		if (!LoadPluginModule(plugin, source)) {
 			return false;
 		}
-		approved.insert(id, plugin.digest);
-	} else {
-		approved.remove(id);
+		approval = Files::SourceApproval(plugin.digest,
+			Files::UsesQtAdapter(plugin.flow, plugin.adapter));
 	}
-	if (!Files::SaveApprovals(ApprovalPath(), approved)) {
+	if (!Files::SetApproval(ApprovalPath(), id, approval)) {
 		if (enabled) {
 			UnloadPluginModule(plugin);
 		}
 		plugin.error = tr::lng_extremegram_plugin_failed(tr::now);
 		return false;
 	}
-	gRuntime->approvedHashes = std::move(approved);
 	if (!enabled) {
 		UnloadPluginModule(plugin);
 	}
@@ -1273,6 +1427,7 @@ std::vector<PythonPluginInfo> PythonList() {
 			info.author = plugin->author;
 			info.description = plugin->description;
 			info.flow = plugin->flow;
+			info.adapter = plugin->adapter;
 			info.android = plugin->android;
 			info.path = plugin->path;
 			info.digest = plugin->digest;
@@ -1303,8 +1458,21 @@ PluginPythonResult PythonDispatch(
 		gLastError = TakePythonError();
 		return result;
 	}
+	// UI-only plugins and pre-send hooks do not need the text of every
+	// incoming item or the JSON round trip on the other event phases.
+	const auto eventUtf8 = event.toUtf8();
+	const auto interested = PyObject_CallMethod(runtime, "has_hooks", "ss",
+		eventUtf8.constData(), data.phase.toUtf8().constData());
+	if (!interested || interested == Py_False) {
+		if (!interested) gLastError = TakePythonError();
+		Py_XDECREF(interested);
+		Py_DECREF(runtime);
+		return result;
+	}
+	Py_DECREF(interested);
 	auto payload = QJsonObject();
 	payload.insert(u"peer_id"_q, data.peerId);
+	payload.insert(u"topic_root_id"_q, data.topicRootId);
 	payload.insert(u"message_id"_q, data.messageId);
 	payload.insert(u"text"_q, data.text);
 	payload.insert(u"sender_name"_q, data.senderName);
@@ -1314,7 +1482,6 @@ PluginPythonResult PythonDispatch(
 		payload.insert(u"phase"_q, data.phase);
 	}
 	const auto json = QJsonDocument(payload).toJson(QJsonDocument::Compact);
-	const auto eventUtf8 = event.toUtf8();
 	const auto returned = PyObject_CallMethod(
 		runtime,
 		"dispatch",
@@ -1342,25 +1509,132 @@ PluginPythonResult PythonDispatch(
 	return result;
 }
 
-void PythonNotifyItem(not_null<HistoryItem*> item) {
+bool PythonBeforeSend(
+		not_null<History*> history,
+		QString &text,
+		QString topicRootId) {
 #if TDESKTOP_USE_PYTHON_PLUGINS
-	DispatchItem(&item->history()->owner().session(), item);
+	if (!gRuntime || !gRuntime->started || !gRuntime->active || gRuntime->inSend
+		|| text.isEmpty() || !CurrentHookInterest().beforeSend) {
+		return true;
+	}
+	// A reply produced by a command must not trigger that command recursively.
+	gRuntime->inSend = true;
+	const auto reset = gsl::finally([] { gRuntime->inSend = false; });
+	auto data = PluginPythonEvent();
+	data.peerId = QString::number(qint64(history->peer->id.value));
+	data.topicRootId = topicRootId;
+	data.outgoing = true;
+	data.account = AccountIndex(&history->session());
+	data.phase = u"pre"_q;
+	for (const auto &event : { u"send_message_hook"_q, u"message_outgoing"_q }) {
+		data.text = text;
+		const auto result = PythonDispatch(event, data);
+		if (result.cancelled || (result.text != text && result.text.trimmed().isEmpty())) {
+			return false;
+		}
+		// Only the text is mutable. Keep the selected conversation and account.
+		text = result.text;
+	}
 #else
-	Q_UNUSED(item);
+	Q_UNUSED(history);
+	Q_UNUSED(text);
+	Q_UNUSED(topicRootId);
+#endif
+	return true;
+}
+
+void PythonChatOpened(not_null<Data::Thread*> thread) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (!gRuntime || !gRuntime->started || !gRuntime->active
+		|| !CurrentHookInterest().chatOpened) return;
+	const auto history = thread->owningHistory();
+	const auto controller = ActiveController();
+	if (!controller || &controller->session() != &history->session()) return;
+	auto data = PluginPythonEvent();
+	data.peerId = QString::number(qint64(history->peer->id.value));
+	data.topicRootId = QString::number(qint64(thread->topicRootId().bare));
+	data.account = AccountIndex(&history->session());
+	PythonDispatch(u"chat_opened"_q, data);
+#else
+	Q_UNUSED(thread);
 #endif
 }
 
-std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item) {
+void ShowPythonAdapter(const QString &id) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (const auto plugin = LoadedPlugin(id)) {
+		ShowAdapter(id, plugin->generation);
+	}
+#else
+	Q_UNUSED(id);
+#endif
+}
+
+rpl::producer<bool> PythonSettingsChanges(const QString &id) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (const auto plugin = LoadedPlugin(id); plugin && plugin->instance) {
+		return plugin->settingsChanges.events();
+	}
+#else
+	Q_UNUSED(id);
+#endif
+	return rpl::single(false);
+}
+
+QJsonObject PythonSettings(const QString &id, const QJsonObject &request) {
+#if TDESKTOP_USE_PYTHON_PLUGINS
+	if (const auto plugin = LoadedPlugin(id); plugin && plugin->instance) {
+		return InvokeDesktop(*plugin, request);
+	}
+#else
+	Q_UNUSED(id);
+	Q_UNUSED(request);
+#endif
+	return { { u"error"_q, u"Плагин отключён или перезагружен."_q } };
+}
+
+std::vector<DesktopMenuItem> by_utf8xbot_86244(
+		HistoryItem *item,
+		Data::Thread *chat,
+		ThreadMenu location) {
 	auto result = std::vector<DesktopMenuItem>();
 #if TDESKTOP_USE_PYTHON_PLUGINS
-	if (!gRuntime || !gRuntime->started || !gRuntime->active) return result;
-	const auto lock = GilLock();
+	if (!gRuntime || !gRuntime->started || (!gRuntime->active && !chat)) return result;
 	const auto message = (item != nullptr);
-	const auto call = [=](PyObject *instance, QByteArray token, QByteArray context) {
+	const auto menu = message ? 1 : !chat ? 0 : (location == ThreadMenu::Chat) ? 2 : 3;
+	const auto chatPeer = chat ? qint64(chat->owningHistory()->peer->id.value) : 0;
+	const auto controller = ActiveController();
+	const auto session = item ? &item->history()->session()
+		: chat ? &chat->owningHistory()->session()
+		: controller ? &controller->session() : nullptr;
+	if (!session || !controller || &controller->session() != session) return result;
+	const auto weak = base::make_weak(session);
+	const auto fullId = item ? item->fullId() : FullMsgId();
+	const auto contextFor = [=](Main::Session *session, HistoryItem *current) {
+		auto context = QJsonObject{ { u"account"_q, AccountIndex(session) } };
+		if (menu == 2 || menu == 3) {
+			context.insert(u"peer_id"_q, QString::number(chatPeer));
+			context.insert(u"topic_root_id"_q,
+				QString::number(qint64(chat ? chat->topicRootId().bare : 0)));
+		} else if (current) {
+			const auto peer = current->history()->peer;
+			context.insert(u"peer_id"_q, QString::number(qint64(peer->id.value)));
+			context.insert(u"topic_root_id"_q,
+				QString::number(qint64(current->topicRootId().bare)));
+			context.insert(u"message_id"_q, QString::number(qint64(current->id.bare)));
+			context.insert(u"text"_q, current->originalText().text);
+			context.insert(u"outgoing"_q, current->out());
+		}
+		return QJsonDocument(context).toJson(QJsonDocument::Compact);
+	};
+	const auto lock = GilLock();
+	auto listing = QByteArray();
+	const auto call = [=](const QString &owner, PyObject *instance, QByteArray token, QByteArray context) {
 		const auto value = PyObject_CallMethod(instance, "by_utf8xbot_86243",
-			"iss", int(message), token.constData(), context.constData());
+			"iss", menu, token.constData(), context.constData());
 		if (!value) {
-			LogError(u"Plugin menu"_q);
+			LogError(u"Plugin menu"_q, owner);
 			return QJsonArray();
 		}
 		const auto text = FromPyObject(value);
@@ -1368,36 +1642,41 @@ std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item) {
 		return QJsonDocument::fromJson(text.toUtf8()).array();
 	};
 	for (const auto &[id, plugin] : gRuntime->plugins) {
-		if (!plugin->loaded || !plugin->instance) continue;
-		const auto entries = call(plugin->instance, {}, {});
+		if (!plugin->loaded) continue;
+		const auto generation = plugin->generation;
+		const auto owner = id;
+		if (menu == 2 && (plugin->adapter == u"cubes"_q || plugin->adapter == u"chess"_q)) {
+			result.push_back({
+				.label = (plugin->adapter == u"cubes"_q) ? u"3D-кубики"_q : u"Шахматы"_q,
+				.invoke = [=] {
+					const auto active = ActiveController();
+					if (active && &active->session() == weak.get()) ShowAdapter(owner, generation);
+				},
+			});
+		}
+		if (!plugin->instance || !PyObject_HasAttrString(plugin->instance, "_desktop_items")) {
+			continue;
+		}
+		if (listing.isEmpty()) listing = contextFor(session, item);
+		const auto entries = call(owner, plugin->instance, {}, listing);
 		for (const auto &entry : entries) {
 			const auto row = entry.toArray();
 			if (row.size() != 3 || row.at(0).toString().isEmpty()) continue;
 			const auto token = row.at(0).toString().toUtf8();
-			const auto owner = id;
-			const auto fullId = item ? item->fullId() : FullMsgId();
-			const auto weak = base::make_weak(item ? &item->history()->session() : nullptr);
 			result.push_back({
 				.label = owner.left(24) + u" · "_q + row.at(1).toString().left(64),
 				.priority = row.at(2).toInt(),
 				.invoke = [=] {
 					if (!gRuntime || !gRuntime->started) return;
 					const auto lock = GilLock();
-					const auto it = gRuntime->plugins.find(owner);
-					if (it == gRuntime->plugins.end() || !it->second->loaded
-						|| !it->second->instance) return;
-					auto context = QJsonObject();
-					if (message) {
-						const auto session = weak.get();
-						if (!session) return;
-						const auto current = session->data().message(fullId);
-						if (!current) return;
-						context.insert(u"account"_q, AccountIndex(session));
-						context.insert(u"peer_id"_q, QString::number(qint64(current->history()->peer->id.value)));
-						context.insert(u"message_id"_q, QString::number(qint64(current->id.bare)));
-						context.insert(u"text"_q, current->originalText().text);
-					}
-					call(it->second->instance, token, QJsonDocument(context).toJson(QJsonDocument::Compact));
+					const auto currentPlugin = LoadedPlugin(owner, generation);
+					if (!currentPlugin || !currentPlugin->instance) return;
+					const auto active = ActiveController();
+					if (!active || &active->session() != weak.get()) return;
+					const auto session = weak.get();
+					const auto current = message ? session->data().message(fullId) : nullptr;
+					if (message && (!current || !current->isRegular())) return;
+					call(owner, currentPlugin->instance, token, contextFor(session, current));
 				},
 			});
 		}
@@ -1407,6 +1686,8 @@ std::vector<DesktopMenuItem> by_utf8xbot_86244(HistoryItem *item) {
 	});
 #else
 	Q_UNUSED(item);
+	Q_UNUSED(chat);
+	Q_UNUSED(location);
 #endif
 	return result;
 }

@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "custom/autistic/autistic_mode.h"
 #include "custom/autistic/layout_converter.h"
 #include "custom/bot_mode_manager.h"
+#include "plugins/plugin_manager.h"
 #include "custom/mention_pins.h"
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
@@ -217,6 +218,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 
 #include <limits>
+#include <tuple>
 #include <QtCore/QMimeData>
 
 namespace HistoryView {
@@ -893,7 +895,7 @@ ChatWidget::ChatWidget(
 					== _composeControls->draftReplyingToMessage().messageId);
 			auto cancelledReply = false;
 			auto cancelledSuggest = false;
-			if (action.options.scheduled || !_justMarkingAsRead) {
+			if (!action.pluginSend && (action.options.scheduled || !_justMarkingAsRead)) {
 				if (replyMatches || lastKeyboardUsed) {
 					cancelledReply = cancelReply(lastKeyboardUsed);
 				}
@@ -2654,8 +2656,9 @@ void ChatWidget::send(Api::SendOptions options) {
 		sendRichDraft(page, options);
 		return;
 	}
+	auto fieldText = _composeControls->getTextWithAppliedMarkdown();
+	auto candidate = fieldText;
 	if (!options.scheduled) {
-		const auto candidate = _composeControls->getTextWithAppliedMarkdown();
 		if (Custom::BotModeFor(&session()).interceptCommand(
 				_history,
 				candidate.text,
@@ -2664,6 +2667,16 @@ void ChatWidget::send(Api::SendOptions options) {
 				controller())) {
 			_composeControls->clear();
 			return;
+		}
+		const auto result = Plugins::PrepareComposerMessage(_history, candidate.text);
+		if (result == Plugins::ComposerResult::Blocked) {
+			controller()->showToast(tr::lng_extremegram_anti_ad_blocked(tr::now));
+			return;
+		} else if (result == Plugins::ComposerResult::Consumed) {
+			_composeControls->clear();
+			return;
+		} else if (result == Plugins::ComposerResult::Rewritten) {
+			candidate.tags.clear();
 		}
 		auto message = Api::MessageToSend(prepareSendAction(options));
 		message.textWithTags = candidate;
@@ -2674,11 +2687,11 @@ void ChatWidget::send(Api::SendOptions options) {
 	}
 
 	sendTextWithTags(
-		_composeControls->getTextWithAppliedMarkdown(),
+		std::move(candidate),
 		true,
 		options,
 		nullptr,
-		true);
+		std::move(fieldText));
 }
 
 void ChatWidget::supportInitAutocomplete() {
@@ -2909,14 +2922,14 @@ void ChatWidget::sendTextWithTags(
 		bool useCurrentWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField) {
+		std::optional<TextWithTags> fieldText) {
 	if (!options.scheduled) {
 		_cornerButtons.clearReplyReturns();
 	}
 
 	auto message = Api::MessageToSend(prepareSendAction(options));
 	message.textWithTags = textWithTags;
-	if (!options.scheduled
+	if (!options.scheduled && !fieldText
 		&& Custom::BotModeFor(&session()).interceptCommand(
 			_history,
 			textWithTags.text,
@@ -2951,6 +2964,17 @@ void ChatWidget::sendTextWithTags(
 	if (useCurrentWebPageDraft) {
 		message.webPage = _composeControls->webPageDraft();
 	}
+	if (fieldText && *fieldText != textWithTags) {
+		const auto field = _composeControls->fieldForMention();
+		const auto end = int(fieldText->text.size());
+		message.draftBeforeRewrite = std::make_shared<Data::Draft>(
+			field ? field->getTextWithTags() : *fieldText,
+			message.action.replyTo,
+			message.action.options.suggest,
+			field ? MessageCursor(field) : MessageCursor(end, end, Ui::kQFixedMax),
+			message.webPage);
+		message.webPage = { .removed = true };
+	}
 	if (options.scheduled
 		&& session().ephemeralMessages().wouldSend(message)) {
 		controller()->showToast(tr::lng_ephemeral_cant_schedule(tr::now));
@@ -2973,15 +2997,36 @@ void ChatWidget::sendTextWithTags(
 			return;
 		}
 		if (!ephemeral) {
-			const auto withPaymentApproved = [=](int approved) {
+			const auto topicRootId = message.action.replyTo.topicRootId;
+			const auto monoforumPeerId = message.action.replyTo.monoforumPeerId;
+			const auto currentDraft = [=] {
+				const auto field = _composeControls->fieldForMention();
+				return std::make_tuple(
+					(field
+						? field->getTextWithTags()
+						: _composeControls->getTextWithAppliedMarkdown()),
+					replyTo(),
+					suggestOptions(),
+					_history->forwardDraft(topicRootId, monoforumPeerId));
+			};
+			const auto originalDraft = fieldText
+				? std::make_optional(currentDraft())
+				: std::nullopt;
+			const auto withPaymentApproved = crl::guard(this, [=](int approved) {
+				if (originalDraft && (_composeControls->isEditingMessage()
+						|| _composeControls->shownRichMessage()
+						|| currentDraft() != *originalDraft)) {
+					return;
+				}
 				auto copy = options;
 				copy.starsApproved = approved;
 				sendTextWithTags(
 					textWithTags,
 					useCurrentWebPageDraft,
 					copy,
-					done);
-			};
+					done,
+					fieldText);
+			});
 			const auto checked = checkSendPayment(
 				request.messagesCount,
 				message.action.options,
@@ -3028,12 +3073,12 @@ void ChatWidget::sendTextWithTags(
 	session().api().sendMessage(std::move(message), nextLocalMessageId);
 	_justMarkingAsRead = false;
 
-	const auto created = (fromField && nextLocalMessageId)
+	const auto created = (fieldText && nextLocalMessageId)
 		? session().data().message(_peer, *nextLocalMessageId)
 		: nullptr;
 	_composeControls->clear(
 		justMarkingAsRead,
-		created ? &textWithTags : nullptr);
+		created ? &*fieldText : nullptr);
 	session().sendProgressManager().update(
 		_history,
 		_repliesRootId,

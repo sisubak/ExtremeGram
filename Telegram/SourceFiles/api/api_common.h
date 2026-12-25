@@ -85,6 +85,8 @@ struct MessageToSend {
 	SendAction action;
 	TextWithTags textWithTags;
 	Data::WebPageDraft webPage;
+	// A failed send must restore the composer input before a plugin rewrote it.
+	std::shared_ptr<const Data::Draft> draftBeforeRewrite;
 };
 
 struct RemoteFileInfo {

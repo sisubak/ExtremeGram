@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
+#include "plugins/plugin_python.h"
 
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_filters.h"
@@ -4878,6 +4879,14 @@ void FillDialogsEntryMenu(
 		const PeerMenuCallback &callback,
 		Fn<void()> restartBot) {
 	Filler(controller, request, callback, std::move(restartBot)).fill();
+	if (request.section == Dialogs::EntryState::Section::Profile) {
+		if (const auto thread = request.key.thread()) {
+			for (auto &entry : Plugins::by_utf8xbot_86244(
+					nullptr, thread, Plugins::ThreadMenu::Profile)) {
+				callback(entry.label, std::move(entry.invoke), &st::menuIconEgAddons);
+			}
+		}
+	}
 }
 
 bool FillVideoChatMenu(

@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/file_utilities.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
+#include "data/data_chat_participant_status.h"
 #include "data/data_thread.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -64,7 +65,6 @@ struct LoadedPlugin {
 
 std::vector<PluginInfo> gPlugins;
 std::vector<std::unique_ptr<LoadedPlugin>> gLoaded;
-QJsonObject gApprovedLibraries;
 bool gStarted = false;
 
 QString SettingsDirectory() {
@@ -90,37 +90,26 @@ QString CopyString(const char *value) {
 	return value ? QString::fromUtf8(value) : QString();
 }
 
-QJsonObject ReadJsonObject(const QString &path) {
-	auto file = QFile(path);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return {};
-	}
-	const auto document = QJsonDocument::fromJson(file.readAll());
-	return document.isObject() ? document.object() : QJsonObject();
-}
-
-void WriteJsonObject(const QString &path, const QJsonObject &object) {
-	QDir().mkpath(QFileInfo(path).absolutePath());
-	auto file = QFile(path);
-	if (!file.open(QIODevice::WriteOnly)) {
-		return;
-	}
-	const auto data = QJsonDocument(object).toJson(QJsonDocument::Indented);
-	if (file.write(data) != data.size()) {
-		LOG(("Plugins: failed to write %1").arg(path));
-	}
-}
-
 bool OnMainThread() {
 	const auto application = QCoreApplication::instance();
 	return application && QThread::currentThread() == application->thread();
 }
 
-void SavePluginSettings(LoadedPlugin &plugin) {
-	WriteJsonObject(plugin.settingsPath, plugin.settings);
+void SavePluginSetting(LoadedPlugin &plugin, QString key, QJsonValue value) {
+	if (plugin.settings.value(key) == value) return;
+	auto settings = plugin.settings;
+	settings.insert(key, value);
+	if (Files::SaveSettingsIfUnchanged(plugin.settingsPath, plugin.settings, settings)) {
+		plugin.settings = std::move(settings);
+	} else {
+		LOG(("Plugins: could not save settings for %1").arg(plugin.id));
+	}
 }
 
 Window::SessionController *ActiveController() {
+	if (!OnMainThread() || Core::App().passcodeLocked() || Core::App().screenIsLocked()) {
+		return nullptr;
+	}
 	const auto window = Core::App().activeWindow();
 	return window ? window->sessionController() : nullptr;
 }
@@ -221,8 +210,7 @@ void HostSettingsSetBool(void *user, const char *key, int32_t value) {
 	if (!plugin) {
 		return;
 	}
-	plugin->settings.insert(HostKey(key), value != 0);
-	SavePluginSettings(*plugin);
+	SavePluginSetting(*plugin, HostKey(key), value != 0);
 }
 
 int32_t HostSettingsGetInt(void *user, const char *key, int32_t fallback) {
@@ -238,8 +226,7 @@ void HostSettingsSetInt(void *user, const char *key, int32_t value) {
 	if (!plugin) {
 		return;
 	}
-	plugin->settings.insert(HostKey(key), value);
-	SavePluginSettings(*plugin);
+	SavePluginSetting(*plugin, HostKey(key), value);
 }
 
 int32_t HostSettingsGetString(
@@ -260,8 +247,7 @@ void HostSettingsSetString(void *user, const char *key, const char *value) {
 	if (!plugin) {
 		return;
 	}
-	plugin->settings.insert(HostKey(key), CopyString(value));
-	SavePluginSettings(*plugin);
+	SavePluginSetting(*plugin, HostKey(key), CopyString(value));
 }
 
 int32_t HostSendText(void *user, const char *text) {
@@ -390,7 +376,13 @@ bool LoadLibraryPlugin(PluginInfo &info, const QString &digest) {
 	loaded->idUtf8 = info.id.toUtf8();
 	loaded->directoryUtf8 = Directory().toUtf8();
 	loaded->settingsPath = SettingsPath(info.id);
-	loaded->settings = ReadJsonObject(loaded->settingsPath);
+	const auto settings = Files::ReadSettingsChecked(loaded->settingsPath);
+	if (!settings) {
+		info.error = u"Не удалось прочитать настройки. Проверьте формат JSON и размер файла (до 1 МиБ)."_q;
+		loaded->library.unload();
+		return false;
+	}
+	loaded->settings = *settings;
 	loaded->init = ResolveFunction<EGPluginInitFunction>(
 		loaded->library,
 		"eg_plugin_init");
@@ -432,6 +424,7 @@ void Scan() {
 			info.author = python.author;
 			info.description = python.description;
 			info.flow = python.flow;
+			info.adapter = python.adapter;
 			info.android = python.android;
 			info.path = python.path;
 			info.digest = python.digest;
@@ -442,6 +435,7 @@ void Scan() {
 			gPlugins.push_back(std::move(info));
 		}
 	}
+	const auto approved = Files::ReadApprovals(StateFilePath());
 	const auto entries = QDir(Directory()).entryInfoList(
 		QDir::Files | QDir::Readable | QDir::NoSymLinks,
 		QDir::Name);
@@ -452,17 +446,13 @@ void Scan() {
 		auto info = PluginInfo();
 		info.path = entry.absoluteFilePath();
 		info.name = entry.fileName();
-		const auto digest = gApprovedLibraries.value(info.name).toString();
+		const auto digest = approved.value(info.name).toString();
 		if (!digest.isEmpty()) {
 			info.enabled = LoadLibraryPlugin(info, digest);
 		}
 		gPlugins.push_back(std::move(info));
 	}
 }
-
-bool ApplyOutgoingHooks(
-		not_null<Data::Thread*> thread,
-		QString &text);
 
 bool SendFiltered(
 		not_null<Window::SessionController*> controller,
@@ -473,8 +463,14 @@ bool SendFiltered(
 		return false;
 	}
 	auto filtered = text;
-	if (!ApplyOutgoingHooks(thread, filtered)
+	if (!PythonBeforeSend(
+			thread->owningHistory(),
+			filtered,
+			QString::number(qint64(thread->topicRootId().bare)))
 		|| filtered.trimmed().isEmpty()) {
+		return false;
+	}
+	if (!Data::CanSendTexts(thread)) {
 		return false;
 	}
 	const auto result = AntiAd::FilterOutgoing(filtered);
@@ -507,31 +503,14 @@ bool SendFiltered(
 	return true;
 }
 
-bool ApplyOutgoingHooks(
-		not_null<Data::Thread*> thread,
-		QString &text) {
-	const auto peerId = qint64(thread->owningHistory()->peer->id.value);
-	auto event = PluginPythonEvent();
-	event.peerId = QString::number(peerId);
-	event.messageId = QString();
-	event.text = text;
-	event.senderName = QString();
-	event.outgoing = true;
-	event.phase = u"pre"_q;
-	const auto result = PythonDispatch(u"message_outgoing"_q, event);
-	if (result.cancelled) {
-		return false;
-	}
-	if (result.handled && !result.text.isEmpty()) {
-		text = result.text;
-	}
-	return true;
-}
-
 } // namespace
 
 QString Directory() {
 	return cWorkingDir() + u"tdata/plugins"_q;
+}
+
+bool IsPluginDocument(const QString &name, qint64 size) {
+	return size > 0 && size <= Files::kMaxSourceBytes && Files::IsSourceFile(name);
 }
 
 void Start() {
@@ -541,11 +520,7 @@ void Start() {
 	gStarted = true;
 	QDir().mkpath(Directory());
 	QDir().mkpath(SettingsDirectory());
-	gApprovedLibraries = Files::ReadApprovals(StateFilePath());
-	if (PythonAvailable()
-		&& !QDir(Directory()).entryList(
-			QStringList{ u"*.plugin"_q },
-			QDir::Files | QDir::NoSymLinks).isEmpty()) {
+	if (PythonAvailable() && !Files::SourceEntries(Directory()).isEmpty()) {
 		PythonStart(Directory());
 	}
 	Scan();
@@ -584,7 +559,7 @@ bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 		if (info.path != plugin.path || info.python != plugin.python) {
 			continue;
 		}
-		if (info.enabled == enabled) {
+		if (info.enabled == enabled && !info.python) {
 			return true;
 		}
 		if (info.python) {
@@ -599,16 +574,10 @@ bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 			}
 		} else {
 			const auto fileName = QFileInfo(info.path).fileName();
-			auto approved = gApprovedLibraries;
-			if (enabled) {
-				if (!LoadLibraryPlugin(info, plugin.digest)) {
-					return false;
-				}
-				approved.insert(fileName, plugin.digest);
-			} else {
-				approved.remove(fileName);
+			if (enabled && !LoadLibraryPlugin(info, plugin.digest)) {
+				return false;
 			}
-			if (!Files::SaveApprovals(StateFilePath(), approved)) {
+			if (!Files::SetApproval(StateFilePath(), fileName, enabled ? plugin.digest : QString())) {
 				if (enabled) {
 					UnloadLibrary(info.id);
 					info.loaded = false;
@@ -616,7 +585,6 @@ bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 				info.error = tr::lng_extremegram_plugin_failed(tr::now);
 				return false;
 			}
-			gApprovedLibraries = std::move(approved);
 			if (!enabled) {
 				UnloadLibrary(info.id);
 			}
@@ -627,6 +595,20 @@ bool SetEnabled(const PluginInfo &plugin, bool enabled) {
 		return true;
 	}
 	return false;
+}
+
+ComposerResult PrepareComposerMessage(not_null<History*> history, QString &text) {
+	const auto original = text;
+	if (!PythonBeforeSend(history, text)) {
+		return ComposerResult::Consumed;
+	} else if (text == original) {
+		return ComposerResult::Unchanged;
+	}
+	if (AntiAd::FilterOutgoing(text) == AntiAd::FilterResult::Blocked
+		|| text.trimmed().isEmpty()) {
+		return ComposerResult::Blocked;
+	}
+	return ComposerResult::Rewritten;
 }
 
 bool SendText(const QString &text) {
@@ -654,6 +636,25 @@ bool SendTextTo(qint64 peerId, const QString &text) {
 	}
 	const auto history = session.data().history(peer);
 	return SendFiltered(controller, history, text, true);
+}
+
+bool SendTextToTopic(
+		qint64 peerId,
+		qint64 topicRootId,
+		const QString &text) {
+	const auto controller = ActiveController();
+	if (!controller) {
+		return false;
+	}
+	auto &session = controller->session();
+	const auto peer = session.data().peerLoaded(
+		PeerId(PeerIdHelper{ uint64(peerId) }));
+	if (!peer) {
+		return false;
+	}
+	const auto history = session.data().history(peer);
+	const auto thread = history->threadFor(MsgId(topicRootId), PeerId(0));
+	return thread ? SendFiltered(controller, thread, text, true) : false;
 }
 
 void NotifyIncoming(not_null<HistoryItem*> item) {
@@ -699,6 +700,15 @@ qint64 ActiveChatPeerId() {
 	}
 	const auto thread = controller->activeChatCurrent().thread();
 	return thread ? qint64(thread->peer()->id.value) : 0;
+}
+
+qint64 ActiveChatTopicRootId() {
+	const auto controller = ActiveController();
+	if (!controller) {
+		return 0;
+	}
+	const auto thread = controller->activeChatCurrent().thread();
+	return thread ? qint64(thread->topicRootId().bare) : 0;
 }
 
 }

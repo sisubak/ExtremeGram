@@ -10,7 +10,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Plugins::PythonShims {
 
 const char kRuntimeModule[] = R"PY(
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import partial
 import json
+import sys
 
 try:
     import _eg_host
@@ -18,6 +22,7 @@ except ImportError:
     _eg_host = None
 
 CANCEL = object()
+MODIFY_FINAL = object()
 
 EVENT_INCOMING = "message_incoming"
 EVENT_OUTGOING = "message_outgoing"
@@ -33,8 +38,14 @@ PHASE_POST = "post"
 PHASE_ALL = "all"
 
 HOOKS = {}
+_TASKS = {}
+_ALERTS = {}
 _ORDER = [0]
-_plugin_id = ""
+_plugin_id = ContextVar("plugin_id", default="")
+_instance = ContextVar("plugin_instance", default=None)
+_account = ContextVar("hook_account", default=None)
+_peer = ContextVar("hook_peer", default=0)
+_topic_root = ContextVar("hook_topic_root", default=0)
 _plugin_dir = ""
 
 
@@ -44,18 +55,79 @@ def host():
     return _eg_host
 
 
+def execute_plugin(module, source):
+    import builtins
+    namespace = vars(module)
+    owner = module.__name__
+    namespace["__eg_plugin_id__"] = owner
+    instance = namespace["__eg_instance__"] = object()
+    if owner == plugin_id():
+        _instance.set(instance)
+    if b"__name__" in source:
+        # Android metadata assigns the title to __name__. Keep that visible
+        # to plugin code, but give classes the registered module ID before
+        # decorators (e.g. dataclass) try to look them up in sys.modules.
+        def build_class(body, name, *bases, **kwargs):
+            cls = builtins.__build_class__(body, name, *bases, **kwargs)
+            if (isinstance(cls, type) and cls.__module__ != owner
+                    and cls.__module__ == namespace.get("__name__")):
+                cls.__module__ = owner
+            return cls
+
+        namespace["__builtins__"] = dict(vars(builtins), __build_class__=build_class)
+    text = source.decode("utf-8-sig")
+    exec(compile(text, module.__file__, "exec", dont_inherit=True), namespace)
+
+
 def bind_plugin(plugin_id, directory=""):
-    global _plugin_id, _plugin_dir
-    _plugin_id = plugin_id or ""
+    global _plugin_dir
+    owner = plugin_id or ""
+    if _eg_host is not None and hasattr(_eg_host, "bind_plugin"):
+        _eg_host.bind_plugin(owner)
+    _plugin_id.set(owner)
+    _instance.set(getattr(sys.modules.get(owner), "__eg_instance__", None))
     if directory:
         _plugin_dir = directory
-    if _eg_host is not None and hasattr(_eg_host, "bind_plugin"):
-        _eg_host.bind_plugin(_plugin_id)
-    return _plugin_id
+    return owner
 
 
 def plugin_id():
-    return _plugin_id
+    return _plugin_id.get()
+
+
+def selected_account():
+    return int(_eg_host.selected_account()) if hasattr(_eg_host, "selected_account") else 0
+
+
+def hook_account():
+    return _account.get()
+
+
+def current_account():
+    account = hook_account()
+    return selected_account() if account is None else account
+
+
+@contextmanager
+def account_scope(account, peer=None, topic_root=None):
+    peer = int(peer or 0) if peer is not None else _peer.get()
+    topic_root = int(topic_root or 0) if topic_root is not None else _topic_root.get()
+    account_token = _account.set(int(account) if account is not None else None)
+    peer_token = _peer.set(peer)
+    topic_token = _topic_root.set(topic_root)
+    try:
+        yield
+    finally:
+        _topic_root.reset(topic_token)
+        _peer.reset(peer_token)
+        _account.reset(account_token)
+
+
+def callback_context():
+    peer = _peer.get()
+    if not peer and hasattr(_eg_host, "active_chat_peer_id"):
+        peer = active_chat_peer_id()
+    return current_account(), peer, _topic_root.get()
 
 
 def plugin_directory():
@@ -73,6 +145,15 @@ def log(message):
         print("[plugin] %s" % message, flush=True)
 
 
+def log_exception(context, error):
+    # Exception messages, source lines and local paths can contain chat data.
+    trace = error.__traceback__
+    while trace and trace.tb_next:
+        trace = trace.tb_next
+    line = " at line %d" % trace.tb_lineno if trace else ""
+    log("%s failed: %s%s" % (context, type(error).__name__, line))
+
+
 def _next_order():
     _ORDER[0] += 1
     return _ORDER[0]
@@ -81,7 +162,7 @@ def _next_order():
 def register_hook(event, callback, priority=0, mode=MODE_BEFORE, plugin=None):
     if not callable(callback):
         raise TypeError("hook callback must be callable")
-    owner = plugin or _plugin_id
+    owner = plugin or _plugin_id.get()
     HOOKS.setdefault(event, []).append({
         "event": event,
         "plugin": owner,
@@ -91,10 +172,101 @@ def register_hook(event, callback, priority=0, mode=MODE_BEFORE, plugin=None):
         "order": _next_order(),
     })
     HOOKS[event].sort(key=lambda item: (-item["priority"], item["order"]))
+    _hooks_changed()
     return callback
 
 
+def schedule(fn, delay=0):
+    if not callable(fn):
+        raise TypeError("Expected a callable")
+    if not hasattr(_eg_host, "schedule"):
+        return fn()
+    # Workers may have no context or a copy from an earlier instance. Check
+    # both the captured owner and the function's module before scheduling.
+    target = fn
+    while isinstance(target, partial):
+        target = target.func
+    namespace = (getattr(target, "__globals__", None)
+                 or getattr(target.__call__, "__globals__", {}))
+    defined_by = namespace.get("__eg_plugin_id__")
+    owner = plugin_id() or defined_by
+    module = sys.modules.get(owner)
+    instance = getattr(module, "__eg_instance__", None)
+    if (not owner or (_instance.get() is not None and _instance.get() is not instance)
+            or (defined_by and (owner != defined_by or getattr(module, "__dict__", None) is not namespace))):
+        raise RuntimeError("No plugin is active")
+    delay = max(0, min(86400000, int(delay or 0)))
+    pending = _TASKS.setdefault(owner, {})
+    if len(pending) >= 256:
+        raise RuntimeError("Too many pending callbacks")
+    token = _next_order()
+    pending[token] = (fn, callback_context(), instance)
+    try:
+        host().schedule(owner, token, delay)
+    except Exception:
+        pending.pop(token, None)
+        raise
+
+
+def run_scheduled(owner, token):
+    task = _TASKS.get(owner, {}).pop(token, None)
+    if task is None:
+        return
+    callback, context, instance = task
+    if instance is not getattr(sys.modules.get(owner), "__eg_instance__", None):
+        return
+    previous = plugin_id()
+    try:
+        bind_plugin(owner)
+        with account_scope(*context):
+            callback()
+    finally:
+        bind_plugin(previous)
+
+
+def show_alert(dialog, options):
+    owner = plugin_id()
+    if not owner or owner in _ALERTS:
+        return False
+    token = _next_order()
+    context = callback_context()
+    if not host().show_alert(owner, token, json.dumps(options, ensure_ascii=False)):
+        return False
+    dialog._dismissed = False
+    _ALERTS[owner] = (token, dialog, context)
+    return True
+
+
+def dismiss_alert(dialog):
+    owner = plugin_id()
+    pending = _ALERTS.get(owner)
+    if pending and pending[1] is dialog:
+        dialog._dismissed = True
+        host().dismiss_alert(owner, pending[0])
+
+
+def discard_alert(owner):
+    _ALERTS.pop(owner, None)
+
+
+def finish_alert(owner, token, choice):
+    pending = _ALERTS.get(owner)
+    if not pending or pending[0] != token:
+        return
+    _, dialog, context = _ALERTS.pop(owner)
+    previous = plugin_id()
+    try:
+        bind_plugin(owner)
+        with account_scope(*context):
+            dialog._finish(choice)
+    finally:
+        bind_plugin(previous)
+
+
 def unregister_hooks(plugin_id, event=None):
+    if event is None:
+        _TASKS.pop(plugin_id, None)
+        discard_alert(plugin_id)
     events = [event] if event else list(HOOKS.keys())
     for name in events:
         entries = HOOKS.get(name, [])
@@ -103,14 +275,37 @@ def unregister_hooks(plugin_id, event=None):
             HOOKS[name] = kept
         else:
             HOOKS.pop(name, None)
+    _hooks_changed()
+
+
+def _hooks_changed():
+    # UI-only plugins need no per-message work on the Qt thread. Update
+    # these subscriptions on changes, including cleanup after failed loads.
+    if hasattr(_eg_host, "hooks_changed"):
+        _eg_host.hooks_changed(
+            has_hooks(EVENT_INCOMING),
+            has_hooks(EVENT_OUTGOING, PHASE_POST) or has_hooks(EVENT_SEND_MESSAGE, PHASE_POST),
+            has_hooks(EVENT_OUTGOING, PHASE_PRE) or has_hooks(EVENT_SEND_MESSAGE, PHASE_PRE),
+            has_hooks(EVENT_CHAT_OPENED))
 
 
 def hooks(event):
     return list(HOOKS.get(event, ()))
 
 
+def has_hooks(event, phase=""):
+    entries = HOOKS.get(event)
+    if not entries:
+        return False
+    if phase == PHASE_PRE:
+        return any(entry["mode"] != MODE_AFTER for entry in entries)
+    if phase == PHASE_POST:
+        return any(entry["mode"] == MODE_AFTER for entry in entries)
+    return True
+
+
 def get_setting(plugin_id, key, default=None):
-    raw = host().get_setting(plugin_id or _plugin_id, key, json.dumps(default))
+    raw = host().get_setting(plugin_id or _plugin_id.get(), key, json.dumps(default, allow_nan=False))
     try:
         return json.loads(raw)
     except (TypeError, ValueError):
@@ -118,31 +313,59 @@ def get_setting(plugin_id, key, default=None):
 
 
 def set_setting(plugin_id, key, value):
-    return host().set_setting(plugin_id or _plugin_id, key, json.dumps(value))
+    return host().set_setting(plugin_id or _plugin_id.get(), key, json.dumps(value, allow_nan=False))
 
 
 def get_all_settings(plugin_id):
     try:
-        return json.loads(host().get_all_settings(plugin_id or _plugin_id) or "{}")
+        return json.loads(host().get_all_settings(plugin_id or _plugin_id.get()) or "{}")
     except (TypeError, ValueError):
         return {}
 
 
 def set_all_settings(plugin_id, settings):
     return host().set_all_settings(
-        plugin_id or _plugin_id,
-        json.dumps(dict(settings or {})))
+        plugin_id or _plugin_id.get(),
+        json.dumps(dict(settings or {}), allow_nan=False))
 
 
 def clear_settings(plugin_id):
-    return host().clear_settings(plugin_id or _plugin_id)
+    return host().clear_settings(plugin_id or _plugin_id.get())
 
 
-def send_text_to(peer, text):
-    return host().send_text_to(int(peer), str(text))
+def _can_send(account):
+    if not hasattr(_eg_host, "selected_account"):
+        return True
+    selected = selected_account()
+    return (selected >= 0 and hook_account() in (None, selected)
+            and (account is None or int(account) == selected))
 
 
-def send_text_active(text):
+def send_text_to(peer, text, account=None):
+    if not _can_send(account):
+        return False
+    peer = int(peer)
+    if not peer:
+        return False
+    topic_root = _topic_root.get()
+    if (topic_root and int(peer) == int(_peer.get())
+            and hasattr(_eg_host, "send_text_to_topic")):
+        return bool(host().send_text_to_topic(peer, topic_root, str(text)))
+    return bool(host().send_text_to(peer, str(text)))
+
+
+def send_text_active(text, account=None):
+    if not _can_send(account):
+        return False
+    peer = _peer.get()
+    topic_root = _topic_root.get()
+    if peer and hasattr(_eg_host, "active_chat_peer_id") and int(peer) != active_chat_peer_id():
+        return False
+    if (topic_root and hasattr(_eg_host, "active_chat_topic_root_id")
+            and topic_root != int(host().active_chat_topic_root_id())):
+        return False
+    if (peer and topic_root and hasattr(_eg_host, "send_text_to_topic")):
+        return bool(host().send_text_to_topic(peer, topic_root, str(text)))
     return host().send_text(str(text))
 
 
@@ -177,12 +400,9 @@ class Message:
 
 
 def _bind_entry(entry):
-    global _plugin_id
     owner = entry.get("plugin") or ""
-    if owner and owner != _plugin_id:
-        _plugin_id = owner
-        if _eg_host is not None and hasattr(_eg_host, "bind_plugin"):
-            _eg_host.bind_plugin(owner)
+    if owner and owner != plugin_id():
+        bind_plugin(owner)
 
 
 def _selected(entries, phase):
@@ -197,8 +417,6 @@ def _selected(entries, phase):
 
 
 def _dispatch_message(event, data):
-    import traceback
-
     message = Message(data)
     phase = data.get("phase") or PHASE_ALL
     cancelled = False
@@ -214,11 +432,12 @@ def _dispatch_message(event, data):
             if result is CANCEL or result is False:
                 cancelled = True
                 break
+            if result is MODIFY_FINAL:
+                break
             if isinstance(result, str):
                 message.text = result
-        except Exception:
-            log("hook %s of %s failed: %s" % (
-                event, entry["plugin"], traceback.format_exc()))
+        except Exception as error:
+            log_exception("hook %s of %s" % (event, entry["plugin"]), error)
     result = message.to_dict()
     result["cancelled"] = cancelled
     result["handled"] = handled
@@ -228,16 +447,18 @@ def _dispatch_message(event, data):
 def dispatch(event, data_json):
     previous = plugin_id()
     try:
-        return _dispatch(event, data_json)
+        data = json.loads(data_json) if data_json else {}
+        with account_scope(
+                data.get("account", hook_account()),
+                data.get("peer_id"),
+                data.get("topic_root_id")):
+            return _dispatch(event, data)
     finally:
         if plugin_id() != previous:
             bind_plugin(previous)
 
 
-def _dispatch(event, data_json):
-    import traceback
-
-    data = json.loads(data_json) if data_json else {}
+def _dispatch(event, data):
     if event in (
             EVENT_INCOMING, EVENT_OUTGOING,
             EVENT_SEND_MESSAGE, EVENT_CHAT_OPENED):
@@ -247,9 +468,8 @@ def _dispatch(event, data_json):
         _bind_entry(entry)
         try:
             entry["callback"](data)
-        except Exception:
-            log("hook %s of %s failed: %s" % (
-                event, entry["plugin"], traceback.format_exc()))
+        except Exception as error:
+            log_exception("hook %s of %s" % (event, entry["plugin"]), error)
     return json.dumps({"handled": len(entries)})
 )PY";
 
@@ -384,6 +604,9 @@ class BaseHook:
             self.after(param)
 
 
+MethodHook = BaseHook
+
+
 class BasePlugin:
     def __init__(self):
         self.id = ""
@@ -404,7 +627,9 @@ class BasePlugin:
 
     def _eg_setup(self, plugin_id, path, directory, module_name):
         self.id = plugin_id
-        self.name = self.name or module_name
+        self.name = getattr(self, "name", "") or module_name
+        self.__dict__.setdefault("_hooks", [])
+        self.__dict__.setdefault("_cleanups", [])
         self.enabled = True
         self.initialized = True
         self._path = path
@@ -414,25 +639,59 @@ class BasePlugin:
 
     @classmethod
     def _findPluginClass(cls, module):
-        for _, obj in inspect.getmembers(module):
-            if inspect.isclass(obj) and issubclass(obj, cls) and obj is not cls:
-                return obj
+        import sys
+        owner = _eg_runtime.plugin_id()
+        local = bool(owner) and sys.modules.get(owner) is module
+        # The SDK also uses __name__ as the plugin's display title. Depending
+        # on declaration order, the class can carry either the title or ID.
+        names = (module.__name__, owner) if local else (module.__name__,)
+        candidate = None
+        for obj in vars(module).values():
+            if (inspect.isclass(obj) and obj is not cls and obj.__module__ in names
+                    and issubclass(obj, cls) and not inspect.isabstract(obj)
+                    and (candidate is None or issubclass(obj, candidate))):
+                candidate = obj
+        if candidate is not None:
+            return candidate
+        # A file containing only decorated functions needs a host instance
+        # for lifecycle and cleanup. An unrelated Python file is not a plugin.
+        if local and any(entry["plugin"] == owner
+                         and getattr(entry["callback"], "__globals__", None) is vars(module)
+                         for entries in HOOKS.values() for entry in entries):
+            return cls
         return None
 
     def on_plugin_load(self):
         pass
 
+    def _app_event(self, event):
+        try:
+            self.on_app_event(event)
+        except Exception as error:
+            _eg_runtime.log_exception("App event %s of %s" % (event, self.id), error)
+
+    def _invoke_plugin_load(self, paused):
+        self.on_plugin_load()
+        self._desktop_started = True
+        self._app_event(AppEvent.START)
+        if paused:
+            self._app_event(AppEvent.PAUSE)
+
     def _invoke_plugin_unload(self):
         try:
+            if self.__dict__.pop("_desktop_started", False):
+                self._app_event(AppEvent.STOP)
             self.on_plugin_unload()
         finally:
+            self.enabled = self.initialized = False
+            self.__dict__.pop("_desktop_items", None)
+            self.__dict__.pop("_desktop_pages", None)
             while self._cleanups:
                 cleanup = self._cleanups.pop()
                 try:
                     cleanup()
-                except Exception:
-                    import traceback
-                    _eg_runtime.log(traceback.format_exc())
+                except Exception as error:
+                    _eg_runtime.log_exception("Cleanup of %s" % self.id, error)
 
     def on_plugin_unload(self):
         pass
@@ -460,14 +719,15 @@ class BasePlugin:
         if strategy == HookStrategy.CANCEL:
             return CANCEL
         if strategy in (HookStrategy.MODIFY, HookStrategy.MODIFY_FINAL):
-            updated = getattr(result, "params", None)
+            updated = getattr(result, "params", None) or params
             if updated is not None:
-                peer = getattr(updated, "peer", None)
-                if peer is not None:
-                    message.peer_id = int(peer)
+                # The composer owns the destination. Every subsequent hook
+                # must see the same peer and account that the host will use.
                 text = getattr(updated, "message", None)
                 if text is not None:
-                    message.text = text
+                    message.text = str(text)
+                if strategy == HookStrategy.MODIFY_FINAL:
+                    return _eg_runtime.MODIFY_FINAL
                 return message.text
         return None
 
@@ -498,7 +758,14 @@ class BasePlugin:
 
     def set_setting(self, key, value, reload_settings=False):
         import plugin_settings
-        return plugin_settings.set_setting(self.id, key, value)
+        result = plugin_settings.set_setting(self.id, key, value)
+        if reload_settings:
+            self.reload_settings()
+        return result
+
+    def reload_settings(self):
+        if self.__dict__.get("_desktop_pages") and hasattr(_eg_runtime.host(), "reload_settings"):
+            _eg_runtime.host().reload_settings(self.id)
 
     def export_settings(self):
         import plugin_settings
@@ -506,7 +773,10 @@ class BasePlugin:
 
     def import_settings(self, settings, reload_settings=True):
         import plugin_settings
-        return plugin_settings.set_all_settings(self.id, settings)
+        result = plugin_settings.set_all_settings(self.id, settings)
+        if reload_settings:
+            self.reload_settings()
+        return result
 
     def register_cleanup(self, cleanup):
         self._cleanups.append(cleanup)
@@ -526,8 +796,11 @@ class BasePlugin:
     def add_menu_item(self, menu_item_data):
         item = menu_item_data
         if (item.menu_type not in (MenuItemType.MAIN_MENU, MenuItemType.DRAWER_MENU,
-                                   MenuItemType.MESSAGE_CONTEXT_MENU)
-                or not callable(item.on_click) or item.condition is not None):
+                                   MenuItemType.MESSAGE_CONTEXT_MENU, MenuItemType.CHAT_ACTION_MENU,
+                                   MenuItemType.PROFILE_ACTION_MENU)
+                or not callable(item.on_click)
+                or (item.condition is not None and type(item.condition) is not bool
+                    and not callable(item.condition))):
             return None
         text = " ".join(str(item.text or "").split())[:64]
         if not text:
@@ -537,33 +810,167 @@ class BasePlugin:
         key = str(item.item_id or token)
         if len(entries) >= 16 and key not in entries:
             return None
-        entries[key] = (token, item.menu_type, text, int(item.priority or 0), item.on_click)
+        entries[key] = (token, item.menu_type, text, int(item.priority or 0),
+                        item.on_click, item.condition)
         return key
 
     def remove_menu_item(self, item_id):
         return self.__dict__.get("_desktop_items", {}).pop(str(item_id), None) is not None
 
-    def by_utf8xbot_86243(self, message_menu, token, payload):
+    @staticmethod
+    def _invoke_desktop_callback(callback, value):
+        try:
+            inspect.signature(callback).bind(value)
+        except TypeError:
+            return callback()
+        except ValueError:
+            pass
+        return callback(value)
+
+    def _desktop_settings(self, request):
+        import itertools
+        import json
+        data = json.loads(request)
+        action = data.get("action", "open")
+        pages = self.__dict__.setdefault("_desktop_pages", {})
+        if action == "close":
+            pages.pop(data.get("page"), None)
+            return "{}"
+        if action == "open":
+            factory = self.create_settings
+            rows = factory()
+        elif action == "refresh":
+            page = data.get("page")
+            if page not in pages:
+                raise ValueError("This settings page has expired")
+            factory, _ = pages[page]
+            rows = self._invoke_desktop_callback(factory, None)
+        else:
+            _, handlers = pages.get(data.get("page"), (None, {}))
+            token = data.get("token")
+            row, original = handlers.get(token, (None, None))
+            if row is None:
+                raise ValueError("This settings page has expired")
+            if action == "change":
+                value = data.get("value")
+                if row.type == "switch":
+                    valid = type(value) is bool
+                elif row.type == "selector":
+                    valid = type(value) is int and 0 <= value < min(len(row.items), 128)
+                else:
+                    limit = max(1, min(int(getattr(row, "max_length", 4096)), 4096))
+                    valid = row.type in ("input", "edit_text") and isinstance(value, str) and len(value) <= limit
+                if not valid:
+                    raise ValueError("Invalid setting value")
+                current = self.get_setting(row.key, row.default)
+                if type(original) is not type(current) or original != current:
+                    self.reload_settings()
+                    return json.dumps(dict(conflict=True))
+                self.set_setting(row.key, value)
+                handlers[token] = (row, value)
+                callback = getattr(row, "on_change", None)
+                if callable(callback):
+                    try:
+                        self._invoke_desktop_callback(callback, value)
+                    except Exception as error:
+                        # Persistence already succeeded. Never ask the user
+                        # to repeat the write or invoke the handler twice.
+                        _eg_runtime.log_exception("on_change of %s" % self.id, error)
+                        self.reload_settings()
+                        return json.dumps(dict(callbackFailed=True))
+                    stored = self.get_setting(row.key, row.default)
+                    if type(stored) is not type(value) or stored != value:
+                        self.reload_settings()
+                return "{}"
+            if action != "click":
+                raise ValueError("Unknown settings action")
+            factory = getattr(row, "create_sub_fragment", None)
+            if row.type not in ("text", "custom"):
+                raise ValueError("This setting is not clickable")
+            if callable(factory):
+                rows = self._invoke_desktop_callback(factory, None)
+            elif callable(getattr(row, "on_click", None)):
+                self._invoke_desktop_callback(row.on_click, None)
+                return "{}"
+            else:
+                raise ValueError("This setting is not clickable")
+        if action != "refresh":
+            page = str(_eg_runtime._next_order())
+        handlers = {}
+        result = []
+        for row in itertools.islice(rows or (), 128):
+            kind = getattr(row, "type", None)
+            if kind not in ("header", "divider", "switch", "selector", "input", "edit_text", "text", "custom"):
+                continue
+            text = getattr(row, "text", None) or getattr(row, "hint", None) or getattr(row, "key", "")
+            item = dict(type=kind, text=str(text or "")[:256],
+                        subtext=str(getattr(row, "subtext", "") or "")[:1024])
+            value = None
+            if kind in ("switch", "selector", "input", "edit_text"):
+                if not isinstance(row.key, str) or not row.key:
+                    continue
+                value = self.get_setting(row.key, row.default)
+                if kind == "switch":
+                    item["value"] = value if type(value) is bool else bool(row.default)
+                elif kind == "selector":
+                    items = [str(v)[:128] for v in itertools.islice(row.items, 128)]
+                    if not items:
+                        continue
+                    index = value if type(value) is int else int(row.default)
+                    item.update(items=items, value=max(0, min(index, len(items) - 1)))
+                else:
+                    limit = max(1, min(int(getattr(row, "max_length", 4096)), 4096))
+                    item.update(value=str(value or "")[:limit], limit=limit,
+                                multiline=bool(getattr(row, "multiline", False)))
+            elif kind in ("text", "custom"):
+                item["clickable"] = any(callable(getattr(row, k, None))
+                                        for k in ("on_click", "create_sub_fragment"))
+                if kind == "text":
+                    if getattr(row, "red", False):
+                        item["style"] = "red"
+                    elif getattr(row, "accent", False):
+                        item["style"] = "accent"
+                if kind == "custom" and not item["text"]:
+                    item["text"] = "Android · Custom"
+            if kind not in ("header", "divider"):
+                item["token"] = str(_eg_runtime._next_order())
+                handlers[item["token"]] = (row, value)
+            result.append(item)
+        if page not in pages and len(pages) >= 16:
+            pages.pop(next(iter(pages)))
+        pages[page] = (factory, handlers)
+        return json.dumps(dict(page=page, rows=result), ensure_ascii=False)
+
+    def by_utf8xbot_86243(self, menu, token, payload):
         import json
         items = list(self.__dict__.get("_desktop_items", {}).values())
         result = []
-        for serial, kind, text, priority, callback in items:
-            if (kind == MenuItemType.MESSAGE_CONTEXT_MENU) != bool(message_menu):
+        target = {MenuItemType.MESSAGE_CONTEXT_MENU: 1, MenuItemType.CHAT_ACTION_MENU: 2,
+                  MenuItemType.PROFILE_ACTION_MENU: 3}
+        for serial, kind, text, priority, callback, condition in items:
+            if target.get(kind, 0) != menu or (token and token != serial) or condition is False:
                 continue
-            if token == serial:
-                context = json.loads(payload)
+            if token or callable(condition):
+                context = json.loads(payload or "{}")
                 previous = _eg_runtime.plugin_id()
                 try:
                     _eg_runtime.bind_plugin(self.id)
-                    try:
-                        inspect.signature(callback).bind(context)
-                    except TypeError:
-                        callback()
-                    else:
-                        callback(context)
+                    with _eg_runtime.account_scope(
+                            context.get("account"),
+                            context.get("peer_id"),
+                            context.get("topic_root_id")):
+                        if callable(condition):
+                            try:
+                                if not self._invoke_desktop_callback(condition, dict(context)):
+                                    continue
+                            except Exception:
+                                _eg_runtime.log("Menu condition failed for %s" % self.id)
+                                continue
+                        if token:
+                            self._invoke_desktop_callback(callback, context)
+                            return "[]"
                 finally:
                     _eg_runtime.bind_plugin(previous)
-                return "[]"
             result.append([serial, text, priority])
         return json.dumps(result)
 
@@ -740,7 +1147,9 @@ THEME_QUEUE = "themeQueue"
 EXTERNAL_NETWORK_QUEUE = "externalNetworkQueue"
 PLUGINS_QUEUE = "pluginsQueue"
 
-_hook_account = None
+get_selected_account = _eg_runtime.selected_account
+get_hook_account = _eg_runtime.hook_account
+account_scope = _eg_runtime.account_scope
 
 
 class _Unsupported:
@@ -756,47 +1165,22 @@ class _Unsupported:
             "%s.%s is not available on desktop" % (self._name, item))
 
 
-def get_selected_account():
-    return 0
-
-
-def get_hook_account():
-    return _hook_account
-
-
-class _AccountScope:
-    def __init__(self, account):
-        self.account = account
-
-    def __enter__(self):
-        global _hook_account
-        self._previous = _hook_account
-        _hook_account = self.account
-        return self
-
-    def __exit__(self, *args):
-        global _hook_account
-        _hook_account = self._previous
-
-
-def account_scope(account):
-    return _AccountScope(account)
-
-
 def run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0):
-    return fn()
+    if isinstance(queue_name, (float, int)) and not delay:
+        delay = queue_name
+    return _eg_runtime.schedule(fn, delay)
 
 
-def run_on_ui_thread(fn):
-    return fn()
+def run_on_ui_thread(fn, delay=0):
+    return _eg_runtime.schedule(fn, delay)
 
 
 class SendMessageParams:
-    def __init__(self, peer=0, message=None, caption=None, account=0, **kwargs):
+    def __init__(self, peer=None, message=None, caption=None, account=None, **kwargs):
         self.peer = peer
         self.message = message
         self.caption = caption
-        self.account = account
+        self.account = _eg_runtime.current_account() if account is None else account
         self.entities = None
         self.replyToMsg = None
         for key, value in kwargs.items():
@@ -807,23 +1191,27 @@ def send_text(peer, text, *, account=None, parse_mode=None, **kwargs):
     from extera_utils.text_formatting import parse_text
     if parse_mode:
         text = parse_text(text, parse_mode)["message"]
-    return _eg_runtime.send_text_to(peer, text)
+    return _eg_runtime.send_text_to(peer, text, account)
 
 
 def send_message(params, parse_mode=None, *, account=None):
+    if isinstance(params, SendMessageParams):
+        params = vars(params)
     params = params or {}
     peer = params.get("peer")
     text = params.get("message") or params.get("caption") or ""
+    if account is None:
+        account = params.get("account")
     if peer is None:
-        return _eg_runtime.send_text_active(text)
+        return send_to_active_chat(text, account=account, parse_mode=parse_mode)
     return send_text(peer, text, account=account, parse_mode=parse_mode)
 
 
-def send_to_active_chat(text, *, parse_mode=None):
+def send_to_active_chat(text, *, account=None, parse_mode=None):
     from extera_utils.text_formatting import parse_text
     if parse_mode:
         text = parse_text(text, parse_mode)["message"]
-    return _eg_runtime.send_text_active(text)
+    return _eg_runtime.send_text_active(text, account)
 
 
 def _unsupported_media(name):
@@ -905,8 +1293,14 @@ def get_user_config(account=None):
     return _Unsupported("get_user_config")
 
 
+class _DesktopFragment(_Unsupported):
+    def getParentActivity(self):
+        # AlertDialogBuilder accepts an opaque context. Android views stay unavailable.
+        return _Unsupported("get_last_fragment().getParentActivity()")
+
+
 def get_last_fragment():
-    return _Unsupported("get_last_fragment")
+    return _DesktopFragment("get_last_fragment")
 
 
 class AccountClient:
@@ -932,7 +1326,7 @@ class AccountClient:
         return send_message(params, parse_mode, account=self.account)
 
     def send_to_active_chat(self, text, *, parse_mode=None):
-        return send_to_active_chat(text, parse_mode=parse_mode)
+        return send_to_active_chat(text, account=self.account, parse_mode=parse_mode)
 
     def get_account_instance(self):
         return get_account_instance(self.account)
@@ -948,11 +1342,7 @@ class AccountClient:
 
 
 def get_client(account=None):
-    if account is None:
-        account = _hook_account
-    if account is None:
-        account = 0
-    return AccountClient(account)
+    return AccountClient(_eg_runtime.current_account() if account is None else account)
 
 
 class NotificationCenterDelegate:
@@ -1126,12 +1516,22 @@ def log(message):
     _eg_runtime.log(message)
 
 
-def run_on_ui_thread(fn):
-    return fn()
+def run_on_ui_thread(fn, delay=0):
+    return _eg_runtime.schedule(fn, delay)
 
 
 def run_on_queue(fn, delay=0):
-    return fn()
+    return _eg_runtime.schedule(fn, delay)
+
+
+class OnClickListener:
+    def __init__(self, callback):
+        self.callback = callback
+
+    def onClick(self, view):
+        return self.callback(view)
+
+    __call__ = onClick
 
 
 class _Resources:
@@ -1281,7 +1681,7 @@ ALLOWED_KEYS = {
 
 
 def _metadata_statements(source):
-    lines = source.splitlines(keepends=True)
+    lines = io.StringIO(source).readlines()
     indent = 0
     start = None
     line_start = True
@@ -1324,16 +1724,22 @@ def get_metadata(file_path, data=None):
             data = source_file.read(MAX_SOURCE_BYTES + 1)
     if len(data) > MAX_SOURCE_BYTES:
         raise ValueError("Plugin file is too large")
-    source = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    if b"\x00" in data:
+        raise ValueError("Plugin source contains a NUL byte")
+    source = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     for statement in _metadata_statements(source):
         try:
             tree = ast.parse(statement, filename=file_path)
         except (SyntaxError, ValueError, MemoryError, RecursionError):
             continue
         for node in ast.iter_child_nodes(tree):
-            if not isinstance(node, ast.Assign):
+            if isinstance(node, ast.AnnAssign):
+                targets = (node.target,)
+            elif isinstance(node, ast.Assign):
+                targets = node.targets
+            else:
                 continue
-            for target in node.targets:
+            for target in targets:
                 if not isinstance(target, ast.Name) or target.id not in ALLOWED_KEYS:
                     continue
                 key = target.id[2:-2]
@@ -1349,6 +1755,7 @@ def get_metadata(file_path, data=None):
         module = ast.parse(source, filename=file_path)
         imports = set()
         classes = set()
+        methods = {}
         values = {}
         for node in module.body:
             if isinstance(node, ast.ImportFrom):
@@ -1357,6 +1764,8 @@ def get_metadata(file_path, data=None):
                 imports.update(alias.name for alias in node.names)
             elif isinstance(node, ast.ClassDef):
                 classes.add(node.name)
+                if any(isinstance(base, ast.Name) and base.id == "BasePlugin" for base in node.bases):
+                    methods[node.name] = {fn.name for fn in node.body if isinstance(fn, ast.FunctionDef)}
             elif isinstance(node, ast.Assign) and len(node.targets) == 1:
                 key = getattr(node.targets[0], "id", "")
                 if key in ("SPEED_DURATIONS_MS", "TYPE_STYLE_LABELS_RU", "SPEED_LABELS_RU"):
@@ -1369,12 +1778,23 @@ def get_metadata(file_path, data=None):
         durations = values.get("SPEED_DURATIONS_MS")
         styles = values.get("TYPE_STYLE_LABELS_RU")
         if (metadata.get("id") == "type_flow_exteraflow"
-                and {"TypeFlowPlugin", "SmoothTextWatcher"} <= classes
+                and "TypeFlowPlugin" in methods and "SmoothTextWatcher" in classes
                 and isinstance(durations, (list, tuple)) and len(durations) == 7
                 and all(type(value) is int and 40 <= value <= 350 for value in durations)
                 and isinstance(styles, (list, tuple)) and len(styles) == 12
                 and all(isinstance(value, str) and len(value) < 96 for value in styles)):
             metadata["flow"] = json.dumps(dict(durations=durations, styles=styles))
+        elif (metadata.get("id") == "chess_game" and "Game" in classes
+                and {"on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats"}
+                <= methods.get("ChessPlugin", set())):
+            metadata["adapter"] = "chess"
+        elif (metadata.get("id") == "kubicki" and "ActivityResultHook" in classes
+                and {"on_plugin_load", "on_plugin_unload"} <= methods.get("Hybrid3DCubesPlugin", set())):
+            metadata["adapter"] = "cubes"
+        elif (metadata.get("id") == "boykisser_meow" and "_BoykisserInstance" in classes
+                and {"on_plugin_load", "create_settings", "on_send_message_hook"}
+                <= methods.get("BoykisserMeowPlugin", set())):
+            metadata["adapter"] = "pet"
         elif mobile:
             metadata["android"] = ", ".join(mobile[:3])
     if "min_version" in metadata:
@@ -1440,6 +1860,18 @@ def _reset_plugin_logger(plugin_id):
 )PY";
 
 const char kFileUtilsModule[] = R"PY(
+def get_files_dir():
+    import os
+    import _eg_runtime
+    return os.path.join(_eg_runtime.plugin_directory(), "files")
+
+
+def ensure_dir_exists(path):
+    import os
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
 class FilesController:
     class FileInfo:
         def __init__(self, ext="", **kwargs):
@@ -1648,30 +2080,100 @@ class SimpleSettingFactory:
 )PY";
 
 const char kUiAlertModule[] = R"PY(
+import inspect
+import itertools
 import _eg_runtime
+
+
+def _call(listener, *variants):
+    if listener is None:
+        return
+    try:
+        signature = inspect.signature(listener)
+    except (TypeError, ValueError):
+        return listener(*variants[0])
+    for args in variants:
+        try:
+            signature.bind(*args)
+        except TypeError:
+            continue
+        return listener(*args)
+    return listener()
 
 
 class AlertDialogBuilder:
     ALERT_TYPE_MESSAGE = 0
+    BUTTON_POSITIVE = -1
+    BUTTON_NEGATIVE = -2
+    BUTTON_NEUTRAL = -3
 
     def __init__(self, context=None, progress_style=None):
         self.context = context
-        self.title = None
-        self.message = None
+        self.title = self.message = ""
+        self._options = {"cancelable": True}
+        self._buttons = {}
+        self._items = None
+        self._on_dismiss = self._on_cancel = None
 
     def set_title(self, title):
-        self.title = title
+        self.title = str(title or "")[:256]
         return self
 
     def set_message(self, message):
-        self.message = message
+        self.message = str(message or "")[:8192]
+        return self
+
+    def _button(self, name, code, text, callback):
+        self._options[name] = str(text or "")[:64]
+        self._buttons[code] = callback
+        return self
+
+    def set_positive_button(self, text, listener=None):
+        return self._button("positive", self.BUTTON_POSITIVE, text, listener)
+
+    def set_negative_button(self, text, listener=None):
+        return self._button("negative", self.BUTTON_NEGATIVE, text, listener)
+
+    def set_neutral_button(self, text, listener=None):
+        return self._button("neutral", self.BUTTON_NEUTRAL, text, listener)
+
+    def set_items(self, items, listener=None):
+        self._options["items"] = [str(item)[:256] for item in itertools.islice(items, 128)]
+        self._items = listener
+        return self
+
+    def set_cancelable(self, cancelable):
+        self._options["cancelable"] = bool(cancelable)
+        return self
+
+    def set_on_dismiss_listener(self, listener):
+        self._on_dismiss = listener
+        return self
+
+    def set_on_cancel_listener(self, listener):
+        self._on_cancel = listener
+        return self
+
+    def create(self):
         return self
 
     def show(self):
-        _eg_runtime.log(
-            "AlertDialogBuilder is not available on desktop: %s"
-            % (self.message or self.title or ""))
-        return None
+        options = dict(self._options, title=self.title, message=self.message)
+        return self if _eg_runtime.show_alert(self, options) else None
+
+    def dismiss(self):
+        _eg_runtime.dismiss_alert(self)
+
+    def _finish(self, choice):
+        try:
+            if choice == -4 and not self._dismissed:
+                _call(self._on_cancel, (self,))
+            elif choice in self._buttons:
+                _call(self._buttons[choice], (self, choice), (self,))
+            elif 0 <= choice < len(self._options.get("items", ())):
+                _call(self._items, (self, choice), (choice,))
+        finally:
+            _call(self._on_dismiss, (self,))
 
     def __getattr__(self, name):
         if name.startswith("_"):

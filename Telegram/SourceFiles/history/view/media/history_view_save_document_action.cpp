@@ -49,8 +49,7 @@ void AddSaveDocumentAction(
 	const auto inProfile = savedMusic->has(document);
 	const auto &ripple = st::defaultDropdownMenu.menu.ripple;
 	const auto duration = ripple.hideDuration;
-	if (document->filename().endsWith(u".plugin"_q, Qt::CaseInsensitive)
-		&& document->size > 0 && document->size <= 64 * 1024 * 1024
+	if (Plugins::IsPluginDocument(document->filename(), document->size)
 		&& !document->forbidsFileSave() && !item->isSending() && Plugins::PythonAvailable()) {
 		const auto open = Fn<void()>(crl::guard(controller, [=] {
 			const auto path = document->filepath(true);

@@ -1,73 +1,238 @@
+"""Run with python3 Telegram/Tests/plugin_metadata_test.py [plugin-folder | type_flow_exteraflow.plugin].
+
+Only the project's embedded shims execute. All plugin fixtures are parsed as data.
+"""
+
+import argparse
 import json
 import sys
 import tempfile
-import types
+import tokenize
+import unittest
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
 
-source = (Path(__file__).resolve().parents[1] / "SourceFiles/plugins/plugin_pyshims.cpp").read_text()
-parser = source.split('const char kExteraUtilsMetadataParserModule[] = R"PY(')[1].split(')PY"')[0]
-scope = {}
-exec(parser, scope)
-read = scope["get_metadata"]
-with tempfile.TemporaryDirectory() as directory:
-    path = Path(directory) / "example.plugin"
-    path.write_text('from android.animation import Animator\nraise RuntimeError("no execution")\n')
-    assert read(path)["android"] == "android.animation"
-    path.write_text('from android_utils import run_on_ui_thread\n__id__ = "demo"\n')
-    assert read(path) == {"id": "demo"}
-    preview = path.read_bytes().replace(b"\n", b"\r\n")
-    path.write_text('__id__ = "other"\n')
-    assert read(path, preview) == {"id": "demo"}
-    assert read(path) == {"id": "other"}
-    path.write_text('from android.animation import Animator\n__id__ = "type_flow_exteraflow"\n')
-    assert "flow" not in read(path)
-    path.write_text(path.read_text() + """
-class TypeFlowPlugin(BasePlugin): pass
-class SmoothTextWatcher: pass
-SPEED_DURATIONS_MS = (45, 65, 85, 110, 150, 200, 270)
-TYPE_STYLE_LABELS_RU = ["a","b","c","d","e","f","g","h","i","j","k","l"]
-raise RuntimeError("no execution")
-""")
-    assert len(json.loads(read(path)["flow"])["styles"]) == 12
-runtime = types.ModuleType("_eg_runtime")
-sys.modules["_eg_runtime"] = runtime
-exec(source.split('const char kRuntimeModule[] = R"PY(')[1].split(')PY"')[0], vars(runtime))
-api = types.ModuleType("base_plugin")
-exec(source.split('const char kBasePluginModule[] = R"PY(')[1].split(')PY"')[0], vars(api))
-plugin = api.BasePlugin()
-plugin.id = "demo"
-events = []
-runtime.bind_plugin("previous")
-runtime.register_hook("message_incoming", lambda message: events.append(runtime.plugin_id()), plugin="demo")
-runtime.register_hook("message_incoming", lambda message: events.append(runtime.plugin_id()), plugin="second")
-runtime.dispatch("message_incoming", "{}")
-assert events == ["demo", "second"] and runtime.plugin_id() == "previous"
-runtime.unregister_hooks("demo")
-runtime.dispatch("message_incoming", "{}")
-assert events == ["demo", "second", "second"] and runtime.plugin_id() == "previous"
-runtime.unregister_hooks("second")
-assert not runtime.hooks("message_incoming")
-events.clear()
-item = api.MenuItemData(api.MenuItemType.MESSAGE_CONTEXT_MENU, "Demo", events.append, "demo", priority=3)
-assert plugin.add_menu_item(item) == "demo"
-listing = json.loads(plugin.by_utf8xbot_86243(1, "", ""))
-assert len(listing) == 1 and listing[0][1:] == ["Demo", 3]
-assert plugin.by_utf8xbot_86243(0, "", "") == "[]"
-token = listing[0][0]
-plugin.by_utf8xbot_86243(1, token, '{"text":"test"}')
-assert events == [{"text": "test"}] and runtime.plugin_id() == "previous"
-assert plugin.remove_menu_item("demo")
-plugin.by_utf8xbot_86243(1, token, "{}")
-assert len(events) == 1
-assert plugin.add_menu_item(api.MenuItemData(api.MenuItemType.DRAWER_MENU, "Start", lambda: events.append(runtime.plugin_id())))
-drawer = json.loads(plugin.by_utf8xbot_86243(0, "", ""))
-plugin.by_utf8xbot_86243(0, drawer[0][0], "{}")
-assert events[-1] == "demo" and runtime.plugin_id() == "previous"
-assert plugin.add_menu_item(api.MenuItemData(api.MenuItemType.MAIN_MENU, "Hidden", events.append, condition="unsupported")) is None
 
-if len(sys.argv) > 1:
-    metadata = read(sys.argv[1])
-    assert metadata["id"] == "type_flow_exteraflow"
-    profile = json.loads(metadata["flow"])
-    assert len(profile["styles"]) == 12
-    assert profile["durations"] == [45, 65, 85, 110, 150, 200, 270]
+SHIMS = Path(__file__).resolve().parents[1] / "SourceFiles/plugins/plugin_pyshims.cpp"
+SOURCE = SHIMS.read_text(encoding="utf-8")
+
+
+def shim(name, symbol):
+    start = f'const char k{symbol}Module[] = R"PY('
+    source = SOURCE.split(start, 1)[1].split(')PY";', 1)[0]
+    module = ModuleType(name)
+    exec(compile(source, f"{SHIMS}:{name}", "exec"), vars(module))
+    return module
+
+
+PARSER = shim("extera_utils.metadata_parser", "ExteraUtilsMetadataParser")
+read = PARSER.get_metadata
+FLOW = "type_flow_exteraflow"
+DURATIONS = [45, 65, 85, 110, 150, 200, 270]
+STYLES = list("abcdefghijkl")
+PROFILES = {
+    FLOW: ("flow", "TypeFlowPlugin", "SmoothTextWatcher", ()),
+    "chess_game": ("chess", "ChessPlugin", "Game", (
+        "on_plugin_load", "on_send_message_hook", "_open_game", "_load_game", "_stats")),
+    "kubicki": ("cubes", "Hybrid3DCubesPlugin", "ActivityResultHook", (
+        "on_plugin_load", "on_plugin_unload")),
+    "boykisser_meow": ("pet", "BoykisserMeowPlugin", "_BoykisserInstance", (
+        "on_plugin_load", "create_settings", "on_send_message_hook")),
+}
+
+
+def sample(owner):
+    _, plugin, helper, methods = PROFILES[owner]
+    source = (
+        'raise AssertionError("Plugin executed during metadata preview")\n'
+        'from android.animation import Animator\n'
+        f'__id__ = {owner!r}\n'
+        f'class {helper}: pass\n'
+        f'class {plugin}(BasePlugin):\n    pass\n'
+    )
+    for method in methods:
+        source += f"    def {method}(self): pass\n"
+    if owner == FLOW:
+        source += f"SPEED_DURATIONS_MS = {tuple(DURATIONS)!r}\nTYPE_STYLE_LABELS_RU = {STYLES!r}\n"
+    return source
+
+
+class PluginMetadataTest(unittest.TestCase):
+    fixture = None
+
+    def assertProfile(self, owner, metadata):
+        self.assertEqual(metadata["id"], owner)
+        self.assertNotIn("android", metadata)
+        if owner == FLOW:
+            self.assertNotIn("adapter", metadata)
+            profile = json.loads(metadata["flow"])
+            self.assertEqual(profile["durations"], DURATIONS)
+            self.assertEqual(len(profile["styles"]), 12)
+        else:
+            self.assertNotIn("flow", metadata)
+            self.assertEqual(metadata["adapter"], PROFILES[owner][0])
+
+    def test_profiles(self):
+        for owner in PROFILES:
+            with self.subTest(synthetic=owner):
+                self.assertProfile(owner, read("unrelated.plugin", sample(owner).encode()))
+        if self.fixture is not None:
+            if self.fixture.is_dir():
+                fixtures = {owner: self.fixture / f"{owner}.plugin" for owner in PROFILES}
+            else:
+                fixtures = {FLOW: self.fixture}
+            for owner, path in fixtures.items():
+                with self.subTest(file=path):
+                    self.assertProfile(owner, read(path))
+
+    def test_similar_plugins_are_not_adapters(self):
+        for owner, (_, plugin, helper, methods) in PROFILES.items():
+            source = sample(owner)
+            cases = {
+                "other id": source.replace(repr(owner), '"other"'),
+                "other class": source.replace(f"class {plugin}(", "class OtherPlugin("),
+                "wrong base": source.replace("(BasePlugin)", "(OtherBase)"),
+                "missing helper": source.replace(f"class {helper}:", "class OtherHelper:"),
+                "id only": f'__id__ = {owner!r}\nfrom android.animation import Animator\n',
+            }
+            for method in methods:
+                cases[method] = source.replace(f"def {method}(", "def other(")
+            for case, text in cases.items():
+                with self.subTest(owner=owner, mismatch=case):
+                    metadata = read(f"{owner}.py", text.encode())
+                    self.assertNotIn("adapter", metadata)
+                    self.assertNotIn("flow", metadata)
+                    self.assertEqual(metadata["android"], "android.animation")
+
+    def test_plain_python_lookalikes(self):
+        for owner, (_, plugin, helper, _) in PROFILES.items():
+            with self.subTest(owner=owner):
+                source = sample(owner).replace("from android.animation import Animator", "")
+                source = source.replace(f"class {helper}:", "class OtherHelper:")
+                source += f'# class {helper}: pass\n'
+                source += f'documentation = "class {helper}: pass"\n'
+                source += f'__name__ = {plugin!r}\n'
+                self.assertEqual(read(f"{owner}.py", source.encode()), {
+                    "id": owner, "name": plugin,
+                })
+
+    def test_flow_skips_invalid_presets(self):
+        for durations, styles in [
+            (DURATIONS[:-1], STYLES),
+            ([39] + DURATIONS[1:], STYLES),
+            (DURATIONS[:-1] + [351], STYLES),
+            (DURATIONS, STYLES[:-1]),
+            (DURATIONS, STYLES[:-1] + ["x" * 96]),
+            (DURATIONS, STYLES[:-1] + [None]),
+        ]:
+            with self.subTest(durations=durations, styles=styles):
+                text = sample(FLOW).replace(repr(tuple(DURATIONS)), repr(durations))
+                text = text.replace(repr(STYLES), repr(styles))
+                self.assertNotIn("flow", read("other.py", text.encode()))
+
+    def test_python_source_and_preview_do_not_execute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.py"
+            marker = path.with_suffix(".executed")
+            source = (
+                f'__author__ = open({str(marker)!r}, "w").close()\n'
+                'raise RuntimeError("no execution")\n'
+                'from android_utils import run_on_ui_thread\n'
+                '__id__ = "demo"\n'
+                '__name__ = "Пример"\n'
+                '__requirements__ = ["one", "two"]\n'
+                '__min_version__ = "1.0"\n'
+                '__adapter__ = "chess"\n__flow__ = "{}"\n'
+                'class Other:\n    __id__ = "nested"\n'
+            )
+            expected = dict(id="demo", name="Пример", requirements="one,two", app_version=">=1.0")
+            preview = source.replace("\n", "\r\n").encode("utf-8-sig")
+            path.write_bytes(preview)
+            self.assertEqual(read(path), expected)
+            path.write_bytes(b'__id__ = "other"\r__version__ = "1"')
+            self.assertEqual(read(path, preview), expected)
+            self.assertEqual(read(path), {"id": "other", "version": "1"})
+            self.assertFalse(marker.exists())
+
+    def test_unicode_and_annotated_metadata(self):
+        data = (
+            '__description__ = "Первая\u2028вторая"\n'
+            '__id__: str = "typed"\n'
+            '__name__: str = "Название"\n'
+            '__category__: list[str] = ["fun", "chats"]\n'
+            '__author__: str\n'
+            '__version__: str = compute_version()\n'
+        )
+        self.assertEqual(read("example.py", data.encode()), {
+            "description": "Первая\u2028вторая", "id": "typed",
+            "name": "Название", "category": "fun,chats",
+        })
+
+    def test_parse_errors_and_limits(self):
+        for data, error in [
+            (b'__id__ = "demo"\x00', ValueError),
+            (b'__id__ = "\xff"', UnicodeDecodeError),
+            (b'__id__ = "demo"\nnot valid syntax', SyntaxError),
+            (b'__id__ = [', tokenize.TokenError),
+        ]:
+            with self.subTest(data=data), self.assertRaises(error):
+                read("malformed.py", data)
+        with patch.object(PARSER, "MAX_SOURCE_BYTES", 64):
+            with self.assertRaisesRegex(ValueError, "too large"):
+                read("oversized.plugin", b" " * 65)
+        long_value = "x" * PARSER.MAX_STATEMENT_CHARS
+        text = f'__description__ = "{long_value}"\n__id__ = "demo"\n'
+        self.assertEqual(read("example.py", text.encode()), {"id": "demo"})
+
+    @patch.dict(sys.modules)
+    def test_runtime_hooks_and_menus(self):
+        runtime = sys.modules["_eg_runtime"] = shim("_eg_runtime", "Runtime")
+        api = shim("base_plugin", "BasePlugin")
+        plugin = api.BasePlugin()
+        plugin.id = "demo"
+        events = []
+        runtime.bind_plugin("previous")
+        for owner in ("demo", "second"):
+            runtime.register_hook(
+                "message_incoming", lambda message: events.append(runtime.plugin_id()), plugin=owner)
+        runtime.dispatch("message_incoming", "{}")
+        self.assertEqual(events, ["demo", "second"])
+        self.assertEqual(runtime.plugin_id(), "previous")
+        runtime.unregister_hooks("demo")
+        runtime.dispatch("message_incoming", "{}")
+        self.assertEqual(events, ["demo", "second", "second"])
+        self.assertEqual(runtime.plugin_id(), "previous")
+        runtime.unregister_hooks("second")
+        self.assertFalse(runtime.hooks("message_incoming"))
+        events.clear()
+        kind = api.MenuItemType
+        item = api.MenuItemData(kind.MESSAGE_CONTEXT_MENU, "Demo", events.append, "demo", priority=3)
+        self.assertEqual(plugin.add_menu_item(item), "demo")
+        menu = plugin.by_utf8xbot_86243
+        listing = json.loads(menu(1, "", ""))
+        self.assertEqual(len(listing), 1)
+        self.assertEqual(listing[0][1:], ["Demo", 3])
+        self.assertEqual(menu(0, "", ""), "[]")
+        token = listing[0][0]
+        menu(1, token, '{"text":"test"}')
+        self.assertEqual(events, [{"text": "test"}])
+        self.assertEqual(runtime.plugin_id(), "previous")
+        self.assertTrue(plugin.remove_menu_item("demo"))
+        menu(1, token, "{}")
+        self.assertEqual(len(events), 1)
+        self.assertTrue(plugin.add_menu_item(api.MenuItemData(
+            kind.DRAWER_MENU, "Start", lambda: events.append(runtime.plugin_id()))))
+        drawer = json.loads(menu(0, "", ""))
+        menu(0, drawer[0][0], "{}")
+        self.assertEqual(events[-1], "demo")
+        self.assertEqual(runtime.plugin_id(), "previous")
+        self.assertIsNone(plugin.add_menu_item(api.MenuItemData(
+            kind.MAIN_MENU, "Hidden", events.append, condition="unsupported")))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", type=Path, nargs="?", help="Plugin directory or Type Flow file")
+    PluginMetadataTest.fixture = parser.parse_args().fixture
+    unittest.main(argv=sys.argv[:1], verbosity=2)

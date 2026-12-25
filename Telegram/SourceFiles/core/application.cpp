@@ -286,6 +286,7 @@ Application::~Application() {
 		Local::writeSettings();
 	}
 
+	Plugins::Finish();
 	_windowStack.clear();
 	setLastActiveWindow(nullptr);
 	_windowInSettings = _lastActivePrimaryWindow = nullptr;
@@ -324,7 +325,6 @@ Application::~Application() {
 	Media::Player::finish(_audio.get());
 	style::StopManager();
 
-	Plugins::Finish();
 	EnhancedSettings::Finish();
 	Instance = nullptr;
 }
@@ -332,7 +332,6 @@ Application::~Application() {
 void Application::run() {
 	Custom::SelfDefense::Start();
 	EnhancedSettings::Start();
-	Plugins::Start();
 	// Depends on OpenSSL on macOS, so on ThirdParty::start().
 	// Depends on notifications settings.
 	_notifications = std::make_unique<Window::Notifications::System>();
@@ -466,6 +465,8 @@ void Application::run() {
 
 	DEBUG_LOG(("Application Info: showing."));
 	_lastActivePrimaryWindow->finishFirstShow();
+	// Plugins can request a window or the active account from on_plugin_load.
+	Plugins::Start();
 
 	if (!_lastActivePrimaryWindow->locked() && cStartToSettings()) {
 		_lastActivePrimaryWindow->showSettings();

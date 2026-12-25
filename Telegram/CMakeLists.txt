@@ -42,6 +42,19 @@ if (TDESKTOP_PLUGINS_PYTHON)
     endif()
     target_compile_definitions(Telegram PRIVATE TDESKTOP_USE_PYTHON_PLUGINS)
     target_link_libraries(Telegram PRIVATE Python3::Python)
+    target_sources(Telegram PRIVATE
+        SourceFiles/plugins/components/chess.cpp
+        SourceFiles/plugins/components/chess.h
+        SourceFiles/plugins/components/chess_bridge.h
+        SourceFiles/plugins/components/corner_pet.cpp
+        SourceFiles/plugins/components/corner_pet.h
+        SourceFiles/plugins/components/cubes.cpp
+        SourceFiles/plugins/components/cubes.h
+        SourceFiles/plugins/components/plugin_alert.cpp
+        SourceFiles/plugins/components/plugin_alert.h
+        SourceFiles/plugins/components/python_embed.cpp
+        SourceFiles/plugins/components/python_embed.h
+    )
 
     set(tdesktop_python_runtime "${Python3_RUNTIME_LIBRARY}")
     if (NOT tdesktop_python_runtime AND Python3_LIBRARIES)
@@ -741,8 +754,12 @@ PRIVATE
     plugins/plugin_anti_ad.h
     plugins/plugin_manager.cpp
     plugins/plugin_manager.h
+    plugins/components/message_events.h
     plugins/components/plugin_files.h
     plugins/components/type_flow.h
+    plugins/components/type_flow_presets.h
+    plugins/components/type_flow_settings.h
+    plugins/components/python_settings.h
     plugins/components/library.h
     plugins/components/type_flow.cpp
     plugins/plugin_pyshims.cpp

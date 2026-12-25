@@ -1,14 +1,147 @@
 #include "custom/components/frost.h"
 #include "plugins/components/type_flow.h"
 
+#include <QtCore/QEventLoop>
 #include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QTimer>
+#include <QtGui/QColor>
+#include <QtGui/QInputMethodEvent>
 #include <QtGui/QKeyEvent>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QTextEdit>
+#include <algorithm>
 #include <cassert>
+#include <utility>
+
+#include "plugins/components/type_flow_presets.h"
+
+namespace {
+
+void TestFlowStyleChanges() {
+	using namespace Plugins::Flow;
+	const auto symbols = QStringLiteral("particle_custom_symbols");
+	const auto color = QStringLiteral("cursor_custom_hex");
+	const auto hint = QStringLiteral("hint_custom_text");
+	const auto preset = QStringLiteral("hint_preset");
+	const auto enabled = QStringLiteral("hint_enabled");
+	const auto custom = FlowPresets::CustomSelection(hint, QStringLiteral("Скажи привет"));
+	assert(custom.size() == 2 && custom.value(preset).toInt(-1) == 0 && custom.value(enabled).toBool());
+	assert(FlowPresets::CustomSelection(hint, QStringLiteral("  ")).isEmpty());
+	assert(FlowPresets::CustomSelection(symbols, QStringLiteral("☀️🌙"))
+		.value(QStringLiteral("particle_type")).toInt() == 8);
+	assert(FlowPresets::CustomSelection(color, QStringLiteral("00E5FF"))
+		.value(QStringLiteral("cursor_color")).toInt() == 10);
+	assert(FlowPresets::CursorColor(QStringLiteral(" 00E5FF ")) == QStringLiteral("#00E5FF"));
+	assert(FlowPresets::CursorColor(QStringLiteral("#abc")) == QStringLiteral("#abc"));
+	assert(FlowPresets::CursorColor(QStringLiteral("red")) == QStringLiteral("red"));
+	assert(!QColor(FlowPresets::CursorColor(QStringLiteral("hello!"))).isValid());
+	const auto settings = FlowPresets::Snapshot({
+		{ symbols, QStringLiteral("✦ ☀") }, { color, QStringLiteral("AABBCC") },
+		{ hint, QStringLiteral("Тихо") }, { enabled, false }, { preset, 4 },
+		{ QStringLiteral("type_style"), 11 }, { QStringLiteral("particle_type"), 8 },
+		{ QStringLiteral("cursor_color"), 10 },
+	});
+	assert(settings.value(color).toString() == QStringLiteral("#AABBCC"));
+	assert(settings.value(preset).toInt() == 4 && !settings.value(enabled).toBool());
+	for (const auto mix : { StyleMix::All, StyleMix::Particles, StyleMix::Cursor }) {
+		auto current = settings;
+		for (auto i = 0; i != 24; ++i) {
+			const auto changes = RandomStyles(current, mix);
+			const auto check = [&](const char *key, int count, StyleMix group) {
+				const auto name = QString::fromLatin1(key);
+				if (group != mix && mix != StyleMix::All) {
+					assert(!changes.contains(name));
+					return;
+				}
+				const auto next = changes.value(name).toInt(-1);
+				assert(next >= 0 && next < count && next != current.value(name).toInt());
+			};
+			check("type_style", 11, StyleMix::All);
+			check("delete_style", 6, StyleMix::All);
+			check("particle_type", 8, StyleMix::Particles);
+			check("particle_move", 4, StyleMix::Particles);
+			check("particle_color", 3, StyleMix::Particles);
+			check("cursor_style", 10, StyleMix::Cursor);
+			check("cursor_color", 10, StyleMix::Cursor);
+			assert(changes.size() == (mix == StyleMix::All ? 7 : mix == StyleMix::Cursor ? 2 : 3));
+			current = changes;
+		}
+	}
+}
+
+void TestFlowPresets() {
+	const auto key = QStringLiteral("user_presets_v1_json");
+	const auto other = QStringLiteral("unrelated");
+	const auto data = QStringLiteral("data");
+	const auto name = QStringLiteral("name");
+	const auto icon = QStringLiteral("icon");
+	const auto hint = QStringLiteral("hint_custom_text");
+	const auto color = QStringLiteral("cursor_custom_hex");
+	const auto count = QStringLiteral("particle_count");
+	const auto style = QStringLiteral("type_style");
+	auto settings = QJsonObject{
+		{ other, 123 }, { key, QStringLiteral("{broken") },
+		{ hint, QStringLiteral("Тест 🌙") },
+		{ QStringLiteral("hint_enabled"), true },
+		{ QStringLiteral("hint_preset"), 0 },
+		{ color, QStringLiteral(" #69B9F7 ") }, { count, 5 }, { style, 11 },
+	};
+	auto presets = FlowPresets::Read(settings);
+	assert(presets.size() == 5);
+	for (const auto &entry : std::as_const(presets)) assert(entry.isNull());
+	const auto first = FlowPresets::Entry(0, QStringLiteral("  Вечер  "), QStringLiteral("🌙"), settings);
+	presets.replace(0, first);
+	presets.replace(4, FlowPresets::Entry(4, {}, {}, settings));
+	FlowPresets::Write(settings, presets);
+	assert(settings.value(key).isString() && settings.value(other).toInt() == 123);
+	assert(QJsonDocument::fromJson(settings.value(key).toString().toUtf8()).array() == presets);
+	const auto loaded = FlowPresets::Read(settings);
+	assert(loaded == presets && loaded.at(0).toObject().value(name) == QStringLiteral("Вечер"));
+	assert(loaded.at(0).toObject().value(icon) == QStringLiteral("🌙"));
+	assert(loaded.at(4).toObject().value(name) == QStringLiteral("Мой стиль #5"));
+	const auto captured = loaded.at(0).toObject().value(data).toObject();
+	assert(captured.size() == 21 && !captured.contains(other) && !captured.contains(key));
+	assert(captured.value(color) == QStringLiteral("#69B9F7"));
+	assert(captured.value(style).toInt() == 11 && captured.value(count).toInt() == 5);
+	Plugins::Flow::by_utf8xbot_82402({ { QStringLiteral("active"), true } }, captured);
+	assert(Plugins::Flow::by_utf8xbot_82403() == settings.value(hint).toString());
+	Plugins::Flow::by_utf8xbot_82402({}, {});
+	presets.replace(0, FlowPresets::Entry(0, {}, {}, {}));
+	presets.replace(4, QJsonValue::Null);
+	FlowPresets::Write(settings, presets);
+	assert(FlowPresets::Read(settings) == presets);
+	assert(presets.at(0).toObject().value(data).toObject().value(count).toInt() == 1);
+	assert(presets.at(4).isNull() && settings.value(count).toInt() == 5);
+
+	const auto oversized = QString(79, QChar(u'я')) + QStringLiteral("🚀");
+	const auto bad = QJsonObject{
+		{ name, oversized }, { icon, QStringLiteral("unknown") },
+		{ data, QJsonObject{
+			{ count, -100 }, { style, 123 }, { other, 12 }, { hint, oversized },
+			{ color, QStringLiteral("bad color") }, { QStringLiteral("type_enabled"), 0 },
+		} },
+	};
+	const auto malformed = QJsonArray{ 42, QJsonObject{ { data, true } }, bad,
+		QJsonValue::Null, QJsonValue::Null, first };
+	settings.insert(key, QString::fromUtf8(QJsonDocument(malformed).toJson()));
+	const auto safe = FlowPresets::Read(settings);
+	assert(safe.size() == 5 && safe.at(0).isNull() && safe.at(1).isNull());
+	const auto fixed = safe.at(2).toObject();
+	assert(fixed.value(name).toString().size() == 28 && fixed.value(icon) == QStringLiteral("★"));
+	const auto options = fixed.value(data).toObject();
+	assert(!options.contains(other) && options.value(hint).toString() == oversized.left(79));
+	assert(options.value(count).toInt() == 1 && options.value(style).toInt() == 11);
+	assert(options.value(color) == QStringLiteral("#00E5FF"));
+	assert(options.value(QStringLiteral("type_enabled")).toBool());
+}
+
+} // namespace
 
 int main(int argc, char **argv) {
 	auto app = QApplication(argc, argv);
+	TestFlowStyleChanges();
+	TestFlowPresets();
 	using namespace Custom::Frost;
 	for (auto size : { QSize(1, 1), QSize(1, 30), QSize(18, 7), QSize(288, 180) }) {
 		auto uniform = QImage(size, QImage::Format_ARGB32_Premultiplied);
@@ -171,13 +304,18 @@ int main(int argc, char **argv) {
 		auto field = QTextEdit();
 		field.show();
 		field.setFocus();
+		field.setCursorWidth(2);
 		for (auto i = 0; i != 10 && !field.hasFocus(); ++i) app.processEvents();
 		assert(field.hasFocus());
 		app.processEvents();
 		auto reduced = false;
 		by_utf8xbot_82401(&field, [&] { return reduced; });
+		by_utf8xbot_82401(&field, [&] { return reduced; });
+		assert(field.viewport()->findChildren<QWidget*>().size() == 1);
 		const auto overlay = field.viewport()->findChild<QWidget*>();
 		assert(overlay && overlay->isHidden());
+		const auto timer = overlay->findChild<QTimer*>();
+		assert(timer && !timer->isActive());
 		const auto key = [&](int code, QString text) {
 			auto event = QKeyEvent(QEvent::KeyPress, code, Qt::NoModifier, text);
 			app.sendEvent(&field, &event);
@@ -200,7 +338,113 @@ int main(int argc, char **argv) {
 		assert(field.toPlainText() == QString(12, QChar(u'а')));
 		key(Qt::Key_Backspace, {});
 		assert(field.toPlainText().size() == 11);
+		for (auto style = 0; style != 6; ++style) {
+			by_utf8xbot_82402(profile, {
+				{ QStringLiteral("cursor_enabled"), false },
+				{ QStringLiteral("type_enabled"), false },
+				{ QStringLiteral("delete_style"), style },
+			});
+			assert(field.cursorWidth() == 2);
+			key(Qt::Key_A, QStringLiteral("а"));
+			assert(overlay->isHidden());
+			key(Qt::Key_Backspace, {});
+			assert(overlay->isVisible() && timer->isActive());
+			field.grab();
+		}
+		for (auto type = 0; type != 9; ++type) {
+			const auto trigger = type % 3;
+			const auto settings = QJsonObject{
+				{ QStringLiteral("type_enabled"), false },
+				{ QStringLiteral("cursor_enabled"), false },
+				{ QStringLiteral("delete_enabled"), false },
+				{ QStringLiteral("particles_enabled"), true },
+				{ QStringLiteral("particle_trigger"), trigger },
+				{ QStringLiteral("particle_type"), type },
+				{ QStringLiteral("particle_move"), type % 4 },
+				{ QStringLiteral("particle_color"), type % 3 },
+				{ QStringLiteral("particle_count"), 999 },
+				{ QStringLiteral("particle_custom_symbols"), QStringLiteral("❄ 👨‍👩‍👦") },
+			};
+			by_utf8xbot_82402(profile, settings);
+			key(Qt::Key_B, QStringLiteral("б"));
+			assert(overlay->isVisible() == (trigger != 2));
+			field.grab();
+			by_utf8xbot_82402(profile, settings);
+			key(Qt::Key_Backspace, {});
+			assert(overlay->isVisible() == (trigger != 0));
+			field.grab();
+		}
+		for (auto style = 0; style != 11; ++style) {
+			by_utf8xbot_82402(profile, {
+				{ QStringLiteral("type_enabled"), false },
+				{ QStringLiteral("cursor_style"), style % 10 },
+				{ QStringLiteral("cursor_color"), style },
+				{ QStringLiteral("cursor_custom_hex"), QStringLiteral("#ee4455") },
+				{ QStringLiteral("cursor_trail"), bool(style % 2) },
+				{ QStringLiteral("cursor_blink"), false },
+			});
+			key(Qt::Key_B, QStringLiteral("б"));
+			assert(overlay->isVisible() && timer->isActive());
+			assert(field.cursorWidth() == 0);
+			field.grab();
+		}
+		const auto settle = [] {
+			auto loop = QEventLoop();
+			QTimer::singleShot(520, &loop, &QEventLoop::quit);
+			loop.exec();
+		};
+		settle();
+		assert(!timer->isActive());
+		field.selectAll();
+		assert(field.cursorWidth() == 2 && overlay->isHidden());
+		by_utf8xbot_82402(profile, {
+			{ QStringLiteral("cursor_enabled"), false },
+			{ QStringLiteral("hint_enabled"), true },
+			{ QStringLiteral("hint_preset"), 3 },
+			{ QStringLiteral("particles_enabled"), true },
+		});
+		assert(by_utf8xbot_82403() == HintPresets().at(3));
+		field.clear();
+		auto preedit = QInputMethodEvent(QStringLiteral("te"), {});
+		app.sendEvent(&field, &preedit);
+		app.processEvents();
+		assert(overlay->isHidden());
+		auto commit = QInputMethodEvent();
+		const auto message = QStringLiteral("тест 👨‍👩‍👦");
+		commit.setCommitString(message);
+		app.sendEvent(&field, &commit);
+		app.processEvents();
+		assert(field.toPlainText() == message && overlay->isVisible());
+		field.selectAll();
+		key(Qt::Key_Backspace, {});
+		assert(overlay->isVisible() && field.toPlainText().isEmpty());
+		settle();
+		assert(overlay->isHidden() && !timer->isActive());
+		by_utf8xbot_82402(profile, {
+			{ QStringLiteral("cursor_enabled"), false },
+			{ QStringLiteral("type_enabled"), false },
+			{ QStringLiteral("particles_enabled"), true },
+			{ QStringLiteral("particle_custom_symbols"), QStringLiteral("👨‍👩‍👦✦★") },
+		});
+		key(Qt::Key_A, QString(80, QChar(u'а')));
+		assert(overlay->isHidden());
+		key(Qt::Key_A, QStringLiteral("а"));
+		assert(overlay->isVisible());
+		field.grab();
+		by_utf8xbot_82402(profile, {
+			{ QStringLiteral("hint_enabled"), false },
+			{ QStringLiteral("hint_custom_text"), QStringLiteral("Скрыто") },
+		});
+		assert(by_utf8xbot_82403().isEmpty());
+		key(Qt::Key_A, QStringLiteral("а"));
+		assert(field.cursorWidth() == 0);
+		field.resize(field.width() + 75, field.height());
+		app.processEvents();
+		assert(field.cursorWidth() == 2 && overlay->isHidden());
+		key(Qt::Key_A, QStringLiteral("а"));
+		assert(field.cursorWidth() == 0);
 		by_utf8xbot_82402({}, {});
+		assert(field.cursorWidth() == 2 && !timer->isActive());
 		assert(overlay->isHidden() && by_utf8xbot_82403().isEmpty());
 		by_utf8xbot_82402(profile, {});
 		reduced = true;

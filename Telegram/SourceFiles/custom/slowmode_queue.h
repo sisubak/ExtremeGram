@@ -22,6 +22,11 @@ class Session;
 
 namespace Custom {
 
+// Only true during the synchronous insertion of a temporary queue item.
+[[nodiscard]] bool IsSlowmodePlaceholder(
+	not_null<Main::Session*> session,
+	FullMsgId id);
+
 class SlowmodeQueue final {
 public:
 	explicit SlowmodeQueue(not_null<Main::Session*> session);

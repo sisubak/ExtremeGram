@@ -4132,7 +4132,8 @@ void ApiWrap::finishForwarding(const SendAction &action, bool forward) {
 	const auto history = action.history;
 	const auto topicRootId = action.replyTo.topicRootId;
 	const auto monoforumPeerId = action.replyTo.monoforumPeerId;
-	auto toForward = forward
+	// A plugin's own reply must never consume the user's pending forwards.
+	auto toForward = (forward && !action.pluginSend)
 		? history->resolveForwardDraft(topicRootId, monoforumPeerId)
 		: Data::ResolvedForwardDraft();
 	if (!toForward.items.empty()) {
@@ -5437,6 +5438,7 @@ void ApiWrap::sendMessage(
 
 	const auto exactWebPage = !message.webPage.url.isEmpty();
 	const auto webPageDraft = message.webPage;
+	const auto draftBeforeRewrite = message.draftBeforeRewrite;
 	auto isFirst = true;
 	while (TextUtilities::CutPart(sending, left, messageLengthLimit)
 		|| (isFirst && exactWebPage)) {
@@ -5591,7 +5593,10 @@ void ApiWrap::sendMessage(
 				lastMessage->destroy();
 			} else {
 				sendMessageFail(error, peer, randomId, newId);
-				if (!commandOnly && !action.options.scheduled
+				// Retrying a complete draft after some parts succeeded would
+				// duplicate those parts. Leave failed parts available for retry.
+				if ((!draftBeforeRewrite || (isFirst && isLast))
+					&& !commandOnly && !action.options.scheduled
 					&& !action.options.shortcutId && !action.pluginSend) {
 					Core::App().materializeLocalDrafts();
 					const auto failed = _session->data().message(newId);
@@ -5604,21 +5609,25 @@ void ApiWrap::sendMessage(
 					if (failed
 						&& Data::DraftIsNull(local)
 						&& Data::DraftIsNull(cloud)) {
-						const auto text = PreventInlineBotQuery(
-							failed->originalText());
 						auto draft = Data::Draft();
-						draft.textWithTags = {
-							text.text,
-							TextUtilities::ConvertEntitiesToTextTags(
-								text.entities),
-						};
+						if (draftBeforeRewrite) {
+							draft = *draftBeforeRewrite;
+						} else {
+							const auto text = PreventInlineBotQuery(
+								failed->originalText());
+							draft.textWithTags = {
+								text.text,
+								TextUtilities::ConvertEntitiesToTextTags(
+									text.entities),
+							};
+							draft.cursor = MessageCursor(
+								int(text.text.size()),
+								int(text.text.size()),
+								Ui::kQFixedMax);
+							draft.webpage = webPageDraft;
+						}
 						draft.reply = action.replyTo;
 						draft.suggest = action.options.suggest;
-						draft.cursor = MessageCursor(
-							int(text.text.size()),
-							int(text.text.size()),
-							Ui::kQFixedMax);
-						draft.webpage = webPageDraft;
 						if (!Data::DraftIsNull(&draft)) {
 							history->createCloudDraft(
 								draftTopicRootId,

@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
+
+#include "plugins/plugin_python.h"
 #include "custom/redesign.h"
 
 #include "history/history.h"
@@ -136,6 +138,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "styles/style_menu_icons.h"
 #include "styles/style_window.h"
 
 #include <QtGui/QWindow>
@@ -512,6 +515,13 @@ void TopBarWidget::showPeerMenu() {
 	}
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	Window::FillDialogsEntryMenu(_controller, _activeChat, addAction);
+	if (const auto chat = _activeChat.key.thread()) {
+		auto actions = Plugins::by_utf8xbot_86244(nullptr, chat);
+		if (!actions.empty() && !_menu->empty()) _menu->addSeparator();
+		for (auto &action : actions) {
+			_menu->addAction(action.label, std::move(action.invoke), &st::menuIconEgAddons);
+		}
+	}
 	if (_menu->empty()) {
 		closeMenu();
 	} else if (_narrowRatio > 0.) {

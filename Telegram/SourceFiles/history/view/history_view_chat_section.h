@@ -405,7 +405,7 @@ private:
 		bool useCurrentWebPageDraft,
 		Api::SendOptions options,
 		Fn<void()> done,
-		bool fromField = false);
+		std::optional<TextWithTags> fieldText = std::nullopt);
 	void sendReplyToForward(Api::SendOptions options);
 	void sendRichDraft(
 		std::shared_ptr<const Iv::RichPage> page,

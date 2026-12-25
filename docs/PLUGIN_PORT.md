@@ -1,384 +1,259 @@
-# Porting the exteraGram plugin system to ExtremeGram Desktop
+# Porting exteraGram plugins to ExtremeGram Desktop
 
-This document describes how exteraGram plugins are structured, the host API
-they expect, which subset can be supported on desktop, and how the desktop
-host in `Telegram/SourceFiles/plugins/` implements it
-(`plugin_python.h/.cpp`, `plugin_pyshims.h/.cpp`).
+[Install a plugin](plugins.md#install-and-run-a-python-plugin) and try the
+[runnable word counter](plugins.md#try-a-local-word-counter).
+The word counter shows how one Python method can serve both a command and a
+message menu action, read a saved preference and open a Qt dialog.
 
-Reference sources: the exteraGram Python SDK downloaded to
-`/tmp/opencode/extera-plugins` (`src/base_plugin.py`, `src/hook_utils.py`,
-`src/client_utils.py`, `src/plugin_settings.py`, `src/_sdk_version.py`,
-`src/elyxcore/`, `src/extera_utils/`, `examples/`, `README.md`). The Android
-host (Kotlin `PluginsController`, `PluginsConstants`, the Xposed bridge) and
-some SDK modules are not part of that download; where this document describes
-their behaviour it is inferred from how the SDK sources use them and is marked
-as such. The SDK is GPLv3+ with exteraGram's additional terms; the desktop
-shims are written from scratch against the documented API, so no SDK code is
-copied into ExtremeGram.
+The desktop host embeds CPython and implements a subset of the exteraGram
+SDK. Python supplies menu actions, settings descriptors, text and callbacks.
+The client creates the Qt controls. The API gives plugins no direct access
+to Qt widgets or Telegram's Android objects. A plugin that draws its own
+Android interface needs a desktop implementation of that interface.
 
-## 1. How an exteraGram plugin is structured
+## Package and load a plugin
 
-A plugin is one Python file with the `.plugin` extension. Metadata lives in
-module-level dunders that the loader parses statically
-(`extera_utils/metadata_parser.py`) without executing the file:
+Use one UTF-8 `.py` or `.plugin` file. Put literal assignments for `__id__`,
+`__name__`, `__version__`, `__author__` and `__description__` at module level.
+The manager reads these before executing the plugin. Pick a stable, unique
+ID such as `example.word_count`. The loader falls back to the filename stem
+if the ID is absent. IDs can contain 1–128 ASCII letters, digits, hyphens,
+underscores or dots, with no leading or trailing dot. Avoid names already
+used by Python modules, native libraries or other plugins.
 
-| Key | Meaning |
-| --- | --- |
-| `__id__` | Unique plugin id, used for settings and hooks |
-| `__name__` | Display name |
-| `__description__` | Description shown in the plugin list |
-| `__author__` | Author |
-| `__version__` | Version string |
-| `__icon__` | Icon reference |
-| `__min_version__` / `__app_version__` | Required app version (`>=13.2.1`) |
-| `__sdk_version__` | Required SDK version (`>=1.4.6.4`) |
-| `__requirements__` | Python packages to install |
-| `__category__` | Category for the plugin list |
+Define one `base_plugin.BasePlugin` subclass that can be constructed without
+arguments. Keep registration in `on_plugin_load()`. The client registers the
+module under its ID, executes its top-level code, creates the instance, sets
+its metadata and calls the load handler. After a successful load,
+`on_app_event(event)` receives `AppEvent.START`. Deactivation or locking
+triggers `PAUSE` and returning to the active, unlocked app triggers `RESUME`.
+Treat these as notifications. They do not suspend Python execution.
 
-The body imports SDK modules by top-level name:
+For a small plugin you can also define only module-level handlers with
+`@register_hook`, `@replace`, `@instead` or `@after` from `base_plugin`.
+The loader tracks these handlers and removes them on disable. For example,
+this file changes the local display of incoming messages.
 
 ```python
-from base_plugin import BasePlugin, HookResult, HookStrategy
-from hook_utils import get_method, get_field
-from client_utils import send_text, get_client
-import plugin_settings
+from base_plugin import register_hook
+
+__id__ = "example.uppercase"
+__name__ = "Uppercase"
+
+
+@register_hook("message_incoming")
+def uppercase(message):
+    return message.text.upper()
 ```
 
-and defines one subclass of `BasePlugin`. The engine finds it with
-`BasePlugin._findPluginClass(module)`, which scans the module members for a
-class whose MRO contains `BasePlugin` and is not `BasePlugin` itself.
+On disable or reload, the host calls `on_app_event(AppEvent.STOP)`, then
+`on_plugin_unload()`. Functions passed to `self.register_cleanup(fn)`
+run in reverse order. The host drops the instance's hooks, pending callbacks,
+menus and settings pages. Release resources your code created, including
+any worker threads. Keep callbacks short because they can block the UI.
 
-Lifecycle, as implemented by `BasePlugin` and the engine:
+The client uses one interpreter for all plugins. It disables automatic
+`site` imports and leaves the plugin directory off `sys.path`. Keep your own
+code in the approved file and use the available standard library and host
+modules. The loader does not install `__requirements__` or enforce Android
+app and SDK version declarations. **Embedded Python has no sandbox.** Only
+enable files you trust with the client's data and permissions.
 
-| Method | When |
+## Bind Python actions to Qt
+
+### Menus
+
+Import `MenuItemData` and `MenuItemType` from `base_plugin`. Register an
+action with `self.add_menu_item(MenuItemData(kind, text, on_click))`. The
+callback can take a context dictionary or no arguments. Each dictionary
+contains an integer `account`. Menu IDs for peers and messages arrive as
+decimal strings. Pass the peer ID through to `client_utils.send_text` or
+convert it to an integer before comparing it to a message event's ID.
+
+| `MenuItemType` | Where the action appears | Additional context keys |
+| --- | --- | --- |
+| `MAIN_MENU` or `DRAWER_MENU` | Main menu | None |
+| `CHAT_ACTION_MENU` | Chat header menu | `peer_id` |
+| `PROFILE_ACTION_MENU` | Peer profile menu | `peer_id` |
+| `MESSAGE_CONTEXT_MENU` | Context menu for a regular message | `peer_id`, `message_id`, `text`, `outgoing` |
+
+Copy restrictions and message expiry can hide message actions. The host
+checks the originating session and looks up the message again on click.
+Actions expire when the plugin unloads.
+
+Higher `priority` values appear first among plugin actions. Provide a stable
+`item_id` to replace an action. Keep the returned ID for
+`self.remove_menu_item(item_id)`. A plugin can have 16 actions and labels
+are limited to 64 characters. Set `condition` to a boolean or a function
+such as `lambda context: bool(context.get("text"))`. The client evaluates
+it when opening the menu and again on click. A false result or an exception
+hides the action or cancels the click. Leave it unset to always show the item.
+String conditions, unsupported types, missing callbacks and blank labels
+cause registration to return `None`. Android menu icons, subtitles and long
+presses have no desktop binding.
+
+### Settings
+
+Return a list of `ui.settings` descriptors from `create_settings()`. Users
+open the page from the enabled plugin's **Настройки** button. The client
+writes a changed value before calling `on_change(value)`.
+
+| Descriptor | Qt behavior |
 | --- | --- |
-| `on_plugin_load()` | After the instance is created, metadata assigned and the plugin enabled |
-| `create_settings()` | Returns setting descriptors for the settings screen |
-| `on_app_event(event)` | `AppEvent.START/STOP/PAUSE/RESUME` |
-| `on_plugin_unload()` | Before the plugin is disabled or reloaded |
+| `Header(text)`, `Divider(text)` | Group related controls and show explanatory text. |
+| `Switch(key, text, default)` | Store a boolean. |
+| `Selector(key, text, default, items)` | Store a zero-based integer index. |
+| `Input(key, text, default)` | Edit a string in a single-line field. |
+| `EditText(key, hint, default, multiline=True, max_length=256)` | Edit a string with optional multiple lines and a length limit. |
+| `Text(text, on_click=fn)` | Show an action. A plain `Text(text)` displays information. |
+| `Text(text, create_sub_fragment=fn)` | Open another page using the list returned by `fn`. |
+| `Custom(...)` | Provide a fallback row with optional click or subpage handling. Android views and factories are ignored. |
 
-`BasePlugin` helpers:
+Click and subpage callbacks can take no arguments or accept `None` as their view. Call
+`self.get_setting(key, default)` and `self.set_setting(key, value)` for
+individual values. Call `self.reload_settings()` or pass
+`reload_settings=True` to `set_setting` to rebuild open pages after the
+current callback. Keep page creation free of side effects.
+`self.export_settings()` and `self.import_settings(mapping)` read and
+replace the entire settings object.
 
-| Helper | Semantics |
-| --- | --- |
-| `self.add_hook(name, match_substring=False, priority=0)` | Subscribes a named event hook; the engine calls `self.<name>_hook(...)` when the event fires |
-| `self.add_on_send_message_hook(priority=0)` | Shortcut for the send-message hook (`PluginsConstants.SEND_MESSAGE_HOOK`; the desktop shim names it `"send_message_hook"`) |
-| `self.remove_hook(name)` | Removes a named hook |
-| `self.get_setting(key, default)` / `self.set_setting(key, value, reload_settings=False)` | Per-plugin settings |
-| `self.export_settings()` / `self.import_settings(settings)` | Whole settings dict |
-| `self.log(message)` / `self.logger` | Host logger |
-| `self.client(account=None)` | `client_utils.AccountClient` for one account |
-| `self.add_menu_item(MenuItemData)` / `remove_menu_item(id)` | Context/drawer menu entries |
-| `self.hook_method(...)`, `hook_all_methods(...)`, `hook_all_constructors(...)` | Xposed hooks on Java methods |
-| `self.hook_call_site/field_read/field_write/string_constant/return_value(...)` | Partial hooks on bytecode instructions |
-| `self.add_file_hook(info)` / `add_intent_hook(info, type)` | File sending and intent interception |
-| `self.register_cleanup(fn)` | Runs `fn` when the plugin unloads |
+Settings must be JSON-compatible. The file limit is 1 MiB per plugin.
+A page can display 128 rows, a selector can list 128 options and a text
+field accepts up to 4,096 characters. With no settings rows, the manager
+offers a JSON editor while the plugin is disabled. That editor handles
+files up to 64 KiB.
 
-Plugins are enabled per id by the host, and hooks are scoped to the plugin
-lifecycle (`extera_utils/lifecycle.py`): disabling a plugin unhooks everything
-it registered and calls `on_plugin_unload()`. Settings are per id as well; the
-SDK migrates `plugin_setting_<id>_<key>` SharedPreferences entries into
-`plugin_settings.json`.
+### Dialogs and toasts
 
-## 2. Host API expected by the SDK
+Use `ui.alert.AlertDialogBuilder()` with `set_title`, `set_message` and any
+of `set_positive_button`, `set_negative_button` and `set_neutral_button`.
+Call `show()` and handle the result asynchronously. Buttons take a label
+and an optional listener. A listener accepting `(dialog, which)` gets `-1`,
+`-2` or `-3` respectively. `set_items(labels, listener)` supports up to 128
+choices and passes a zero-based index to `listener(dialog, index)`.
 
-### 2.1 `base_plugin`
+`set_cancelable` controls cancellation. Use `set_on_cancel_listener` for a
+user cancellation, `set_on_dismiss_listener` for normal closure and
+`dismiss()` to close the dialog from code. Only one alert per plugin can
+be open. `show()` returns `None` when the host cannot display it. A lock,
+session change or unload can discard the dialog without invoking listeners.
+For a brief toast, use `ui.bulletin.BulletinHelper.show_info(text)`,
+`show_success`, `show_warning` or `show_error`.
 
-Imports from the host: `_sdk_version`, `extera_utils.lifecycle`,
-`file_utils.FilesController`, `intents.IntentsManager`, `plugin_settings`,
-`android_utils.log`, `log_utils`, `de.robv.android.xposed`
-(`XposedBridge`, `XC_MethodHook`), the Chaquopy `java` bridge, and
-exteraGram's own Java classes `com.exteragram.messenger.plugins.PluginsController`,
-`...plugins.hooks.HookFilter`, `...plugins.xposed.PyMethodHook` /
-`PyMethodReplacement`.
+## Handle chat events
 
-Core Java entry points:
+Register hooks in `on_plugin_load()`. Higher `priority` values run first,
+with registration order breaking ties. `self.remove_hook(name)` removes
+that plugin's callbacks for the event. Named hooks use exact event names.
 
-- `PluginsController.getInstance().addEventHook(pluginId, name, matchSubstring, priority)`
-- `PluginsController.getInstance().removeEventHook(pluginId, name)`
-- `PluginsController.getInstance().addXposedHook(pluginId, unhook)` /
-  `addXposedHooks(pluginId, list)` / `removeXposedHook(pluginId, unhook)`
-- `PluginsController.getInstance().addPartialHook(pluginId, handle)` /
-  `removePartialHook(pluginId, handle)`
-- `PluginsController.getInstance().addMenuItem(pluginId, properties)` /
-  `removeMenuItem(pluginId, itemId)`
-- `PluginsController.getInstance().loadPluginSettings(pluginId)`
-- `XposedBridge.hookMethod(member, callback)` / `hookAllMethods` /
-  `hookAllConstructors`
+| Registration | Instance method | What the host does |
+| --- | --- | --- |
+| `self.add_hook("chat_opened")` | `chat_opened_hook(self, message)` | Reports the opened peer and account in the active session. |
+| `self.add_hook("message_incoming")` | `message_incoming_hook(self, message)` | Observes a new incoming item. Returning changed, nonempty text replaces its local display. |
+| `self.add_on_send_message_hook()` | `on_send_message_hook(self, account, params)` | Runs before a supported text send. Return a `HookResult`. |
+| `self.add_hook("message_outgoing")` | `message_outgoing_hook(self, message)` | Runs after the send hook, before sending. Return a replacement string or `False` to cancel. |
 
-Named event hooks are strings from `PluginsConstants`. A plugin implements
-`<hook>_hook` methods and the engine calls them with the event data. A
-`HookResult(strategy, ...)` lets the hook cancel the event (`CANCEL`), replace
-the value (`MODIFY`), replace it and stop further hooks (`MODIFY_FINAL`) or
-continue (`DEFAULT`); `HookResult.params` carries a modified send-message
-parameter object. The exact ordering and strategy handling live in the Kotlin
-host, which is not part of the local reference; the desktop dispatch mirrors
-the observable behaviour (higher priority first, `after` hooks last). The
-send-message hook is `PluginsConstants.SEND_MESSAGE_HOOK`.
+A message object exposes integer `peer_id`, `message_id` and `account`,
+strings `text` and `sender_name`, and a boolean `outgoing`. Some fields can
+be empty or zero. A chat-open event has no message and a pending send has
+no message ID. Incoming replacements affect this client only. Cancelling
+an incoming callback chain or setting `message.deleted` cannot remove the
+message from Telegram.
 
-### 2.2 `hook_utils`
+### Rewrite or consume a command
 
-Helpers over Java reflection: `find_class(name)`, `java_class(clazz)`,
-`get_method(clazz, name, *paramTypes)`, `get_constructor(clazz, *paramTypes)`,
-`get_field(clazz, name)`, `get_private_field(obj, name)`,
-`set_private_field(obj, name, value)`, `get_static_private_field(clazz, name)`,
-`set_static_private_field(clazz, name, value)`. Each returns the accessible
-Java reflection object (`Method`, `Field`, ...) or `None`.
+The send hook receives `params.message`, `params.peer` and `params.account`.
+Import `HookResult` and `HookStrategy` from `base_plugin`.
 
-`HookPriority`, `replace`, `after` and `instead` are **not** part of the
-current SDK sources; they come from earlier SDK releases and older plugins
-still use them. The desktop host provides them as a compatibility layer in
-addition to the modern named-hook API.
+- Return `HookResult()` to leave the send unchanged.
+- For a local command, return `HookResult(strategy=HookStrategy.CANCEL)`.
+- To rewrite text, assign `params.message` and return
+  `HookResult(strategy=HookStrategy.MODIFY, params=params)`. Use
+  `MODIFY_FINAL` to stop the remaining handlers for that event. The
+  separate `message_outgoing` event can still run.
 
-### 2.3 `client_utils`
+The host retains the original account and conversation. Replacing the text
+with whitespace cancels the send. A rewrite clears the composer's formatting
+tags and link preview and passes through the anti-ad filter.
 
-Imports from the host: `_sdk_version`, `java.io.File`, `java.lang.Object`,
-`java.util` (`ArrayList`, `HashMap`, `Arrays`), Android
-`Bitmap`/`MediaMetadataRetriever`/`MimeTypeMap`, the `org.telegram.messenger`
-classes (`AccountInstance`, `AndroidUtilities`, `DispatchQueue`,
-`ImageLoader`, `MediaController`, `MessageObject`, `NotificationCenter`,
-`SendMessagesHelper`, `UserConfig`, `Utilities`), `org.telegram.tgnet`
-(`RequestDelegate`, `TLObject`, `TLRPC`), `org.telegram.ui.LaunchActivity`,
-`PluginsController`, `android_utils` (`log`, `run_on_ui_thread`, `R`),
-`extera_utils.text_formatting.parse_text`, `extera_utils.get_caller.get_plugin_id`
-and `extera_utils.lifecycle`.
+These hooks cover ordinary unscheduled text sent in chats and replies,
+plus text sent through the plugin host. Built-in commands can
+consume input first. Scheduled sends, edits, media and other send paths
+can bypass the hook. Avoid using local commands for secrets. A nested send
+inside a send hook skips recursive interception.
 
-Public surface:
+For observation after an outgoing item appears, use a module-level function
+with `@after("message_outgoing")` from `base_plugin`. Its return value cannot
+change the send. A local item appearing does not guarantee server delivery.
 
-| Function | Semantics |
-| --- | --- |
-| `send_text(peer, text, *, account=None, parse_mode=None, **kwargs)` | Sends text to `peer` |
-| `send_message(params: dict, parse_mode=None, *, account=None)` | Low-level send (`peer`, `message`, `replyToMsg`, ...) |
-| `send_photo/send_document/send_video/send_audio(peer, path, caption="", ...)` | Sends media |
-| `edit_message(message_obj, text=None, file_path=None, with_spoiler=False, ...)` | Edits a message |
-| `send_request(request, fn, *, account=None)` | Sends an MTProto request; `fn(response, error)` |
-| `get_selected_account()` | Account selected in the UI |
-| `get_hook_account()` / `account_scope(account)` | Account of the event being handled |
-| `get_account_instance(account=None)` and the `get_*_controller` family | Access to Telegram internals |
-| `get_client(account=None)` | `AccountClient` bundling the above |
-| `run_on_queue(fn, queue_name=PLUGINS_QUEUE, delay=0)` | Posts `fn` to a `DispatchQueue` |
+### Send text and defer work
 
-Queue names: `stageQueue`, `globalQueue`, `cacheClearQueue`, `searchQueue`,
-`phoneBookQueue`, `themeQueue`, `externalNetworkQueue`, `pluginsQueue`.
+`client_utils.send_text(peer, text)` targets a peer already loaded in the
+active account. `send_to_active_chat(text)` uses the current conversation.
+`send_message(params)` accepts a dictionary or `SendMessageParams` and
+uses `message` or a fallback `caption` as plain text. Omitting `peer` targets
+the active chat. A parse mode can strip markup. The host sends no rich
+text entities or attachments through these helpers.
 
-### 2.4 `plugin_settings`
+Events can arrive from different accounts. Compare `get_hook_account()`
+with `get_selected_account()` from `client_utils` and check the boolean send
+result. The host rejects sends for a mismatched account. Sending to the
+active chat can also fail if the captured peer has changed. An accepted
+send still goes through the client's normal delivery process.
 
-Backed by `plugin_settings.json` in the plugins directory on Android:
-`init(plugins_dir_path, all_shared_prefs)`, `get_setting(plugin_id, key,
-default)`, `set_setting`, `get_all_settings`, `set_all_settings`,
-`clear_settings`. Values are deep-copied arbitrary Python objects; the module
-caches them in memory and writes the JSON file atomically on change.
+`client_utils.run_on_ui_thread(fn, delay=0)` and `run_on_queue(fn, delay=0)`
+schedule a one-shot Qt timer with the callback's account and peer context.
+Both execute on the UI thread. Delays use milliseconds, capped at one day,
+with up to 256 pending callbacks per plugin. Keep expensive work out of
+these callbacks.
 
-### 2.5 `_sdk_version`
+## Desktop adapters
 
-`__version__`, `version` tuple, `version_str`, `__beta__`/`beta`, `X`
-(build info holder) and `Z`, the safe-mode importer whose `c()` guard raises
-when the SDK is not initialized or safe mode is on.
+The metadata reader looks for a known ID **and** matching classes, methods
+or preset tables. The filename alone cannot select an adapter. A different
+release can change that structure. Check the plugin details before enabling
+it. These integrations require a build with Python support for discovery.
 
-### 2.6 `elyxcore` and `ui`
+| Plugin and ID | How to use it | Execution |
+| --- | --- | --- |
+| Type Flow (`type_flow_exteraflow`) | Configure typing, deletion, particles, cursor effects and the chat placeholder in **Настройки**. Use **Мои пресеты** to store up to five named styles. Confirm changes with **Сохранить**. Try typing in a chat, a reply or a send-files caption. | Qt reads the style labels and durations from the plugin. The Android module stays unloaded. |
+| 3D Cubes (`kubicki`) | Choose **Бросить кубики** in the manager or **3D-кубики** in the chat menu. Add and drag cubes, choose a texture or toggle motion. | Qt handles the scene and texture picker without executing the source. |
+| Boykisser Corner (`boykisser_meow`) | Enable the pet overlay and open **Настроить питомца** to change images, movement and reactions to words. | Qt renders the pets without executing the source. The desktop adapter has no sound. |
+| Chess (`chess_game`) | Choose **Открыть шахматы** in the manager, **Шахматы** in the chat menu or enter `.chess`. Use `.chess help` for local help. | This adapter **executes the approved Python plugin** for commands, rules and search. Qt displays the board. |
 
-`elyxcore` is the engine for `.elyx` archives (`metainfo.yaml`, `refmap.yaml`,
-bundled wheels, assets, `MVEL` conditions). It is a separate format from
-`.plugin` files and depends on a large Java side. The desktop shim serves
-`ui.settings` (setting descriptors such as `Switch`, `Selector`, `Input`,
-`Text`, `Header`, `Divider`, `EditText`, `Custom`), `ui.alert` and
-`ui.bulletin` (mapped to toasts); the real SDK's `ui` modules are bound to
-Android views, which do not exist on desktop.
+## Android dependencies and other limits
 
-## 3. What is feasible on desktop
+For sources up to 4,194,304 decoded characters, the preview checks top-level
+imports of `android`, `androidx` and `org.telegram.*`. If no adapter matches,
+those imports can trigger **Требуется Android**. Larger files, conditional
+imports and dependencies loaded later can escape this check. A successful
+preview only means the initial inspection passed.
 
-On Android the SDK runs on ART through Chaquopy and hooks Java methods with
-Xposed. ExtremeGram Desktop is C++/Qt6, so there is no Java object graph and
-no Xposed.
+- Replace Android views, fragments and custom dialogs with the Qt controls
+  above. Some Java package names import as placeholders. They provide no
+  Android runtime, real Java reflection, Xposed hooks or bytecode patching.
+- File and intent interception, Telegram's Android controllers and raw
+  MTProto requests are unavailable. Media sending and `edit_message` raise
+  `NotImplementedError`. The loader cannot run `.elyx` archives.
+- A plugin that relies on Android internals for its core behavior needs a
+  dedicated port. Changing its extension or ID cannot supply those APIs.
 
-| exteraGram feature | Desktop status |
-| --- | --- |
-| `.plugin` discovery and static metadata parsing | Supported |
-| `base_plugin.BasePlugin` lifecycle, `_findPluginClass` | Supported (shim) |
-| Named event hooks with priority | Supported for incoming/outgoing message events |
-| `HookPriority`, `replace`/`after`/`instead`, `register_hook` | Supported as a compatibility layer on the same events |
-| `send_message_hook` / `on_send_message_hook` | Supported for messages sent through the plugin host |
-| `plugin_settings` | Supported, persisted per plugin in `tdata/plugins/settings/<id>.json` |
-| `client_utils.send_text` / `send_message` | Supported through the host API |
-| `client_utils` account/controller getters | Stubbed: clear "unsupported on desktop" errors |
-| Media sending (`send_photo`, ...), `edit_message` | Not supported |
-| `send_request` (MTProto) | Not supported |
-| `hook_utils` reflection helpers | Stubbed: return `None` and log |
-| `hook_method` / partial hooks (Xposed) | Not supported |
-| Menu items, file hooks, intents | Not supported |
-| `ui.settings` descriptors | Importable data classes; no settings UI yet |
-| `ui.alert` / `ui.bulletin` | Stubbed (`bulletin` maps to toasts) |
-| `.elyx` plugins | Not supported |
+## Build and check the host
 
-A plugin written against the cross-platform part of the API (read a message,
-rewrite or send text, keep settings) runs unchanged; a plugin that hooks
-Telegram's Java internals does not.
+[Telegram/CMakeLists.txt](../Telegram/CMakeLists.txt) enables
+`TDESKTOP_PLUGINS_PYTHON` by default for native builds when CMake finds
+`Python3 Development.Embed`. Cross-builds default to off. Setting
+`-DTDESKTOP_PLUGINS_PYTHON=ON` requires the embedding development files and
+links `Python3::Python`. Provide a compatible runtime and standard library
+when packaging the client. Native libraries still work in builds without
+Python support.
 
-## 4. Desktop host design
-
-### 4.1 Building
-
-`Telegram/CMakeLists.txt` looks for the embeddable interpreter:
-
-```cmake
-find_package(Python3 COMPONENTS Development.Embed)
-```
-
-and defines `TDESKTOP_PLUGINS_PYTHON`, an option that defaults to `ON` only
-when `Python3_Development.Embed_FOUND`. When the option is on, the target is
-compiled with `TDESKTOP_USE_PYTHON_PLUGINS` and linked with `Python3::Python`.
-All Python host code is inside `#if TDESKTOP_USE_PYTHON_PLUGINS`, so builds
-without the Python development headers are unaffected and still provide the
-native `.so`/`.dll` plugin backend.
-
-The embeddable library and its standard library have to be present at runtime
-(the interpreter is not bundled into the binary).
-
-### 4.2 Runtime
-
-- One CPython interpreter per process, started lazily by `PythonStart()` and
-  never finalized (so `PythonReload()` can restart the plugin set safely).
-  The GIL is released after initialization; every entry point acquires it
-  with `PyGILState_Ensure()`.
-- `_eg_host` is a built-in module created by the host and also registered as
-  `py` and `eg_host` in `sys.modules`. A bootstrapped `MetaPathFinder`/
-  `Loader` serves the shim modules (`base_plugin`, `hook_utils`,
-  `client_utils`, `plugin_settings`, `_sdk_version`, `extera_utils.*`,
-  `java.*`, `ui.*`, ...) from C++ string constants in
-  `plugin_pyshims.cpp`. Nothing is written to disk.
-- Each `*.plugin` file is executed as a module named after its `__id__`
-  (registered in `sys.modules` first, so `dataclasses` and pickling work), with
-  the plugin directory on `sys.path` for sibling imports.
-- Plugins are discovered in `tdata/plugins`, and enabled state is stored in
-  `tdata/plugins/python_state.json`. Settings use the same per-plugin JSON
-  layout as native plugins: `tdata/plugins/settings/<id>.json`.
-- Incoming messages are dispatched from a subscription to
-  `Data::Session::newItemAdded()` of every account session, attached through
-  `Main::Domain::activeSessionChanges()` / `accountsChanges()`. Outgoing
-  messages are dispatched around sends made through the host and, after they
-  are added, from the same subscription for the `after` phase.
-
-### 4.3 The `_eg_host` namespace
-
-| Python function | C++ host function |
-| --- | --- |
-| `_eg_host.log(message)` | `LOG` through the client log |
-| `_eg_host.bind_plugin(id)` | Selects the plugin whose settings are current |
-| `_eg_host.plugin_id()` / `plugin_directory()` | Plugin identity |
-| `_eg_host.get_setting(plugin_id, key, default_json)` | Per-plugin settings get |
-| `_eg_host.set_setting(plugin_id, key, value_json)` | Per-plugin settings set and save |
-| `_eg_host.get_all_settings(plugin_id)` / `set_all_settings` / `clear_settings` | Whole settings object |
-| `_eg_host.send_text(text)` | `EGHostApi::send_text` (active chat) |
-| `_eg_host.send_text_to(peer_id, text)` | `send_text_to` |
-| `_eg_host.active_chat_peer_id()` | `active_chat_peer_id` |
-| `_eg_host.toast(text)` | `show_toast` |
-| `_eg_host.contains_telegram_link(text)` / `strip_telegram_links(text)` | Anti-ad helpers |
-| `_eg_host.shim_source(name)` / `shim_names()` | Shim module registry for the importer |
-
-Settings values cross the boundary as JSON text, so arbitrary JSON-compatible
-Python values (bool, int, float, str, list, dict, None) round-trip.
-
-`client_utils.send_text(peer, text)` maps to `_eg_host.send_text_to(peer,
-text)`; `client_utils.send_message` without a peer uses `_eg_host.send_text`.
-Media helpers raise `NotImplementedError`.
-
-### 4.4 Hook dispatch
-
-The shims keep a registry (`_eg_runtime.HOOKS`) keyed by event name. Each entry
-holds the plugin id, the callback, the priority (higher runs first; the legacy
-`HookPriority` values are `HIGHEST = 100`, `HIGH = 50`, `NORMAL = 0`,
-`LOW = -50`, `LOWEST = -100`) and the mode:
-
-- `before` / `replace`: the callback may return the new message text, or
-  `_eg_runtime.CANCEL` / `False` to cancel.
-- `after`: observes the final value and cannot change it.
-
-Events:
-
-- `message_incoming` - fired when a new incoming item is added. The `Message`
-  object exposes `peer_id`, `message_id`, `text`, `sender_name`, `account`,
-  plus mutable `text` and `deleted` (a flag; the desktop host does not remove
-  the item).
-- `message_outgoing` - fired for outgoing messages (`phase="pre"` before the
-  send, `phase="post"` after the item exists). Mutable `text`, cancellable in
-  the pre phase.
-- `send_message_hook` - the exteraGram send-message hook
-  (`on_send_message_hook(account, params)` returning
-  `HookResult(strategy=..., params=...)`).
-- `chat_opened` - defined by the shims; not wired to a desktop signal yet.
-
-C++ serializes the event as JSON, calls `_eg_runtime.dispatch(event, json)`
-and reads back `text`, `cancelled`, `handled` and `peer_id`. Plugin exceptions
-are logged with the plugin id and never break dispatch. A plugin that sends a
-message from a hook does not re-enter the hooks recursively (reentrancy guard).
-
-### 4.5 Public API
-
-`plugin_python.h` is the interface for the plugin manager UI and the rest of
-the client:
-
-```cpp
-bool PythonAvailable();
-QStringList PythonShimModules();
-bool PythonStart(const QString &directory);
-void PythonFinish();
-void PythonReload(const QString &directory);
-bool PythonLoadPlugin(const QString &id, const QString &path,
-    const QString &directory, QString *error);
-void PythonUnloadPlugin(const QString &id);
-bool PythonPluginLoaded(const QString &id);
-bool PythonSetEnabled(const QString &id, bool enabled);
-std::vector<PythonPluginInfo> PythonList();
-PluginPythonResult PythonDispatch(const QString &event,
-    const PluginPythonEvent &data);
-void PythonNotifyItem(not_null<HistoryItem*> item);
-QString PythonLastError();
-```
-
-Native `.so`/`.dll` plugins keep their own backend and state; both kinds are
-listed by the UI, which merges `Plugins::List()` and `PythonList()` and routes
-toggles to `Plugins::SetEnabled` or `PythonSetEnabled`.
-
-## 5. Limitations
-
-- Hooks run synchronously on the thread that fired them, under the GIL.
-- The `java` shim provides no real classes: `import java.lang` works, but
-  attribute access raises `NotImplementedError` with the class name. Unknown
-  packages under the usual Java roots (`java`, `android`, `com`, `org`, `de`,
-  ...) are served as lazy placeholder modules whose attributes chain and raise
-  only when called.
-- No Xposed-style method hooks, no bytecode partial hooks, no menu items.
-- No media sending, no raw MTProto requests.
-- Incoming `replace` hooks are applied to the message text from the event loop
-  (`crl::on_main`) after the item is added; the `deleted` flag is not applied,
-  the host does not remove items.
-- The settings UI does not render `ui.settings` descriptors yet.
-- `.elyx` archives are not supported.
-
-### Desktop import and Type Flow
-
-Open the plugin manager and choose **Добавить .plugin** or drop a local file.
-The preview reads metadata without running the module. Imports retain the
-original file in the plugins folder. Updating an existing ID replaces its
-file after confirmation. Enable the plugin in the list after reviewing it.
-Removing the file leaves the saved settings in place.
-
-Type Flow 1.7 uses an Android text watcher. ExtremeGram recognizes its ID,
-classes, speed table and style list, then uses a Qt renderer in the chat
-composer, replies and send-files caption field. The adapter reads the
-style labels and durations from the plugin. It does not execute the Android
-module. Desktop controls cover typing, deletion, particles, cursor trail,
-colour and the ordinary chat placeholder. Android dialogs, roulette,
-preset sharing and Java method hooks are unavailable. Other plugins with
-required Android UI imports need their own desktop integration. The import
-check inspects top-level imports in sources up to 4 MiB. It cannot predict
-every runtime dependency.
-
-Run the parser regression test with `python3 Telegram/Tests/plugin_metadata_test.py`.
-An optional path argument checks the Type Flow 1.7 file. The standalone
-Qt test uses the same sources as the client.
+The [C++ host](../Telegram/SourceFiles/plugins/plugin_python.cpp) loads
+plugins and connects client events to the [Python compatibility modules](../Telegram/SourceFiles/plugins/plugin_pyshims.cpp).
+Run these checks from the repository root with no installed plugins or
+account required. They use synthetic metadata and an in-memory host.
 
 ```sh
-c++ -std=c++20 -fPIC -ITelegram/SourceFiles Telegram/Tests/frost_flow_test.cpp Telegram/SourceFiles/plugins/components/type_flow.cpp $(pkg-config --cflags --libs Qt6Widgets) -o /tmp/extremegram-flow-test
-QT_QPA_PLATFORM=offscreen /tmp/extremegram-flow-test
+python3 -I -S Telegram/Tests/plugin_metadata_test.py
+python3 -I -S Telegram/Tests/plugin_runtime_test.py
 ```

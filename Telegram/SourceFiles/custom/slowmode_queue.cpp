@@ -23,6 +23,26 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <set>
 
 namespace Custom {
+namespace {
+
+struct AddingPlaceholder {
+	not_null<Main::Session*> session;
+	FullMsgId id;
+	const AddingPlaceholder *previous;
+};
+
+thread_local const AddingPlaceholder *CurrentPlaceholder = nullptr;
+
+} // namespace
+
+bool IsSlowmodePlaceholder(not_null<Main::Session*> session, FullMsgId id) {
+	for (auto i = CurrentPlaceholder; i; i = i->previous) {
+		if (i->session == session && i->id == id) {
+			return true;
+		}
+	}
+	return false;
+}
 
 SlowmodeQueue::SlowmodeQueue(not_null<Main::Session*> session)
 : _session(session)
@@ -72,17 +92,26 @@ bool SlowmodeQueue::intercept(
 	const auto placeholderId = FullMsgId(
 		peer->id,
 		localId ? *localId : _session->data().nextLocalMessageId());
-	history->addNewLocalMessage(
-		HistoryItemCommonFields{
-			.id = placeholderId.msg,
-			.flags = flags,
-			.from = NewMessageFromId(message.action),
-			.replyTo = message.action.replyTo,
-			.date = NewMessageDate(message.action.options),
-			.postAuthor = NewMessagePostAuthor(message.action),
-		},
-		text,
-		MTP_messageMediaEmpty());
+	{
+		// newItemAdded fires synchronously and may enqueue another message.
+		const auto adding = AddingPlaceholder{
+			_session, placeholderId, CurrentPlaceholder };
+		CurrentPlaceholder = &adding;
+		const auto reset = gsl::finally([&] {
+			CurrentPlaceholder = adding.previous;
+		});
+		history->addNewLocalMessage(
+			HistoryItemCommonFields{
+				.id = placeholderId.msg,
+				.flags = flags,
+				.from = NewMessageFromId(message.action),
+				.replyTo = message.action.replyTo,
+				.date = NewMessageDate(message.action.options),
+				.postAuthor = NewMessagePostAuthor(message.action),
+			},
+			text,
+			MTP_messageMediaEmpty());
+	}
 	auto &queue = _queues[peer->id];
 	queue.push_back({ message, placeholderId, std::move(finished), commandOnly });
 	if (!_tickTimer.isActive()) {

@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <vector>
 
+class History;
 class HistoryItem;
 
 namespace Window {
@@ -30,6 +31,7 @@ struct PluginInfo {
 	QString author;
 	QString description;
 	QJsonObject flow;
+	QString adapter;
 	QString android;
 	QString path;
 	QString digest;
@@ -45,14 +47,22 @@ void Reload();
 const std::vector<PluginInfo> &List();
 bool SetEnabled(const PluginInfo &plugin, bool enabled);
 QString Directory();
+[[nodiscard]] bool IsPluginDocument(const QString &name, qint64 size);
+
+enum class ComposerResult { Unchanged, Rewritten, Consumed, Blocked };
+[[nodiscard]] ComposerResult PrepareComposerMessage(
+	not_null<History*> history,
+	QString &text);
 
 bool SendText(const QString &text);
 bool SendTextTo(qint64 peerId, const QString &text);
+bool SendTextToTopic(qint64 peerId, qint64 topicRootId, const QString &text);
 void NotifyIncoming(not_null<HistoryItem*> item);
 bool ContainsTelegramAd(const QString &text);
 QString StripTelegramAd(const QString &text);
 void ShowToast(const QString &text);
 qint64 ActiveChatPeerId();
+qint64 ActiveChatTopicRootId();
 
 void ShowManager(not_null<Window::SessionController*> controller, QString path = {});
 
