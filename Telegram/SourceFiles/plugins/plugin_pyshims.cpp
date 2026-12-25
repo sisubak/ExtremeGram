@@ -499,6 +499,8 @@ Z = SafeModeImporter()
 X = type("X", (), {"BUILD_VERSION": 0})
 )PY";
 
+// Keep each raw literal below MSVC's 16 KiB limit. Adjacent literals
+// concatenate without changing the embedded Python source or line numbers.
 const char kBasePluginModule[] = R"PY(
 import inspect
 
@@ -792,7 +794,7 @@ class BasePlugin:
     def client(self, account=None):
         import client_utils
         return client_utils.get_client(account)
-
+)PY" R"PY(
     def add_menu_item(self, menu_item_data):
         item = menu_item_data
         if (item.menu_type not in (MenuItemType.MAIN_MENU, MenuItemType.DRAWER_MENU,

@@ -1,6 +1,7 @@
 """Run the embedded desktop Python API with synthetic callbacks and an in-memory host."""
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -9,7 +10,16 @@ from unittest.mock import patch
 
 
 SHIMS = Path(__file__).resolve().parents[1] / "SourceFiles/plugins/plugin_pyshims.cpp"
-SOURCE = SHIMS.read_text(encoding="utf-8")
+CPP_SOURCE = SHIMS.read_text(encoding="utf-8")
+SOURCE = CPP_SOURCE.replace(')PY" R"PY(', '')
+
+
+class EmbeddedSourceTest(unittest.TestCase):
+    def test_msvc_literal_size(self):
+        parts = re.findall(r'R"PY\((.*?)\)PY"', CPP_SOURCE, re.DOTALL)
+        self.assertTrue(parts)
+        for part in parts:
+            self.assertLess(len(part.encode("utf-8")), 16380, part[:80])
 
 
 def install(name, symbol):
@@ -130,6 +140,10 @@ class PluginRuntimeTest(unittest.TestCase):
         self.plugin = cls()._eg_setup(owner, str(path), str(path.parent), module.__name__)
         self.plugin._invoke_plugin_load(False)
         self.runtime.bind_plugin("")
+
+    def test_base_plugin_exports_method_hook(self):
+        from base_plugin import MethodHook
+        self.assertIs(MethodHook, self.api.BaseHook)
 
     def test_word_count_example_menu_settings_and_local_command(self):
         owner = "example.word_count"

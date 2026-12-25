@@ -33,7 +33,7 @@ def sandbox(fixture):
 
 def bootstrap(host):
     # Use the same import finder and shim registry as the embedded interpreter.
-    source = Path('/shims.cpp').read_text()
+    source = Path('/shims.cpp').read_text().replace(')PY" R"PY(', '')
     shims = {
         name: source.split(symbol + '[] = R"PY(')[1].split(')PY"')[0]
         for name, symbol in re.findall(r'\{\s*"([\w.]+)",\s*(k\w+Module)\s*\}', source)

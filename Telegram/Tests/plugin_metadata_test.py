@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 
 SHIMS = Path(__file__).resolve().parents[1] / "SourceFiles/plugins/plugin_pyshims.cpp"
-SOURCE = SHIMS.read_text(encoding="utf-8")
+SOURCE = SHIMS.read_text(encoding="utf-8").replace(')PY" R"PY(', '')
 
 
 def shim(name, symbol):
